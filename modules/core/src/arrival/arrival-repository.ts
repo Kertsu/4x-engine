@@ -117,6 +117,8 @@ export type ArrivalRepository = {
      * try: the first `limit` of each kind's each FailureGroup, in one query.
      */
     dueRetries(query: DueQuery): Promise<Array<ListedArrival>>;
+    /** When the first arrival on the list is due, of any kind, also one still to come. */
+    earliestDue(): Promise<Date | null>;
     /** How many arrivals of each kind not in `kinds` are due by `now`. */
     dueOfOtherKinds(
         now: Date,

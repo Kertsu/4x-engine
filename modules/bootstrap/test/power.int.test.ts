@@ -165,6 +165,7 @@ it("follows a save by maintenance", async () => {
             startedAt: now,
             arrivesAt: addSeconds(now, 60),
             recall: { at: addSeconds(now, 60), returnsAt: home },
+            arrived: true,
             returned: false,
             defences: [],
         })

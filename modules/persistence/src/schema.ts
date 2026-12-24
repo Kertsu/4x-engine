@@ -733,14 +733,20 @@ export const baseAttacks = pgTable(
         modifiers: jsonb("modifiers").$type<Array<CombatModifier>>(),
         loadPercent: doublePrecision("load_percent"),
         rallyId: uuid("rally_id").references(() => rallies.id),
+        /**
+         * True for a march's attack, whose landing is on the list of arrivals; null for a rally's,
+         * which isn't yet. A server from before that leaves it out, so during a deploy it can't
+         * send an attack that nobody would land.
+         */
+        scheduled: boolean("scheduled"),
         result: jsonb("result").$type<AttackResult>(),
     },
     (t) => [
         index("base_attacks_defender_base_id_idx").on(t.defenderBaseId),
         check(
             "base_attacks_deployment",
-            sql`(${t.rallyId} is null and ${t.army} is not null and ${t.modifiers} is not null and ${t.loadPercent} is not null)
-                or (${t.rallyId} = ${t.marchId} and ${t.rallyId} is not null and ${t.army} is null and ${t.modifiers} is null and ${t.loadPercent} is null)`
+            sql`(${t.rallyId} is null and ${t.scheduled} is not null and ${t.army} is not null and ${t.modifiers} is not null and ${t.loadPercent} is not null)
+                or (${t.rallyId} = ${t.marchId} and ${t.rallyId} is not null and ${t.scheduled} is null and ${t.army} is null and ${t.modifiers} is null and ${t.loadPercent} is null)`
         ),
     ]
 );
@@ -764,6 +770,12 @@ export const reinforcements = pgTable(
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
         returnsAt: timestamp("returns_at", { withTimezone: true, mode: "date" }),
+        /**
+         * Whether it has reached its host: its arrival was processed. True for every row from
+         * before reinforcements were on the list. No default: a server from then leaves it out, so
+         * during a deploy it can't send troops that nobody would station.
+         */
+        arrived: boolean("arrived").notNull(),
         returned: boolean("returned").notNull().default(false),
         /** Written by the host's saves; dates as ISO strings. */
         defences: jsonb("defences").$type<Array<StoredDefence>>().notNull().default([]),
@@ -781,7 +793,7 @@ export const reinforcements = pgTable(
     ]
 );
 
-/** Immutable shipments, replayed by each base until its checkpoint passes arrival. */
+/** Shipments under way, never changed: landing or going back deletes them (see `arrivals`). */
 export const transfers = pgTable(
     "transfers",
     {
@@ -795,12 +807,17 @@ export const transfers = pgTable(
         sent: jsonb("sent").$type<Amounts>().notNull(),
         delivered: jsonb("delivered").$type<Amounts>().notNull(),
         sentAt: timestamp("sent_at", { withTimezone: true, mode: "date" }).notNull(),
-        arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
+        arrivesAt: timestamp("lands_at", { withTimezone: true, mode: "date" }).notNull(),
+        /**
+         * Always null. During a deploy, a server from before transfers were on the list lands the
+         * shipments it finds by this column itself, so it finds none of the new ones; and it can't
+         * send any, as it leaves `lands_at` out. Nothing else reads it: it can go (#246).
+         */
+        lazyArrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }),
     },
     (table) => [
-        index("transfers_from_arrives_at_idx").on(table.fromBaseId, table.arrivesAt),
-        index("transfers_to_arrives_at_idx").on(table.toBaseId, table.arrivesAt),
-        index("transfers_arrives_at_idx").on(table.arrivesAt),
+        index("transfers_from_lands_at_idx").on(table.fromBaseId, table.arrivesAt),
+        index("transfers_to_lands_at_idx").on(table.toBaseId, table.arrivesAt),
     ]
 );
 

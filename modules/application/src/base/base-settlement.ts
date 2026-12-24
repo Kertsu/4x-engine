@@ -4,6 +4,7 @@ import {
     type Base,
     type ContentPack,
     type Repositories,
+    type SettleOptions,
     type SettleSources,
 } from "@4x-engine/core";
 
@@ -16,8 +17,9 @@ export function settleSourcesOf(repositories: Repositories): SettleSources {
         spawnArrivals: (upTo, points) => repositories.spawns.arrivals(upTo, points),
         rallies: (ids) => repositories.rallies.findByIds(ids),
         nodeArrivals: (upTo, points) => repositories.nodes.arrivals(upTo, points),
-        attackResult: (marchId) => repositories.attacks.result(marchId),
-        transferArrivals: (id, after, upTo) => repositories.transfers.arrivals(id, after, upTo),
+        attackResult: (rallyId) => repositories.attacks.result(rallyId),
+        hostFights: (ids) => repositories.reinforcements.fightsOf(ids),
+        transfersLandingAt: (id, at) => repositories.transfers.landingAt(id, at),
         scouts: repositories.scouts,
         memberships: (baseIds) => repositories.alliances.memberships(baseIds),
         eventSchedules: () => repositories.events.schedules(),
@@ -28,15 +30,16 @@ export function settleSourcesOf(repositories: Repositories): SettleSources {
 
 /**
  * Settles a base to `now`. Its unresolved marches' outcomes depend on other bases: arrivals
- * at the same spawns, and the state of bases it attacks (see settleWith).
+ * at the same spawns, and the state of bases its rallies attack (see settleWith).
  */
 export async function settleBase(
     pack: ContentPack,
     repositories: Repositories,
     base: Base,
-    now: Date
+    now: Date,
+    options: Omit<SettleOptions, "scope"> = {}
 ): Promise<Base> {
-    const settled = await settleWith(pack, settleSourcesOf(repositories), base, now);
+    const settled = await settleWith(pack, settleSourcesOf(repositories), base, now, options);
     return snapshotReportProfiles(pack, repositories, settled);
 }
 

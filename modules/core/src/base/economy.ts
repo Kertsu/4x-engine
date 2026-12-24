@@ -232,6 +232,21 @@ function payDebt(debt: Amounts, resourceId: string, gain: number): number {
     return paid;
 }
 
+/**
+ * Gives back amounts the base had paid, all of them: they pay resource debt first, as any credit,
+ * and the rest is kept also above the cap, where production stops.
+ */
+export function returnResources(base: Base, amounts: Amounts): Base {
+    const resources = { ...base.resources };
+    const debt = { ...base.debt };
+    for (const [resourceId, amount] of Object.entries(amounts)) {
+        const paid = payDebt(debt, resourceId, amount);
+        resources[resourceId] = (resources[resourceId] ?? 0) + amount - paid;
+    }
+
+    return { ...base, resources, debt };
+}
+
 /** Pays resource debt first, then fills storage. Only `added` is spendable. */
 export function creditResources(pack: ContentPack, base: Base, amounts: Amounts): ResourceCredit {
     const caps = capsFor(pack, base.buildings);

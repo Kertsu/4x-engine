@@ -235,6 +235,7 @@ export * from "./power/power.js";
 export * from "./reinforcement/reinforcement.js";
 export * from "./reinforcement/reinforcement-commands.js";
 export * from "./reinforcement/reinforcement-errors.js";
+export * from "./reinforcement/reinforcement-report.js";
 export * from "./reinforcement/reinforcement-repository.js";
 
 export * from "./transfer/transfer.js";
@@ -254,6 +255,7 @@ export * from "./gather/node.js";
 export * from "./gather/node-repository.js";
 
 export * from "./attack/incoming-attack.js";
+export * from "./attack/attack-arrival.js";
 export * from "./attack/attack-repository.js";
 
 export * from "./report/report.js";

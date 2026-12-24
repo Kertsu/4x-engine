@@ -197,6 +197,7 @@ describe("alliances", () => {
             earliestPendingAttack: null,
             earliestRallyLaunch: null,
             earliestUnsettledScout: null,
+            earliestWaitingArrival: null,
             frozenThrough: at(5000),
         };
 
@@ -223,6 +224,12 @@ describe("alliances", () => {
                     earliestUnsettledScout: at(600),
                 })
             ).toEqual(at(600));
+            expect(
+                membershipPruneBefore(pack, at(2000), {
+                    ...limits,
+                    earliestWaitingArrival: at(500),
+                })
+            ).toEqual(at(500));
         });
 
         it("keeps the stints a freeze may still ask about", () => {

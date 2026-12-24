@@ -736,6 +736,27 @@
       "when": 1798101499769,
       "tag": "20261224083819_add_base_power",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1798108836914,
+      "tag": "20261224104036_transfers_on_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1798108838485,
+      "tag": "20261224104038_reinforcements_on_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1798108839300,
+      "tag": "20261224104039_attacks_on_time",
+      "breakpoints": true
     }
   ]
 }

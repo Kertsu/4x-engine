@@ -1,12 +1,25 @@
-import type { Base, Involvement, Repositories, ScheduledArrival } from "@4x-engine/core";
+import type {
+    Base,
+    ContentPack,
+    Involvement,
+    Repositories,
+    ScheduledArrival,
+} from "@4x-engine/core";
 
 import type { ActionRepositories } from "../action/player-actions.js";
+import { attackArrivals } from "../march/attack-arrivals.js";
+import { reinforcementArrivals } from "../reinforcement/reinforcement-arrivals.js";
+import { transferArrivals } from "../transfer/transfer-arrivals.js";
 
 /** What a kind's handler gets to apply or end one arrival. */
 export type ArrivalContext = {
+    pack: ContentPack;
     /** As it is now, under its lock. */
     arrival: ScheduledArrival;
-    /** Every base it involves, locked and settled to `arrival.dueAt`, by id. */
+    /**
+     * Every base it involves, locked and settled to `arrival.dueAt`, by id. In `apply`, the attack
+     * with the arrival's id has landed on its target in that settle (see SettleInputs.landing).
+     */
     bases: ReadonlyMap<string, Base>;
     /** Those of its unit of work, with the publisher of its domain events. */
     repositories: ActionRepositories;
@@ -55,7 +68,11 @@ export type ArrivalKind = {
 
 /**
  * Every kind a server applies, the one place they are registered. A kind that isn't here is left
- * alone for a server that knows it (see ArrivalService). Kinds come with their slices: transfers
- * (#257) first.
+ * alone for a server that knows it (see ArrivalService). Rallies, scouts and marches to spawns and
+ * nodes are still settled lazily, until their slices of #239 bring them here.
  */
-export const ARRIVAL_KINDS: ReadonlyArray<ArrivalKind> = [];
+export const ARRIVAL_KINDS: ReadonlyArray<ArrivalKind> = [
+    reinforcementArrivals,
+    attackArrivals,
+    transferArrivals,
+];

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
     startTransfer,
+    transferArrival,
     TransferErrors,
     type Amounts,
     type Clock,
@@ -44,7 +45,8 @@ export class TransferService {
     }
 
     /**
-     * Locks both bases so neither can save a settlement past an unpublished shipment's arrival.
+     * Sends a shipment, and puts its landing on the list of arrivals in the same transaction. Both
+     * bases are locked, so neither can be saved past an arrival that isn't published yet.
      * Throws `NOT_FOUND` for an unowned sender, `NOT_SAME_ALLIANCE` for a missing receiver,
      * and what `startTransfer` throws.
      */
@@ -80,6 +82,7 @@ export class TransferService {
                     now
                 );
                 await repositories.transfers.insert(sent.transfer);
+                await repositories.arrivals.add(transferArrival(sent.transfer));
                 return { base: sent.base, result: toTransferView(sent.transfer) };
             },
             { lockAlso: [toBaseId] }

@@ -1,5 +1,10 @@
-import { LiveService, sessionsTopic, type ArrivalContext } from "@4x-engine/application";
-import type { LiveEnvelope } from "@4x-engine/core";
+import {
+    LiveService,
+    sessionsTopic,
+    type ArrivalContext,
+    type LiveHello,
+} from "@4x-engine/application";
+import { transferArrival, type LiveEnvelope, type Transfer } from "@4x-engine/core";
 import {
     LIVE_RELAY_APPLICATION_NAME,
     PgLiveRelay,
@@ -161,12 +166,15 @@ async function startServer(config: Partial<AppConfig> = {}) {
             });
             onTestFinished(() => socket.terminate());
             const types: Array<string> = [];
+            const hello = new Promise<LiveHello>((resolve) =>
+                socket.once("message", (data) => resolve(JSON.parse(textOf(data))))
+            );
             socket.on("message", (data) => types.push(JSON.parse(textOf(data)).type));
             socket.on("error", () => {});
             const closed = new Promise<number>((resolve) => socket.on("close", resolve));
             await expect.poll(() => types[0], WAIT).toBe("hello");
 
-            return { types, closed };
+            return { types, hello: await hello, closed };
         },
     };
 }
@@ -259,6 +267,47 @@ it("sends what an arrival published also when a player's request applied it", as
     expect(server.kind.applied).toEqual([arrival]);
     expect(await socket.closed).toBe(4002);
 });
+
+it.each(["the worker", "a request"])(
+    "shows a transfer in the hellos of both sides alike once %s landed it",
+    async (lander) => {
+        const server = await startServer({
+            arrivalsPollMs: lander === "the worker" ? 20 : undefined,
+        });
+        const [sender, receiver] = [await server.player(), await server.player()];
+        const before = [await server.connect(sender), await server.connect(receiver)];
+        const arrivesAt = new Date();
+        const transfer: Transfer = {
+            id: crypto.randomUUID(),
+            fromBaseId: sender.baseId,
+            toBaseId: receiver.baseId,
+            sent: { beta: 5 },
+            delivered: { beta: 5 },
+            sentAt: arrivesAt,
+            arrivesAt,
+        };
+        await new PgUnitOfWork(database).run(async ({ arrivals, bases, transfers }) => {
+            await bases.lockByIds([sender.baseId, receiver.baseId]);
+            await transfers.insert(transfer);
+            await arrivals.add(transferArrival(transfer));
+        });
+
+        if (lander === "a request") {
+            const { baseId, headers } = receiver;
+            const answer = await server.app.inject({ url: `/bases/${baseId}`, headers });
+            expect(answer.statusCode).toBe(200);
+        }
+        await expect.poll(waitingIds, WAIT).toEqual([]);
+
+        const after = [await server.connect(sender), await server.connect(receiver)];
+        for (const [index, { hello }] of after.entries()) {
+            expect(hello).toMatchObject({
+                base: { version: before[index].hello.base.version + 1 },
+                inbox: { unread: 1, latestId: transfer.id },
+            });
+        }
+    }
+);
 
 it("ends every loop, the live reads and the relay when it stops, and sends what the last arrival published", async () => {
     const server = await startServer();

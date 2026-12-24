@@ -355,7 +355,8 @@ it("lets a defender score first in a window while its attacker's recall is saved
     expect(built.statusCode, built.body).toBe(201);
     const release = await holdAfter("delete", "base_attacks", `old.march_id = '${march.id}'`);
 
-    // At the last moment, with the attack's row gone and the attacker's base not saved yet.
+    // At the last moment, with the attack's row gone and the attacker's base not saved yet. It
+    // holds the defender's base too, whose own save waits for it.
     now = new Date(new Date(march.arrivesAt).getTime() - 1);
     const recalling = post(`marches/${march.id}/recall`, {});
     await heldAtGate();
@@ -363,7 +364,7 @@ it("lets a defender score first in a window while its attacker's recall is saved
     const acting = defender.useToken();
     await expectSessions(
         database,
-        "wait_event_type = 'Lock' and query like 'update \"base_attacks\"%'",
+        "wait_event_type = 'Lock' and query like '%from \"bases\"%for update'",
         1
     );
     await release();

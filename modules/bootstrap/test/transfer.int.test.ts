@@ -7,6 +7,7 @@ import {
     addMilliseconds,
     addSeconds,
     startTransfer,
+    transferArrival,
     type Amounts,
     type ContentPack,
 } from "@4x-engine/core";
@@ -151,7 +152,8 @@ async function ally(leader: Player, member: Player) {
 }
 
 async function seedTransfer(sender: Player, receiver: Player) {
-    return transactions.runAlone(async ({ bases, transfers }) => {
+    return transactions.runAlone(async ({ arrivals, bases, transfers }) => {
+        await bases.lockByIds([sender.id, receiver.id]);
         const sending = (await bases.findByIdForUpdate(sender.id))!;
         const receiving = (await bases.findById(receiver.id))!;
         const { base, transfer } = startTransfer(
@@ -162,12 +164,13 @@ async function seedTransfer(sender: Player, receiver: Player) {
             now
         );
         await transfers.insert(transfer);
+        await arrivals.add(transferArrival(transfer));
         await bases.update(base);
         return transfer;
     });
 }
 
-it("saves each side once at arrival and retains unsaved landings for replay", async () => {
+it("saves both sides once at arrival, whichever is read first", async () => {
     const sender = await player("carrier");
     const receiver = await player();
     const transfer = await seedTransfer(sender, receiver);
@@ -193,7 +196,7 @@ it("saves each side once at arrival and retains unsaved landings for replay", as
         },
     ]);
     expect(concurrent.json()).toEqual(inbox.json());
-    expect((await stored(receiver.id))?.resources.beta).toBe(200);
+    expect((await stored(receiver.id))?.resources.beta).toBe(215);
     expect((await read(receiver, "")).json().resources.beta.amount).toBe(215);
 
     now = addSeconds(now, 1);
@@ -201,7 +204,7 @@ it("saves each side once at arrival and retains unsaved landings for replay", as
         quests: [{ questId: "shipments", steps: [{ points: 1 }] }],
     });
     expect((await read(sender, "/reports")).json()).toEqual(inbox.json());
-    expect(await transactions.runAlone(({ transfers }) => transfers.prune(now))).toBe(0);
+    expect(await transactions.run(({ transfers }) => transfers.take(transfer.id))).toBeNull();
 
     now = addMilliseconds(transfer.arrivesAt, pruneMarginMs + 1);
     const pruned = await app.inject({
@@ -209,7 +212,7 @@ it("saves each side once at arrival and retains unsaved landings for replay", as
         url: "/maintenance/prune",
         headers: { authorization: "Bearer maintenance" },
     });
-    expect(pruned.json()).toMatchObject({ settledBases: 1, transfers: 1 });
+    expect(pruned.json()).toMatchObject({ settledBases: 0 });
     expect((await stored(receiver.id))?.resources.beta).toBe(215);
     expect((await read(receiver, "/reports")).json().reports).toMatchObject([
         { id: transfer.id, type: "transfer.received", payload: { delivered: { beta: 15 } } },

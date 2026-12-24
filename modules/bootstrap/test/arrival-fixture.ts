@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { ArrivalService, DomainEventBus, type ArrivalKind } from "@4x-engine/application";
-import { addMilliseconds, type Clock, type Repositories } from "@4x-engine/core";
+import { addMilliseconds, type Clock, type ContentPack, type Repositories } from "@4x-engine/core";
 import {
     isTemporaryDatabaseError,
     openFirstWorld,
@@ -81,6 +81,7 @@ export function startWorker(
         passMs?: number;
         clock?: Clock;
         limits?: Partial<DatabaseLimits>;
+        pack?: ContentPack;
     } = {}
 ): ArrivalService {
     const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl, { poolSize: 2 }), {
@@ -89,7 +90,7 @@ export function startWorker(
     });
 
     return new ArrivalService(
-        pack,
+        options.pack ?? pack,
         options.clock ?? clock,
         unitOfWork,
         new DomainEventBus(() => {}),

@@ -30,7 +30,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 
 /** One spawn on one map has rows, and a step for each other table. */
-const STEPS = 1 + 7;
+const STEPS = 1 + 6;
 
 /** A session that waits for the work lock alone, as cleanup and refunds do. */
 const WAITS_ALONE = "wait_event = 'advisory' and query like '%pg_advisory_xact_lock(%'";
@@ -318,4 +318,21 @@ it("keeps the connection pool open until the step in progress has ended", async 
     await closed;
 
     expect(await database.select().from(schema.receiptVoidCursors)).toHaveLength(1);
+});
+
+it("keeps the alliance history that a waiting arrival may ask about", async () => {
+    const app = await startApp();
+    const { id } = await player(app);
+    // Among them a stint that ended on 2 January.
+    await insertOldRows(database, id);
+    // Of a kind this server doesn't know, so it stays.
+    const arrival = { id: crypto.randomUUID(), kind: "other", rank: 30 };
+    const dueAt = new Date("2020-01-02");
+    await database.insert(schema.arrivals).values({ ...arrival, dueAt });
+
+    expect((await prune(app)).json()).toMatchObject({ memberships: 0 });
+
+    // It ended before this one is due, which therefore can't ask about it.
+    await database.update(schema.arrivals).set({ dueAt: new Date("2020-01-03") });
+    expect((await prune(app)).json()).toMatchObject({ memberships: 1 });
 });

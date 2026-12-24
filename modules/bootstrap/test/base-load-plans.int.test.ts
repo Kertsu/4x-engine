@@ -63,11 +63,13 @@ const FILLER_ROWS = {
     node_arrivals: `(world_id, node_id, march_id, base_id, arrives_at, army, modifiers,
             load_percent, speed_percent)
         select world_id, 'filler-' || i, id, id, at, '{}', '[]', 0, 0`,
-    base_attacks: `(march_id, defender_base_id, attacker_base_id, arrives_at, army, modifiers, load_percent)
-        select other_id, id, id, at, '{}', '[]', 0`,
-    reinforcements: `(id, sender_base_id, host_base_id, army, modifiers, started_at, arrives_at)
-        select other_id, id, id, '{}', '[]', at, at`,
-    transfers: `(id, from_base_id, to_base_id, sent, delivered, sent_at, arrives_at)
+    base_attacks: `(march_id, defender_base_id, attacker_base_id, arrives_at, army, modifiers, load_percent,
+            scheduled)
+        select other_id, id, id, at, '{}', '[]', 0, true`,
+    reinforcements: `(id, sender_base_id, host_base_id, army, modifiers, started_at, arrives_at,
+            arrived)
+        select other_id, id, id, '{}', '[]', at, at, true`,
+    transfers: `(id, from_base_id, to_base_id, sent, delivered, sent_at, lands_at)
         select other_id, id, id, '{}', '{}', at, at`,
     scouts: `(id, sender_base_id, target_base_id, started_at, arrives_at, returns_at)
         select other_id, id, id, at, at, at`,
@@ -170,11 +172,37 @@ it("finds what a membership change alters without reading a table in full", asyn
         })
     );
 
-    // Its enemy's and its own attack, and the rally of its ally.
+    // The rallies of its enemy, of its own and of its ally.
     expect(replaying).toHaveLength(3);
     const nodes = plans.flatMap(nodesOf);
     expect(nodes.map((node) => node["Relation Name"])).toEqual(
         expect.arrayContaining(["base_attacks", "marches", "rallies", "rally_joins"])
+    );
+    expect(nodes.filter(readsInFull)).toEqual([]);
+}, 120_000);
+
+it("finds who is in a march's attack without reading a table in full", async () => {
+    const { database, plans, base } = await recordPlans();
+    const stationed = (await database.select().from(schema.reinforcements)).find(
+        ({ hostBaseId }) => hostBaseId === base.id
+    )!;
+    const incoming = (await database.select().from(schema.baseAttacks)).find(
+        ({ defenderBaseId, scheduled }) => defenderBaseId === base.id && scheduled
+    )!;
+    plans.length = 0;
+
+    await new PgUnitOfWork(database).run(async ({ attacks, reinforcements }) => {
+        const { marchId, attackerBaseId } = incoming;
+        expect(await attacks.defendingAllyIds(marchId)).toEqual([stationed.senderBaseId]);
+        expect(await attacks.targetIds(attackerBaseId, marchId)).toEqual([]);
+        expect(await reinforcements.hostsOf([stationed.senderBaseId])).toEqual([base.id]);
+        const fights = await reinforcements.fightsOf([stationed.id]);
+        expect(fights.get(stationed.id)).toEqual({ defences: [], unsavedAt: [after(600)] });
+    });
+
+    const nodes = plans.flatMap(nodesOf);
+    expect(nodes.map((node) => node["Relation Name"])).toEqual(
+        expect.arrayContaining(["base_attacks", "marches", "reinforcements"])
     );
     expect(nodes.filter(readsInFull)).toEqual([]);
 }, 120_000);
@@ -214,8 +242,10 @@ async function insertFillerRows(database: Connection["db"]) {
 }
 
 /**
- * A base whose load runs every query there is: it attacks and is attacked, rallies, gathers,
- * scouts and is scouted, reinforces and is reinforced, gets a transfer, and is in an alliance that
+ * A base whose load runs every query there is: it rallies on a base and is rallied on, joins a
+ * rally on a spawn, has a march's attack on its way to it, gathers,
+ * scouts and is scouted, by one that has just landed too, which looks for transfers of the same
+ * instant, reinforces and is reinforced, gets a transfer, and is in an alliance that
  * has points in a running and in a finished event.
  */
 async function insertBusyBase(database: Connection["db"]) {
@@ -295,7 +325,8 @@ async function insertTravel(
 
     const spawn = { spawnId: "spawn-1", encounterId: "encounter-a", level: 1 };
     const rally = { rallyId: randomUUID(), rallyLaunchAt: after(60) };
-    const [rallying, gathering, attacking] = await database
+    const [ownRallyId, enemyRallyId] = [randomUUID(), randomUUID()];
+    const [rallying, gathering] = await database
         .insert(schema.marches)
         .values([
             { ...march, id: randomUUID(), ...spawn, ...rally },
@@ -305,21 +336,45 @@ async function insertTravel(
                 nodeId: "node-1",
                 gather: { loadPercent: 0, speedPercent: 0, recalledAt: null },
             },
-            { ...march, id: randomUUID(), targetBaseId: enemy.id },
+            {
+                ...march,
+                id: ownRallyId,
+                targetBaseId: enemy.id,
+                rallyId: ownRallyId,
+                rallyLaunchAt: rally.rallyLaunchAt,
+            },
         ])
         .returning();
 
     const deployment = { ...force, origin: { x: 0, y: 0 } };
-    await database.insert(schema.rallies).values({
+    const gathered = {
         ...trip,
-        id: rally.rallyId,
         worldId,
         allianceId,
-        target: { ...spawn, position: { x: 10, y: 10 } },
-        leaderBaseId: ally.id,
         leader: deployment,
         launchAt: rally.rallyLaunchAt,
-    });
+    };
+    const position = { x: 10, y: 10 };
+    await database.insert(schema.rallies).values([
+        {
+            ...gathered,
+            id: rally.rallyId,
+            target: { ...spawn, position },
+            leaderBaseId: ally.id,
+        },
+        {
+            ...gathered,
+            id: ownRallyId,
+            target: { baseId: enemy.id, position },
+            leaderBaseId: base.id,
+        },
+        {
+            ...gathered,
+            id: enemyRallyId,
+            target: { baseId: base.id, position },
+            leaderBaseId: enemy.id,
+        },
+    ]);
     await database.insert(schema.rallyJoins).values({
         rallyId: rally.rallyId,
         baseId: base.id,
@@ -345,28 +400,49 @@ async function insertTravel(
         baseId: base.id,
         speedPercent: 0,
     });
+    const { arrivesAt } = trip;
     await database.insert(schema.baseAttacks).values([
         {
-            ...arrival,
-            marchId: attacking.id,
+            marchId: ownRallyId,
+            rallyId: ownRallyId,
             defenderBaseId: enemy.id,
             attackerBaseId: base.id,
+            arrivesAt,
+        },
+        {
+            marchId: enemyRallyId,
+            rallyId: enemyRallyId,
+            defenderBaseId: base.id,
+            attackerBaseId: enemy.id,
+            arrivesAt,
         },
         {
             ...arrival,
             marchId: randomUUID(),
             defenderBaseId: base.id,
             attackerBaseId: enemy.id,
+            // Due after the load, as the base has nothing overdue.
+            arrivesAt: addSeconds(now, 60),
+            scheduled: true,
         },
     ]);
 
+    const stay = { ...trip, ...force, arrived: true };
     await database.insert(schema.reinforcements).values([
-        { ...trip, ...force, id: randomUUID(), senderBaseId: base.id, hostBaseId: ally.id },
-        { ...trip, ...force, id: randomUUID(), senderBaseId: ally.id, hostBaseId: base.id },
+        { ...stay, id: randomUUID(), senderBaseId: base.id, hostBaseId: ally.id },
+        { ...stay, id: randomUUID(), senderBaseId: ally.id, hostBaseId: base.id },
     ]);
     await database.insert(schema.scouts).values([
         { ...trip, returnsAt, id: randomUUID(), senderBaseId: base.id, targetBaseId: enemy.id },
         { ...trip, returnsAt, id: randomUUID(), senderBaseId: enemy.id, targetBaseId: base.id },
+        {
+            ...trip,
+            arrivesAt: now,
+            returnsAt,
+            id: randomUUID(),
+            senderBaseId: enemy.id,
+            targetBaseId: base.id,
+        },
     ]);
     await database.insert(schema.transfers).values({
         id: randomUUID(),

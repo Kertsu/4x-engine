@@ -24,6 +24,7 @@ import {
     type SettleSources,
     useItem,
 } from "../src/index.js";
+import { landAttacks } from "./attack-landings.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
 const load = (f: string) => JSON.parse(readFileSync(new URL(f, dir), "utf8"));
@@ -71,7 +72,7 @@ let history: Array<Membership> = [];
 const src: SettleSources = {
     base: async (id) => world.get(id) ?? null,
     spawnArrivals: async () => [],
-    transferArrivals: async () => [],
+    transfersLandingAt: async () => [],
     scouts: { arrivals: async () => [], result: async () => null },
     rallies: async (ids) => ids.flatMap((id) => rallies.get(id) ?? []),
     attackResult: async (id) => stored.get(id) ?? null,
@@ -90,7 +91,23 @@ function base(id: string, y: number, units: Army = {}): Base {
     return c;
 }
 const get = (id: string) => world.get(id)!;
-const read = (id: string, s: number) => settleWith(pack, src, get(id), at(s));
+/** Reads a base at `s`, once the list has landed the attacks due by then. */
+async function read(id: string, s: number) {
+    await landAttacks({ pack, sources: src, ids: () => world.keys(), load: get, save }, at(s));
+    return settleWith(pack, src, get(id), at(s));
+}
+const isResult = (value: unknown): value is AttackResult =>
+    typeof value === "object" && value !== null && "outcome" in value;
+
+/** How the last attack on the base ended, as its report has it. */
+function landing(c: Base): AttackResult {
+    const report = c.reports.findLast(({ type }) => type === "base.attacked");
+    const result = report?.payload.result;
+    if (!isResult(result)) {
+        throw new Error(`nothing landed on ${c.id}`);
+    }
+    return result;
+}
 
 /** Saves a settled base: landed results are stored and drop out of `incoming`, as in Postgres. */
 function save(c: Base) {
@@ -183,8 +200,7 @@ describe("base rally settlement", () => {
             )
         );
 
-        const landing = (await read("target", 120)).incoming[0];
-        expect(fought(landing.result)).toMatchObject({
+        expect(fought(landing(await read("target", 120)))).toMatchObject({
             winner: "defender",
             defenderLosses: { "unit-a": 0 },
         });
@@ -298,30 +314,6 @@ async function twoOnOne() {
     await attack("c", "b", { "unit-a": 4 }, 0);
 }
 
-/** Runs twoOnOne, saves b and a past the fights, optionally prunes, then reads all three. */
-const runPruned = async (prune: boolean) => {
-    await twoOnOne();
-    // b saves both landings; a saves its march's result, c hasn't been read since.
-    save(await read("b", 200));
-    save(await read("a", 200));
-    if (prune) {
-        // The rule: the defender stored the result and the attacker's saved march has one.
-        for (const id of stored.keys()) {
-            const m = [...world.values()].flatMap((x) => x.marches).find((x) => x.id === id);
-            if (!m || m.result) {
-                stored.delete(id);
-            }
-        }
-        expect([...stored.keys()]).toEqual(["c>b"]);
-    }
-    const order = prune ? ["c", "b", "a"] : ["a", "b", "c"];
-    const out = new Map<string, Base>();
-    for (const id of order) {
-        out.set(id, await read(id, 300));
-    }
-    return ["a", "b", "c"].map((id) => out.get(id));
-};
-
 describe("attacking a base", () => {
     it("travels centre to centre and refuses the base itself", async () => {
         base("a", 0, { "unit-a": 2 });
@@ -338,7 +330,7 @@ describe("attacking a base", () => {
         base("b", 6);
         await attack("a", "b", { "unit-a": 2 }, 0);
         const b = await read("b", 60);
-        const r = fought(b.incoming[0].result);
+        const r = fought(landing(b));
         expect(r).toMatchObject({ winner: "attacker", rounds: 0 });
         // Two unit-a carry 100 each; b has 506 alpha and 200 beta, the same share of each goes.
         expect(sum(r.loot!)).toBeLessThanOrEqual(200);
@@ -372,7 +364,7 @@ describe("attacking a base", () => {
         });
         await attack("a", "b", { "unit-a": 20 }, 0);
         const b = await read("b", 60);
-        expect(fought(b.incoming[0].result).loot).toEqual({ alpha: 106, beta: 50 });
+        expect(fought(landing(b)).loot).toEqual({ alpha: 106, beta: 50 });
         expect(b.resources.alpha).toBeCloseTo(200);
     });
 
@@ -384,7 +376,7 @@ describe("attacking a base", () => {
         const defender = await read("b", 60);
         const attacker = await read("a", 120);
 
-        expect(fought(defender.incoming[0].result).loot).toEqual({ alpha: 50, beta: 50 });
+        expect(fought(landing(defender)).loot).toEqual({ alpha: 50, beta: 50 });
         expect(defender.resources).toEqual({ alpha: 50, beta: 50, gems: 1000 });
         expect(attacker.reports.at(-1)?.payload.reward).toEqual({ alpha: 50, beta: 50 });
     });
@@ -394,7 +386,7 @@ describe("attacking a base", () => {
         world.set("b", { ...base("b", 6), resources: { alpha: 1000, beta: 0 } });
         await attack("a", "b", { "unit-a": 1 }, 0);
         // 100 load × 2.5.
-        expect(fought((await read("b", 60)).incoming[0].result).loot).toEqual({ alpha: 250 });
+        expect(fought(landing(await read("b", 60))).loot).toEqual({ alpha: 250 });
     });
 
     it("fights the ticked garrison at home; losses stick and a loss takes nothing", async () => {
@@ -403,7 +395,7 @@ describe("attacking a base", () => {
         world.set("b", setFormation(pack, b, 0, { army: { "unit-a": 5 }, defends: true }, t0));
         await attack("a", "b", { "unit-a": 1 }, 0);
         const settled = await read("b", 60);
-        const r = fought(settled.incoming[0].result);
+        const r = fought(landing(settled));
         expect(r.winner).toBe("defender");
         expect(r.loot).toEqual({});
         expect(settled.units["unit-a"]).toBe(5 - (r.defenderLosses["unit-a"] ?? 0));
@@ -420,7 +412,7 @@ describe("attacking a base", () => {
         // b sends all five away before a's attack lands at 60.
         await attack("b", "c", { "unit-a": 5 }, 10);
         await attack("a", "b", { "unit-a": 3 }, 0);
-        expect(fought((await read("b", 60)).incoming[0].result)).toMatchObject({
+        expect(fought(landing(await read("b", 60)))).toMatchObject({
             winner: "attacker",
             defenderLosses: {},
         });
@@ -438,7 +430,7 @@ describe("attacking a base", () => {
                 // role-b doubles hp when defending; picked after the attack was sent.
                 world.set("b", chooseRole(pack, await read("b", pickAt), "role-b", at(pickAt)));
             }
-            return fought((await read("b", 60)).incoming[0].result);
+            return fought(landing(await read("b", 60)));
         };
         expect((await run(null)).winner).toBe("draw");
         expect(await run(30)).toMatchObject({
@@ -470,8 +462,7 @@ describe("attacking a base", () => {
                 )
             );
 
-            const landing = (await read("defender", 60)).incoming[0];
-            expect(fought(landing.result).winner).toBe(winner);
+            expect(fought(landing(await read("defender", 60))).winner).toBe(winner);
         }
     );
 
@@ -479,7 +470,7 @@ describe("attacking a base", () => {
         await twoOnOne();
         const attackersFirst = [await read("a", 200), await read("c", 200), await read("b", 200)];
         await twoOnOne();
-        // The defender reads and saves first; the attackers then get its stored results.
+        // The defender reads and saves first.
         save(await read("b", 200));
         const b = get("b");
         const defenderFirst = [await read("a", 200), await read("c", 200), b];
@@ -510,9 +501,20 @@ describe("attacking a base", () => {
         );
     });
 
-    it("gives the same results after pruning attacks both sides have saved past", async () => {
-        const full = await runPruned(false);
-        expect(await runPruned(true)).toEqual(full);
+    it("keeps nothing of an attack once it landed, and changes nobody's result later", async () => {
+        await twoOnOne();
+        // Reading any base lands both, and saves every side of each.
+        await read("c", 60);
+        expect([...world.values()].flatMap((c) => c.incoming)).toEqual([]);
+        expect(stored.size).toBe(0);
+        const results = ["a", "c"].map((id) => get(id).marches[0].result);
+        expect(results.map((result) => fought(result).winner)).toEqual(["attacker", "attacker"]);
+
+        // Without the target nothing could be worked out again.
+        world.delete("b");
+        const later = [await read("a", 300), await read("c", 300)];
+        expect(later.map((c) => c.marches[0].result)).toEqual(results);
+        expect(later.map((c) => c.marches[0].returned)).toEqual([true, true]);
     });
 
     it("never lands a recalled attack", async () => {
@@ -566,7 +568,7 @@ describe("alliances", () => {
         const bFirst = await read("b", 120);
         expect(aFirst.marches[0].result).toEqual({ outcome: "no-target" });
         expect(aFirst.units).toEqual({ "unit-a": 2 });
-        expect(bFirst.incoming[0].result).toEqual({ outcome: "no-target" });
+        expect(landing(bFirst)).toEqual({ outcome: "no-target" });
         expect(bFirst.units).toEqual({ "unit-a": 1 });
         expect(bFirst.reports.at(-1)).toMatchObject({
             type: "base.attacked",
@@ -580,7 +582,7 @@ describe("alliances", () => {
         await attack("a", "b", { "unit-a": 2 }, 0);
         // a joins at 60, the very moment the attack lands: that moment is already past.
         history = [stint("b", 0), stint("a", 60)];
-        expect((await read("b", 60)).incoming[0].result?.outcome).toBe("fought");
+        expect(landing(await read("b", 60)).outcome).toBe("fought");
         expect((await read("a", 120)).marches[0].result?.outcome).toBe("fought");
     });
 
@@ -611,7 +613,7 @@ describe("shields", () => {
         await attack("a", "b", { "unit-a": 2 }, 0);
         await shield("b", 30);
         const b = await read("b", 60);
-        expect(b.incoming[0].result).toEqual({ outcome: "no-target" });
+        expect(landing(b)).toEqual({ outcome: "no-target" });
         expect(b.reports.at(-1)).toMatchObject({
             type: "base.attacked",
             payload: { result: { outcome: "no-target" }, lost: {} },

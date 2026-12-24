@@ -9,8 +9,12 @@ export function fromReinforcementRow(row: ReinforcementRow): Reinforcement {
     return {
         ...deployment,
         recall: recalledAt && returnsAt ? { at: recalledAt, returnsAt } : null,
-        defences: defences.map(({ at, ...defence }) => ({ ...defence, at: new Date(at) })),
+        defences: fromStoredDefences(defences),
     };
+}
+
+export function fromStoredDefences(defences: Array<StoredDefence>): Array<ReinforcementDefence> {
+    return defences.map(({ at, ...defence }) => ({ ...defence, at: new Date(at) }));
 }
 
 export function toStoredDefences(defences: Array<ReinforcementDefence>): Array<StoredDefence> {

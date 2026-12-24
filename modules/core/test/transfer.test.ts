@@ -9,6 +9,8 @@ import {
     parseContentPack,
     questStatuses,
     recordTransferSent,
+    reportTransferReturned,
+    returnTransfer,
     scaledByEffect,
     settle,
     startTransfer,
@@ -381,7 +383,7 @@ describe("dispatch", () => {
 });
 
 describe("landing", () => {
-    it("uses the storage at arrival and never replays a transfer at the saved checkpoint", () => {
+    it("uses the storage at arrival, also one that is finished at that moment", () => {
         const storage = parseContentPack({
             ...files,
             base: pack.base,
@@ -398,13 +400,12 @@ describe("landing", () => {
         const sent = startTransfer(storage, sender, order, { wood: 10 }, now).transfer;
         const first = { ...sent, arrivesAt: addSeconds(now, 1) };
         const second = { ...sent, id: "second", arrivesAt: addSeconds(now, 2) };
-        const inputs = { transfers: [second, first] };
 
-        const landed = settle(storage, building, first.arrivesAt, inputs);
+        const landed = landTransfer(storage, settle(storage, building, first.arrivesAt), first);
         expect(landed.resources.wood).toBe(100);
         expect(landed.reports.map(({ id }) => id)).toEqual([first.id]);
 
-        const finished = settle(storage, landed, second.arrivesAt, inputs);
+        const finished = landTransfer(storage, settle(storage, landed, second.arrivesAt), second);
         expect(finished.resources.wood).toBe(110);
         expect(finished.reports.map(({ id }) => id)).toEqual([first.id, second.id]);
     });
@@ -543,6 +544,62 @@ describe("landing", () => {
         expect(questStatuses(taxed, reported, transfer.arrivesAt)[0].steps).toMatchObject([
             { points: 0 },
             { points: 0 },
+        ]);
+    });
+});
+
+describe("going back", () => {
+    it("gives the sender the full load, tax included, above a full storage and after its debt", () => {
+        const taxed = parseContentPack({
+            ...files,
+            base: { ...pack.base, transferTaxPercent: 50 },
+        });
+        const load = { wood: 20, food: 20 };
+        const { base, transfer } = startTransfer(taxed, sender, order, load, now);
+        expect(transfer.delivered).toEqual({ wood: 10, food: 10 });
+        const refilled: Base = {
+            ...base,
+            resourcesAt: transfer.arrivesAt,
+            resources: { wood: 100, food: 0 },
+            debt: { food: 5 },
+        };
+
+        const returned = returnTransfer(refilled, transfer);
+
+        expect(returned.resources).toEqual({ wood: 120, food: 15 });
+        expect(returned.debt).toEqual({});
+        expect(returned.reports).toEqual([
+            {
+                id: transfer.id,
+                type: "transfer.returned",
+                at: transfer.arrivesAt,
+                read: false,
+                payload: {
+                    transferId: transfer.id,
+                    fromBaseId: sender.id,
+                    toBaseId: receiver.id,
+                    returned: load,
+                },
+            },
+        ]);
+        expect(returned.analytics).toEqual([]);
+        // What is above the cap stays: production stops, and nothing is thrown away.
+        const later = settle(taxed, returned, addSeconds(transfer.arrivesAt, 3600));
+        expect(later.resources.wood).toBe(120);
+    });
+
+    it("tells the receiver, whose goods stay as they are", () => {
+        const { transfer } = startTransfer(pack, sender, order, { wood: 10 }, now);
+
+        const told = reportTransferReturned(receiver, transfer);
+
+        expect(told).toEqual({ ...receiver, reports: [expect.any(Object)] });
+        expect(told.reports).toMatchObject([
+            {
+                type: "transfer.returned",
+                at: transfer.arrivesAt,
+                payload: { returned: { wood: 10 } },
+            },
         ]);
     });
 });

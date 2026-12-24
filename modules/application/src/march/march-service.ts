@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 
 import {
     alliesAt,
+    attackArrival,
     arrivalOf,
     attackOf,
-    MarchErrors,
     marchPhase,
     nodeArrivalOf,
     nodeArrivalsFor,
@@ -74,10 +74,8 @@ export class MarchService {
 
     /**
      * Calls a march back on foot (see recallMarch's `walk`). A march gathering at a node leaves it
-     * now; one still on its way never arrives, so its arrival row is removed.
-     *
-     * Throws `MARCH_NOT_RECALLABLE` too for an attack whose landing the defender has saved: a
-     * server whose clock is ahead can do that a little before `now`.
+     * now; one still on its way never arrives, so its arrival is removed. That of an attack
+     * involves the target too, so both bases are locked.
      */
     recallMarch(accountId: string, baseId: string, marchId: string): Promise<BaseView> {
         return this.commands.run(
@@ -103,8 +101,9 @@ export class MarchService {
 
                 return recalled;
             },
-            // No other base, but the march may have been sent later than the clock says it is.
-            { lockAlso: [] }
+            // Without a target too, `now` is no earlier than the base's last save: the march may
+            // have been sent later than the clock says it is.
+            { lockAlso: ({ attacks }) => attacks.targetIds(baseId, marchId) }
         );
     }
 
@@ -157,8 +156,9 @@ export class MarchService {
         );
         const sent = startAttack(this.pack, base, { id: march.id, ...target }, army, now);
 
-        // Recorded on the defender before it can land, so every later settle of it lands it.
-        await repositories.attacks.add(march.baseId, attackOf(this.pack, sent, latestMarch(sent)));
+        const attack = attackOf(this.pack, sent, latestMarch(sent));
+        await repositories.attacks.add(march.baseId, attack);
+        await repositories.arrivals.add(attackArrival(march.baseId, attack));
         publishMarchDispatched(repositories.domainEvents, sent.id, latestMarch(sent));
 
         return sent;
@@ -169,8 +169,7 @@ export class MarchService {
      * only replays from now on see the change. A march that turned around before arriving has its
      * arrival still in the future, and no reader can have seen its outcome yet: deleting the row
      * changes no observed result, and later replays act as if it was never sent. Same unit of
-     * work, so a recall either fully happens or not at all. The one exception is an attack that a
-     * server whose clock is ahead has landed already: it stays, and the recall is refused.
+     * work, so a recall either fully happens or not at all.
      */
     private async forgetArrival(repositories: Repositories, march: March | undefined, now: Date) {
         if (!march) {
@@ -180,9 +179,8 @@ export class MarchService {
         if (march.nodeId && marchPhase(march, now) === "gathering") {
             await repositories.nodes.recall(march.id, now);
         } else if (march.targetBaseId) {
-            if (!(await repositories.attacks.remove(march.id))) {
-                throw MarchErrors.MARCH_NOT_RECALLABLE("the march has landed");
-            }
+            await repositories.arrivals.remove(march.id);
+            await repositories.attacks.take(march.id);
         } else if (march.nodeId) {
             await repositories.nodes.removeArrival(march.id);
         } else {

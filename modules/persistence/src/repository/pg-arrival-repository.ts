@@ -349,6 +349,15 @@ export class PgArrivalRepository implements ArrivalRepository {
         return rows.map(toArrival);
     }
 
+    async earliestDue(): Promise<Date | null> {
+        const [first] = await this.db
+            .select({ dueAt: arrivals.dueAt })
+            .from(arrivals)
+            .orderBy(...FIRST_TO_LAST)
+            .limit(1);
+        return first?.dueAt ?? null;
+    }
+
     async dueOfOtherKinds(
         now: Date,
         kinds: ReadonlyArray<string>

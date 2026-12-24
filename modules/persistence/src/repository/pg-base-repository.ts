@@ -74,7 +74,6 @@ import {
     scoutLockIds,
     scoutsInvolving,
 } from "./pg-scout-repository.js";
-import { transferAfterCheckpoint, transfersInvolving } from "./pg-transfer-repository.js";
 import { shieldColumns, withShieldStates } from "./shield-columns.js";
 
 /** Two bases may not share a tile of one map; see the bases table. */
@@ -421,7 +420,7 @@ export class PgBaseRepository implements BaseRepository {
     async staleIds(before: Date): Promise<Array<string>> {
         const marches = schema.marches;
         const attacks = schema.baseAttacks;
-        const { bases, reinforcements, scouts, transfers } = schema;
+        const { bases, reinforcements, scouts } = schema;
 
         const rows = await this.db
             .select({ id: marches.baseId })
@@ -454,18 +453,6 @@ export class PgBaseRepository implements BaseRepository {
             .union(
                 this.db
                     .select({ id: bases.id })
-                    .from(transfers)
-                    .innerJoin(bases, transfersInvolving(bases.id))
-                    .where(
-                        and(
-                            lt(transfers.arrivesAt, before),
-                            transferAfterCheckpoint(bases.resourcesAt)
-                        )
-                    )
-            )
-            .union(
-                this.db
-                    .select({ id: bases.id })
                     .from(scouts)
                     .innerJoin(bases, scoutsInvolving(bases.id))
                     .where(
@@ -477,7 +464,7 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     async unsettledIds(before: Date): Promise<Array<string>> {
-        const { arrivalBases, bases, marches, queueJobs: jobs, scouts, transfers } = schema;
+        const { arrivalBases, bases, marches, queueJobs: jobs, scouts } = schema;
 
         const rows = await this.db
             .select({ id: bases.id })
@@ -500,18 +487,6 @@ export class PgBaseRepository implements BaseRepository {
                             .select({ id: jobs.baseId })
                             .from(jobs)
                             .where(and(eq(jobs.baseId, bases.id), lt(jobs.startedAt, before)))})`,
-                        exists(
-                            this.db
-                                .select({ id: transfers.id })
-                                .from(transfers)
-                                .where(
-                                    and(
-                                        eq(transfers.fromBaseId, bases.id),
-                                        transferAfterCheckpoint(bases.resourcesAt),
-                                        lt(transfers.arrivesAt, before)
-                                    )
-                                )
-                        ),
                         exists(
                             this.db
                                 .select({ id: scouts.id })
@@ -1035,23 +1010,16 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     /**
-     * Stores the result of each attack this base's settle has landed; set once, never changed.
-     * Throws `RetryWork` when one of them is gone: its march was recalled after the base was
-     * loaded, so the base was settled as if a march had landed that turned around. An attack that
-     * has its result already isn't gone, as when a unit of work saves the same base twice.
+     * Stores the result of each rally's attack this base's settle has landed; set once, never
+     * changed. A march's own attack is taken away by the arrival that lands it.
      */
     private async saveLandedAttacks(base: Base) {
         const { baseAttacks } = schema;
-        for (const attack of base.incoming.filter((incoming) => incoming.result)) {
-            const result = JSON.stringify(attack.result);
-            const saved = await this.db
+        for (const attack of base.incoming.filter(({ result }) => result)) {
+            await this.db
                 .update(baseAttacks)
-                .set({ result: sql`coalesce(${baseAttacks.result}, ${result}::jsonb)` })
-                .where(eq(baseAttacks.marchId, attack.marchId))
-                .returning({ id: baseAttacks.marchId });
-            if (saved.length === 0) {
-                throw new RetryWork();
-            }
+                .set({ result: attack.result })
+                .where(and(eq(baseAttacks.marchId, attack.marchId), isNull(baseAttacks.result)));
         }
     }
 
