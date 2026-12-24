@@ -42,6 +42,10 @@ export type Receipt = ReceiptKey &
         /** No reservation of the base's matched it, so it was granted past the gates. */
         unreserved: boolean;
         voidedAt: Date | null;
+        /**
+         * What was missing of `items` when the void took them. Not what was missing of the rewards
+         * it took back, though a server of an earlier version counted those too.
+         */
         unrecoveredItems: Amounts;
     };
 

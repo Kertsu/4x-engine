@@ -463,3 +463,37 @@ it("retracts only saved contributions to mutable scores and recovers lost claims
     });
     expect(recordReceiptVoid(pack, base, product.id, at).events[0].points).toBe(12);
 });
+
+it("counts what is missing of the purchase itself, not of the rewards it earned", () => {
+    const now = new Date("2026-01-02T00:00:00Z");
+    const count = { on: "receipt.granted", points: 5 };
+    const pack = parseContentPack({
+        ...files,
+        products: [product],
+        quests: {
+            quests: [
+                {
+                    id: "permanent",
+                    reset: "none",
+                    steps: [{ count, target: 5, reward: { items: { crate: 1 } } }],
+                },
+            ],
+        },
+    });
+    const founded = foundBase(
+        pack,
+        { id: "base", accountId: "account", homeWorldId: "world" },
+        now
+    );
+    const granted = grantReceipt(pack, founded, getProduct(pack, product.id), "fake", now);
+    const { base: paid } = claimQuestStep(pack, granted.base, "permanent", 0, now);
+    expect(paid.items).toEqual({ crate: 3 });
+    const retract = (crates: number) =>
+        retractReceipt({ ...paid, items: { crate: crates } }, granted.grant, {
+            at: now,
+            unfinalizedEventPoints: [],
+        }).unrecoveredItems;
+
+    expect(retract(2)).toEqual({});
+    expect(retract(1)).toEqual({ crate: 1 });
+});

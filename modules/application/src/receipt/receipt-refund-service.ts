@@ -1,5 +1,4 @@
 import {
-    addAmounts,
     addMilliseconds,
     ArrivalPending,
     clawBackEventTiers,
@@ -512,7 +511,6 @@ export class ReceiptRefundService {
                 unfinalizedEventPoints
             );
             const payer = clawBackEventTiers(retracted.base, scoresByClaimant.get(base.id) ?? []);
-            let unrecoveredItems = addAmounts(retracted.unrecoveredItems, payer.unrecoveredItems);
             for (const [claimantId, scores] of scoresByClaimant) {
                 if (claimantId === base.id) {
                     continue;
@@ -526,11 +524,11 @@ export class ReceiptRefundService {
                         await bases.update(recovered.base, {
                             replaceEventClaimsIn: affectedWindows,
                         });
-                        unrecoveredItems = addAmounts(unrecoveredItems, recovered.unrecoveredItems);
                     }
                 }
             }
 
+            const { unrecoveredItems } = retracted;
             if (!(await receipts.markVoided(key, { voidedAt, unrecoveredItems }))) {
                 throw CommonErrors.CONFLICT("receipt changed during refund reconciliation");
             }

@@ -9,7 +9,6 @@ import {
 } from "../event/event.js";
 import { applyBaseFact, recordBaseFact } from "../fact/record-fact.js";
 import { retractQuestProgress } from "../quest/quest.js";
-import { addAmounts } from "../shared/amounts.js";
 import type { ReceiptGrant } from "./receipt.js";
 
 /** Grants the resolved product to a base already settled to `now` and records its fact. */
@@ -54,7 +53,10 @@ export function clawBackReceipt(
 
 type RetractionOptions = { at: Date; unfinalizedEventPoints: Array<EventContribution> };
 
-/** Recovers direct credits, points and personal rewards. Alliance tiers use the new shared total. */
+/**
+ * Recovers direct credits, points and personal rewards. Alliance tiers use the new shared total.
+ * `unrecoveredItems` are the receipt's own: what is missing of those rewards isn't in it.
+ */
 export function retractReceipt(
     base: Base,
     grant: Omit<ReceiptGrant, "eventPoints">,
@@ -73,13 +75,7 @@ export function retractReceipt(
     const tiers = clawBackEventTiers(retracted, scores);
     const quests = retractQuestProgress(tiers.base, grant.questProgress, at);
 
-    return {
-        base: quests.base,
-        unrecoveredItems: addAmounts(
-            addAmounts(receipt.unrecoveredItems, tiers.unrecoveredItems),
-            quests.unrecoveredItems
-        ),
-    };
+    return { base: quests.base, unrecoveredItems: receipt.unrecoveredItems };
 }
 
 /** Records the void once recovery is complete, at the reconciliation time. */
