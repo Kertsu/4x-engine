@@ -12,6 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 import { allianceOf, foundPlayer, type Player } from "./alliance-players.js";
 import { arrivalDatabase } from "./arrival-fixture.js";
 import { attackPack, attackPlayer, RALLY_WAIT_SECONDS, removePack } from "./attack-players.js";
+import { randomFrom } from "./seeded-random.js";
 import { createApp } from "./test-app.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
@@ -164,15 +165,6 @@ describe("a base that joined by a clock ahead and gets out by one behind", () =>
         expect(departures).toMatchObject([{ allianceId, at: state.now }]);
     });
 });
-
-/** A small, seeded pseudo-random generator, so a failing run can be repeated by its seed. */
-function randomFrom(seed: number) {
-    let random = seed;
-    return (limit: number) => {
-        random = (Math.imul(random, 1_103_515_245) + 12_345) & 0x7fffffff;
-        return Math.floor((random / 0x80000000) * limit);
-    };
-}
 
 const STEPS = 150;
 /** The most that servers' clocks may be apart is 5 seconds: each is half of it off. */

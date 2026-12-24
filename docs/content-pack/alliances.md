@@ -14,6 +14,8 @@ A founding, a join, a leave, a kick, a disband and the deletion of an account co
 
 No change of a base counts from before its last one, which a server whose clock is ahead may have made. A base that has just left an alliance joins or founds the next one from the end of its last stint at the earliest, and one that has just joined leaves, is kicked or loses its alliance from its join at the earliest. A disband counts from the latest join among its members, for all of them. So a base is never in two alliances at once, and no stint ends before it began. The answer, the reports and the events of the change carry that moment, so it can be up to a few seconds later than the server's time.
 
+A change of a [rank or title](#ranks-and-titles) counts from the server's time too, or from the change of membership that brings it. It never counts from before the join of the base that gets the seat, nor from before the last change of a seat it touches: when a seat that ends began, when the base last lost a rank or title of the same kind, in any alliance, and when anyone last lost the same one in this alliance. Everything that ends and begins with one change does so at one moment, such as a rank and the title lost with it, or the seats of an old and a new leader. In a disband, which gives nobody a seat, one that began later than the disband ends when it began, and all others end with the disband. So no rank or title ends before it began, and one with a single seat never has two holders at once. After a change by a server whose clock is ahead, a rank can therefore begin or end up to a few seconds after the join or the leave that it comes with.
+
 ## Joining
 
 An alliance's `joinPolicy` says who may join it. A new alliance starts with `request`.

@@ -66,12 +66,15 @@ export type AllianceRepository = {
      * Saves the name, tag (keeping the replaced one through `at`), leader, description, join
      * policy, members and their ranks: a stint ends at `at` for each member no longer listed, and
      * starts at its `joinedAt` for each new one; either raises the membership version by one, as
-     * the founder's stint of insert does. Same failures as insert. Returns what went with the
+     * the founder's stint of insert does. Every rank and title that changes does so at one moment:
+     * `at`, or later when a server whose clock is ahead has dated a holder's join or the last
+     * change of one of those seats later. Same failures as insert. Returns what went with the
      * stints it started: one at most, as bases join one by one.
      */
     update(alliance: Alliance, at: Date): Promise<DroppedByJoin>;
     /**
-     * Disbands: ends every stint at `at`, keeps its tag through `at`, and deletes the alliance.
+     * Disbands: ends every stint at `at`, and a rank or title that began later when it began, keeps
+     * its tag through `at`, and deletes the alliance.
      * Returns the bases that had asked to join it.
      */
     remove(id: string, at: Date): Promise<Array<string>>;
