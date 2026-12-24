@@ -10,6 +10,7 @@ import {
     getProduct,
     getReservableProduct,
     grantReceipt,
+    latestNotices,
     parseContentPack,
     productsOf,
     recordReceiptVoid,
@@ -496,4 +497,29 @@ it("counts what is missing of the purchase itself, not of the rewards it earned"
 
     expect(retract(2)).toEqual({});
     expect(retract(1)).toEqual({ crate: 1 });
+});
+
+/** So many minutes into 2026. */
+const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute));
+
+it("keeps what the store told last of each purchase, in whatever order it is listed", () => {
+    const reversal = { transactionId: "1", reversedAt: at(20) };
+    // Refunded before the reversal and told of after it, and the other way round.
+    const again = { transactionId: "1", voidedAt: at(10), signedAt: at(30) };
+    const before = { transactionId: "1", voidedAt: at(5), signedAt: at(15) };
+    const other = { transactionId: "2", voidedAt: at(1) };
+
+    for (const listed of [
+        [before, reversal, other],
+        [reversal, other, before],
+    ]) {
+        expect(latestNotices(listed)).toHaveLength(2);
+        expect(latestNotices(listed)).toEqual(expect.arrayContaining([reversal, other]));
+        expect(latestNotices([again, ...listed])).toEqual(expect.arrayContaining([again, other]));
+    }
+
+    // Told at the same moment, the reversal counts, as it does for the ledger.
+    const refund = { transactionId: "1", voidedAt: at(20) };
+    expect(latestNotices([refund, reversal])).toEqual([reversal]);
+    expect(latestNotices([reversal, refund])).toEqual([reversal]);
 });

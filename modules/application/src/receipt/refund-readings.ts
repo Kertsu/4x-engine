@@ -1,5 +1,6 @@
 import {
     addMilliseconds,
+    latestNotices,
     type ArrivalPending,
     MS_PER_SECOND,
     type Clock,
@@ -207,15 +208,7 @@ export class RefundReadings {
     }
 }
 
-/** Both lists; of a purchase in both, what the later one says. */
+/** Both lists, or null when the store can't be asked any more. */
 function withLater(earlier: Listed | undefined, later: Listed): Listed {
-    if (!earlier || !later) {
-        return later;
-    }
-
-    return [
-        ...new Map(
-            [...earlier, ...later].map((entry) => [entry.transactionId, entry] as const)
-        ).values(),
-    ];
+    return later && latestNotices([...(earlier ?? []), ...later]);
 }

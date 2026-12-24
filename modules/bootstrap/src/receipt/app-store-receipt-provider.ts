@@ -4,9 +4,8 @@ import {
     ReceiptErrors,
     type Clock,
     type ReceiptProvider,
-    type ReversedVoid,
+    type StoreNotice,
     type VerifiedReceipt,
-    type VoidedReceipt,
 } from "@4x-engine/core";
 import { z } from "zod";
 
@@ -94,7 +93,7 @@ export class AppStoreReceiptProvider implements ReceiptProvider {
      * What Apple refunded of paid purchases, all of it or an error (see AppStoreRefundHistory).
      * Null without `api`: it can't ask Apple then, so none are covered.
      */
-    async listVoided(since: Date | null): Promise<Array<VoidedReceipt | ReversedVoid> | null> {
+    async listVoided(since: Date | null): Promise<Array<StoreNotice> | null> {
         return this.refunds?.list(APPLE_PRODUCTION, since) ?? null;
     }
 
