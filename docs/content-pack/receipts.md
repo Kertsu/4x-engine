@@ -183,6 +183,10 @@ A window that scores `receipt.granted` freezes when each store was read through 
 
 Play exposes 30 days of void history. Poll regularly; an older cursor can only recover voids Play still returns. Play applies the cursor to when it detected the void, so a returned void's actual timestamp can be earlier than the cursor.
 
+Each poll starts an hour before the cursor, but not before the oldest void Play still shows. The cursor is the time of the server that asked, and when its clock is ahead of Play's, a refund that Play saw in those seconds lies before it. The hour that is read twice changes nothing: the cursor doesn't move back, and the ledger knows which refunds it has.
+
+**Refund with the option to revoke.** Play lists only refunds of [revoked orders](https://developers.google.com/android-publisher/voided-purchases). The engine never hears of one that you make in the Play Console, or through Google's API, without that option: the player keeps the goods, the points stay in the rankings, and `refundCount` doesn't count it.
+
 ### Refunds of the App Store
 
 With the [three variables of its key](../getting-started.md#setup), the server asks Apple's App Store Server API for the notifications it sent about the app ([Get Notification History](https://developer.apple.com/documentation/appstoreserverapi/get-notification-history)), page by page. Each notification, and the transaction in it, must be [signed by Apple](#apples-signature), as a purchase is. These notifications count, for a consumable of the app:

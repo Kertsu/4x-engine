@@ -32,8 +32,10 @@ import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { serverLogger } from "../src/log/server-logger.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { GooglePlayReceiptProvider } from "../src/receipt/google-play-receipt-provider.js";
 import { addArrival, testArrival } from "./arrival-kinds.js";
 import { copyFixturePack, unbootedPack } from "./content-packs.js";
+import { startGooglePlayStub } from "./google-play-stub.js";
 import { createApp, TEST_AUTH } from "./test-app.js";
 import { connectForTest, startPostgres, WAIT } from "./test-database.js";
 
@@ -1287,3 +1289,55 @@ it("uses a late answer to an operator's pass by itself, and stops while a store 
     await handled();
     expect(await database.$count(schema.unmatchedReceiptVoids)).toBe(1);
 }, 120_000);
+
+it("takes back a purchase that Play saw refunded while the server's clock was ahead", async () => {
+    /** How far Play's clock is behind the server's. */
+    const behindSeconds = 5;
+    let buyer: string | undefined;
+    const seenAt = new Map<string, Date>();
+    const play = await startGooglePlayStub(({ url }) => {
+        if (url.pathname === "/token") {
+            return { body: { access_token: "token", expires_in: 3600 } };
+        }
+        if (url.pathname.endsWith("/voidedpurchases")) {
+            const from = Number(url.searchParams.get("startTime") ?? 0);
+            const voidedPurchases = [...seenAt]
+                .filter(([, at]) => at.getTime() >= from)
+                .map(([orderId, at]) => ({ orderId, voidedTimeMillis: String(at.getTime()) }));
+            return { body: { voidedPurchases } };
+        }
+        return {
+            body: {
+                orderId: url.pathname.split("/").at(-1),
+                purchaseState: 0,
+                obfuscatedExternalAccountId: buyer,
+            },
+        };
+    });
+    onTestFinished(() => play.close());
+    const provider = new GooglePlayReceiptProvider(play.config, { now: () => now });
+    const server = startServer({ receiptProviders: new Map([["google-play", provider]]) });
+    const { accountId, baseId } = await player(server);
+    buyer = accountId;
+    await server.receipts.grant(accountId, baseId, {
+        provider: "google-play",
+        receipt: { productId: "pack", purchaseToken: "order" },
+    });
+    now = addSeconds(start, 60);
+    const askedAt = now;
+    expect(await server.refunds.reconcile()).toMatchObject({ refundedReceipts: 0 });
+    expect(await cursorOf("google-play")).toEqual(askedAt);
+
+    now = addSeconds(now, 1);
+    seenAt.set("order", addSeconds(now, -behindSeconds));
+    now = addSeconds(now, 60);
+
+    expect(await server.refunds.reconcile()).toMatchObject({ refundedReceipts: 1, pending: [] });
+    expect(await statuses()).toEqual({ "google-play": "voided" });
+    expect(await cursorOf("google-play")).toEqual(now);
+
+    // It is listed again, and changes nothing.
+    now = addSeconds(now, 60);
+    expect(await server.refunds.reconcile()).toMatchObject({ refundedReceipts: 0, pending: [] });
+    expect(await database.select().from(schema.accounts)).toMatchObject([{ refundCount: 1 }]);
+});
