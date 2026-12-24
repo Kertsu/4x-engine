@@ -5,6 +5,7 @@ import { MAX_CLOCK_DIFFERENCE_MS, MS_PER_DAY, MS_PER_HOUR, MS_PER_SECOND } from 
 import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "@4x-engine/persistence";
 
 import type { IdTokenConfig } from "../identity/id-token-providers.js";
+import type { FcmConfig } from "../notification/fcm-notification-adapter.js";
 import type { AppStoreConfig } from "../receipt/app-store-receipt-provider.js";
 import type { AppStoreApiConfig } from "../receipt/app-store-refund-history.js";
 import type { AppConfig } from "./app-config.js";
@@ -315,6 +316,23 @@ function appStoreApiEnv(): AppStoreApiConfig | undefined {
     return { issuerId, keyId, privateKeyPath };
 }
 
+/**
+ * Pushes through FCM, on with FCM_SERVICE_ACCOUNT_KEY. Throws for a project id without the key. The
+ * adapter checks both values.
+ */
+function fcmEnv(): FcmConfig | undefined {
+    const serviceAccountKeyPath = process.env.FCM_SERVICE_ACCOUNT_KEY;
+    const projectId = process.env.FCM_PROJECT_ID || undefined;
+    if (!serviceAccountKeyPath) {
+        if (projectId) {
+            throw new Error("FCM_PROJECT_ID needs FCM_SERVICE_ACCOUNT_KEY, the key to send with");
+        }
+        return undefined;
+    }
+
+    return { serviceAccountKeyPath, projectId };
+}
+
 /** A time limit in seconds, as milliseconds. Never 0, which Postgres reads as no limit. */
 function limitEnv(name: string, fallbackMs: number): number {
     const seconds = numberEnv(name, {
@@ -594,6 +612,7 @@ export function appConfigFromEnvironment(): AppConfig {
                 ? { packageName, serviceAccountKeyPath }
                 : undefined,
         appStore: appStoreEnv(),
+        fcm: fcmEnv(),
         pruneIntervalMs:
             pruneIntervalMinutes && pruneIntervalMinutes * SECONDS_PER_MINUTE * MS_PER_SECOND,
         pruneMarginMs: pruneMarginHours === undefined ? undefined : pruneMarginHours * MS_PER_HOUR,

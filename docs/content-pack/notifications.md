@@ -148,7 +148,7 @@ A push is written where the change that causes it is saved, in the same transact
 
 Each row says whose push it is (the account that owns the base when it is written), which base and world it is about (the base's home world, as a device can have a base in several), its trigger, its data and when it is due: now for an attack or a scout, the launch for a rally, the time something ends for a job. What a push holds is only what its player can already see in the game, such as the attacker's base and when it arrives; never army sizes.
 
-**Without an adapter, nothing is written.** A server that can't send pushes would only pile them up, so with no adapter configured the listener writes nothing, and there is no loop and no `POST /maintenance/notifications`. Give every server the same adapter: a server without one writes no push for the actions it carries out. There is no real adapter yet (FCM comes with #133), so for now no server sends pushes.
+**Without an adapter, nothing is written.** A server that can't send pushes would only pile them up, so with no adapter configured the listener writes nothing, and there is no loop and no `POST /maintenance/notifications`. Give every server the same adapter: a server without one writes no push for the actions it carries out. The one there is sends through [FCM](#fcm).
 
 ### Keys and collapsing
 
@@ -201,6 +201,69 @@ Pushes are sent at least once, and a few cases can send one twice:
 | The server stops cleanly in the middle of a pass                                                                     | Sent once. Sends in progress finish and their outcomes are saved; what was claimed and not sent is given back, due at once, without counting an attempt. The same when its pack is [outdated](../getting-started.md#outdated-server) or its [clock is wrong](../getting-started.md#wrong-clock). |
 
 Nothing is lost silently: a push that is never sent ends as `failed` or `skipped`, or [maintenance](pruning.md#notifications) deletes it once it is due longer than the margin ago.
+
+### FCM
+
+With a [service account's key](../getting-started.md#push-notifications) the server sends through Firebase Cloud Messaging (FCM), to Android, to iPhones by way of Apple, and to browsers. Each device gets a message of its own, with these fields as its `data`, every one a string:
+
+| Field       | Value                                                                                                                      |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `id`        | The push, the same for every try.                                                                                          |
+| `type`      | The trigger, such as `attack.incoming`.                                                                                    |
+| `baseId`    | The base it is about.                                                                                                      |
+| `worldId`   | That base's home world.                                                                                                    |
+| `data`      | The trigger's data as JSON in a string, such as `{"attackerBaseId":"…","arrivesAt":"2026-01-01T00:10:00.000Z"}`: parse it. |
+| `createdAt` | When this version of its key was asked for, as ISO text.                                                                   |
+
+There is no `notification` block and no text, so no phone shows anything by itself. Besides these fields an app may find some of Google's or Apple's own, such as `from`, `aps` and those that start with `google.` or `gcm.`; none has one of the names above.
+
+**A client** does this with a message:
+
+1. Drop it if it has seen its `id`, or a later `createdAt` for the same thing.
+2. Drop it if it is no use any more: its `expiresAt`, or an attack's `arrivesAt`, has passed.
+3. Put `type` and `data` into words in the player's language, naming the base and its world, and show that as a local notification. Ignore a `type` it doesn't know: a newer server may send more.
+
+It [registers](#devices) its FCM token at every start of the app, after every sign-in, and when Firebase says the token is a new one. On an iPhone that is the token Firebase gives, not Apple's.
+
+**What an iPhone can't do.** iOS treats a push without text as a background update, and promises nothing for it:
+
+- It may come late or not at all. Apple holds such pushes back to save the battery, and advises no more than two or three an hour. It takes none at high priority, so even an attack can't wake an iPhone at once.
+- While one is held back, a newer one takes its place, whatever it is about.
+- An app that the player closed by swiping it away gets none until they open it again, and neither does one with Background App Refresh turned off.
+
+So on an iPhone these pushes are a help and no warning to rely on: the app reads the base when it opens. A warning that always shows needs a push with text, which the engine doesn't send.
+
+**Priority and lifetime.** FCM keeps a message for a phone that is off, but not past the moment it helps nobody:
+
+| Trigger                                                                                  | Wakes a sleeping Android phone | Kept until                    |
+| ---------------------------------------------------------------------------------------- | ------------------------------ | ----------------------------- |
+| `attack.incoming`, `rally.incoming`                                                      | yes                            | the `arrivesAt` of its `data` |
+| `scout.incoming`                                                                         | yes                            | a day later                   |
+| `alliance.invite`                                                                        | no                             | the `expiresAt` of its `data` |
+| `job.done`, `march.returned`, `transfer.received`, `alliance.request`, `alliance.joined` | no                             | a day later                   |
+
+Any push with an `expiresAt` is kept no longer than that, and none longer than 28 days, the most FCM allows. A try after the `arrivesAt` still goes to a phone that is on, and is kept for no other. One that doesn't wake a sleeping phone comes when the phone next wakes by itself, or is used. Show a notification for each push that does wake it: Android lowers the priority of an app that often wakes the phone and shows nothing.
+
+**What FCM answers:**
+
+| Answer                                                        | What happens                                                                                                                                                                                              |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| taken                                                         | Done for this device. Whether the phone got it, nobody tells.                                                                                                                                             |
+| `UNREGISTERED`                                                | The token is dead: its device is forgotten. That is ordinary, as when an app is removed, so nothing is logged.                                                                                            |
+| `SENDER_ID_MISMATCH`                                          | The token belongs to another Firebase project than the server's key. Not tried again, and the device is kept.                                                                                             |
+| `INVALID_ARGUMENT`                                            | FCM can't take this message, for example as it holds more than 4096 bytes, or the token never was one. Not tried again for this device, which is kept.                                                    |
+| `THIRD_PARTY_AUTH_ERROR`                                      | Apple or the browser's push service refuses the project's key. Not tried again, and the device is kept.                                                                                                   |
+| `QUOTA_EXCEEDED`                                              | A pause as long as FCM says, or a minute. When the project sends too many: for all, and tried again. When this device gets too many: for it alone, and tried again only if no other device took the push. |
+| `UNAVAILABLE`, `INTERNAL`                                     | Tried again.                                                                                                                                                                                              |
+| `UNSPECIFIED_ERROR`, a code the server doesn't know, or none  | By the HTTP status. Tried again: 401 (with a new sign-in), 408, 429 and 500 or more. Not tried again, with the device kept: any other, such as 403.                                                       |
+| none in time, no connection, or a sign-in that Google refuses | Tried again.                                                                                                                                                                                              |
+
+- "Tried again" is the whole push, to every device of the account, [as for any send that fails](#sending); the client drops the second copy by its `id`. A push that isn't tried again counts as `sent`, also when FCM refused it for every device: the log says why.
+- When FCM asks for time with a `Retry-After`, or answers 429, the server sends nothing until then (a minute if it doesn't say, an hour at most). When it is one device that gets too many messages, nothing goes to that one until then. The account's other devices get their pushes once each, and the busy one misses those; a push that no other took, as when it is the player's only phone, is tried again. Other players' pushes go on.
+- **A long pause loses pushes.** One that is due during a pause counts as failed and is tried again as usual, 5 times in about 8 minutes. If the pause lasts longer than that, it is dropped.
+- A server has at most 100 requests to FCM under way at once, each on a connection of its own; more wait their turn, within the 10 seconds of their send.
+
+**In the log**, a warning `FCM didn't take a push` has the `reason`: one of the codes above, `HTTP <status>` for an answer without one, `TIMEOUT`, `UNREACHABLE`, or one that starts with `FCM token exchange` when the sign-in fails. Each reason is logged when it first comes up and then at most once an hour while it goes on, with the `count` since its last line. No line holds a token, the key or what Google wrote. [Getting started](../getting-started.md#push-notifications) says what to check for each.
 
 ### The loop and the route
 

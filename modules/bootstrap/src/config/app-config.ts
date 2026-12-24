@@ -5,6 +5,7 @@ import type { DatabaseLimits } from "@4x-engine/persistence";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 
 import type { IdTokenConfig } from "../identity/id-token-providers.js";
+import type { FcmConfig } from "../notification/fcm-notification-adapter.js";
 import type { AppStoreConfig } from "../receipt/app-store-receipt-provider.js";
 import type { GooglePlayConfig } from "../receipt/google-play-receipt-provider.js";
 
@@ -106,13 +107,12 @@ export type AppConfig = {
     googlePlay?: GooglePlayConfig;
     /** Enables App Store verification for this app, and with `api` asking Apple for its refunds. */
     appStore?: AppStoreConfig;
-    /**
-     * Sends pushes. Without one the server writes no push and sends none. No real one yet (#133):
-     * tests give a fake one.
-     */
+    /** Sends pushes through FCM. Without it the server writes no push and sends none. */
+    fcm?: FcmConfig;
+    /** For tests: sends pushes in place of FCM. */
     notificationAdapter?: NotificationAdapter;
     /**
-     * If set, and with an adapter, the server sends the pushes that are due this often. The
+     * If set, and with `fcm` or an adapter, the server sends the pushes that are due this often. The
      * environment's default is 2 seconds; unset here, tests send through maintenance instead.
      */
     notificationPollMs?: number;

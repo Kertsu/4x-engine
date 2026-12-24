@@ -1,12 +1,8 @@
-import { createPrivateKey, sign } from "node:crypto";
-import { readFileSync } from "node:fs";
-
 import {
     MS_PER_HOUR,
     MS_PER_SECOND,
     ReceiptErrors,
     SECONDS_PER_DAY,
-    SECONDS_PER_HOUR,
     type Clock,
     type ReceiptProvider,
     type VerifiedReceipt,
@@ -14,14 +10,14 @@ import {
 } from "@4x-engine/core";
 import { z } from "zod";
 
+import { GOOGLE_TOKEN_URL, GoogleServiceAccount } from "../google/google-service-account.js";
 import { requestJson, StoreHttpError } from "./store-http.js";
 
 const GOOGLE_PLAY_ENDPOINTS = {
     publisherOrigin: "https://androidpublisher.googleapis.com",
-    tokenUrl: "https://oauth2.googleapis.com/token",
+    tokenUrl: GOOGLE_TOKEN_URL,
 };
 const ANDROID_PUBLISHER_SCOPE = "https://www.googleapis.com/auth/androidpublisher";
-const JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const PURCHASED = 0;
 /** The `purchaseType` of a purchase by a license tester, who doesn't pay. */
 const TEST_PURCHASE = 0;
@@ -32,7 +28,6 @@ const VOID_HISTORY_MS = 30 * SECONDS_PER_DAY * MS_PER_SECOND;
  * any difference between the clocks.
  */
 const OVERLAP_MS = MS_PER_HOUR;
-const TOKEN_REFRESH_MARGIN_MS = 30 * MS_PER_SECOND;
 
 export type GooglePlayConfig = {
     packageName: string;
@@ -72,28 +67,25 @@ const VoidedPurchasesPageSchema = z.object({
         .optional(),
     tokenPagination: z.object({ nextPageToken: z.string().nullish() }).optional(),
 });
-const ServiceAccountKeySchema = z.object({
-    client_email: z.email(),
-    private_key: z.string().min(1),
-    private_key_id: z.string().min(1).optional(),
-});
-const AccessTokenSchema = z.object({
-    access_token: z.string().min(1),
-    expires_in: z.number().int().positive(),
-});
 
 export class GooglePlayReceiptProvider implements ReceiptProvider {
     private readonly purchasesUrl: string;
-    private readonly tokenUrl: string;
-    private readonly serviceAccount: ReturnType<typeof loadServiceAccountKey>;
-    private accessToken?: { value: string; expiresAt: number };
+    private readonly serviceAccount: GoogleServiceAccount;
 
     constructor(
         { packageName, serviceAccountKeyPath, endpoints = GOOGLE_PLAY_ENDPOINTS }: GooglePlayConfig,
         private readonly clock: Clock
     ) {
-        this.serviceAccount = loadServiceAccountKey(serviceAccountKeyPath);
-        this.tokenUrl = endpoints.tokenUrl;
+        this.serviceAccount = new GoogleServiceAccount(
+            {
+                keyPath: serviceAccountKeyPath,
+                variable: "GOOGLE_PLAY_SERVICE_ACCOUNT_KEY",
+                scope: ANDROID_PUBLISHER_SCOPE,
+                tokenUrl: endpoints.tokenUrl,
+                operation: "Google Play token exchange",
+            },
+            clock
+        );
         this.purchasesUrl = new URL(
             `/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases`,
             endpoints.publisherOrigin
@@ -118,7 +110,7 @@ export class GooglePlayReceiptProvider implements ReceiptProvider {
             const response = await this.getPublisherJson(
                 url,
                 "Google Play voided purchases",
-                await this.getAccessToken()
+                await this.serviceAccount.getAccessToken()
             );
             const page = VoidedPurchasesPageSchema.safeParse(response);
             if (!page.success) {
@@ -149,7 +141,7 @@ export class GooglePlayReceiptProvider implements ReceiptProvider {
         }
         const { productId, purchaseToken } = submission.data;
         const url = `${this.purchasesUrl}/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}`;
-        const accessToken = await this.getAccessToken();
+        const accessToken = await this.serviceAccount.getAccessToken();
         const response = await this.getPublisherJson(
             url,
             "Google Play purchase lookup",
@@ -186,70 +178,10 @@ export class GooglePlayReceiptProvider implements ReceiptProvider {
                 headers: { authorization: `Bearer ${accessToken}` },
             });
         } catch (error) {
-            if (
-                error instanceof StoreHttpError &&
-                error.status === 401 &&
-                this.accessToken?.value === accessToken
-            ) {
-                this.accessToken = undefined;
+            if (error instanceof StoreHttpError && error.status === 401) {
+                this.serviceAccount.forgetAccessToken(accessToken);
             }
             throw error;
         }
     }
-
-    private async getAccessToken(): Promise<string> {
-        const now = this.clock.now().getTime();
-        if (this.accessToken && now + TOKEN_REFRESH_MARGIN_MS < this.accessToken.expiresAt) {
-            return this.accessToken.value;
-        }
-
-        const issuedAt = Math.floor(now / MS_PER_SECOND);
-        const { email, privateKey, keyId } = this.serviceAccount;
-        const header = jwtSegment({ alg: "RS256", typ: "JWT", kid: keyId });
-        const claims = jwtSegment({
-            iss: email,
-            scope: ANDROID_PUBLISHER_SCOPE,
-            aud: this.tokenUrl,
-            iat: issuedAt,
-            exp: issuedAt + SECONDS_PER_HOUR,
-        });
-        const message = `${header}.${claims}`;
-        const signature = sign("RSA-SHA256", Buffer.from(message), privateKey).toString(
-            "base64url"
-        );
-        const response = await requestJson(this.tokenUrl, "Google Play token exchange", {
-            method: "POST",
-            body: new URLSearchParams({
-                grant_type: JWT_BEARER_GRANT,
-                assertion: `${message}.${signature}`,
-            }),
-        });
-
-        const result = AccessTokenSchema.safeParse(response);
-        if (!result.success) {
-            throw new Error("Google Play token exchange returned an invalid token");
-        }
-        const { access_token: value, expires_in: expiresIn } = result.data;
-        this.accessToken = { value, expiresAt: now + expiresIn * MS_PER_SECOND };
-        return value;
-    }
-}
-
-function loadServiceAccountKey(path: string) {
-    try {
-        const key = ServiceAccountKeySchema.parse(JSON.parse(readFileSync(path, "utf8")));
-        const privateKey = createPrivateKey(key.private_key);
-        if (privateKey.asymmetricKeyType !== "rsa") {
-            throw new Error("expected an RSA key");
-        }
-        return { email: key.client_email, privateKey, keyId: key.private_key_id };
-    } catch {
-        throw new Error(
-            "GOOGLE_PLAY_SERVICE_ACCOUNT_KEY must point to a valid service-account JSON key"
-        );
-    }
-}
-
-function jwtSegment(value: object): string {
-    return Buffer.from(JSON.stringify(value)).toString("base64url");
 }
