@@ -44,8 +44,8 @@ import { toArrivalCursor, toArrivalView, type ArrivalPageView } from "./arrival-
 export const ARRIVAL_LOCK_WAIT_MS = 500;
 
 /**
- * The limits an arrival hits by itself once its work started: waiting for its locks, which leaves
- * it for the next pass, and a query, its transaction or an idle moment taking too long (also a
+ * The limits an arrival hits by itself once its work started: waiting for its locks, which sets
+ * it aside (see RetryLine), and a query, its transaction or an idle moment taking too long (also a
  * query an operator cancelled), which is noted as its failure but never counts as a try: it may
  * be the database's fault as well as its own. Other reasons are the database's, and end the pass.
  */
@@ -57,9 +57,9 @@ const ARRIVAL_LIMITS: ReadonlySet<BusyReason> = new Set([
 ]);
 
 /**
- * How many arrivals one pass leaves out of its searches at most, because they were busy or held
- * back. A pass that has left out this many ends, and the next one starts with none left out:
- * the list goes with each search, so it is kept short.
+ * How many arrivals one pass leaves out of its searches at most, because it found them busy or held
+ * back. A pass that has left out this many ends, and the next one leaves out only those set aside
+ * (see RetryLine): the list goes with each search, so it is kept short.
  */
 const MAX_SKIPPED_IDS = 1_000;
 
@@ -292,7 +292,7 @@ export class ArrivalService {
     private readonly kinds: ReadonlyMap<string, ArrivalKind>;
     /** When this server last looked for kinds it doesn't know, by its clock. */
     private lastUnknownCheck: Date | null = null;
-    /** Whose turn it is among those that failed before, on this server. */
+    /** Whose turn it is among those that failed before or were set aside, on this server. */
     private readonly retryLine: RetryLine;
     /**
      * How many that never failed were taken since the last slice of failed ones, also in the pass
@@ -330,7 +330,8 @@ export class ArrivalService {
      * Those that never failed come first: after each batch of them, the pass tries one slice of
      * those that failed before and whose next try has come, at most RETRY_SLICE_TRIES, and while
      * those that never failed keep coming, at most a third of the batch before it. The queues they
-     * wait in (each kind's, by how they failed) take turns at it (see RetryLine).
+     * wait in (each kind's, by how they failed) take turns at it (see RetryLine), and so do those
+     * whose locks weren't free when they were last tried, in a queue of their own.
      *
      * The order per base and per map point stays as it is: an arrival behind a failing one waits
      * for it. First the pass wakes the resting arrivals of kinds whose pause ran out, and after
@@ -390,6 +391,10 @@ export class ArrivalService {
         const waitingIds = new Set<string>();
         // By the arrival that held them back, when known: they come back once it is processed.
         const waitingFor = new Map<string, Array<ListedArrival>>();
+        // What no search returns now, each once.
+        const leftOut = () => [
+            ...new Set([...skipIds, ...waitingIds, ...this.retryLine.asideIds()]),
+        ];
         const queue: Array<ListedArrival> = [];
         // Taken since the last one applied without being applied: not again until one is.
         let tried = new Set<string>();
@@ -403,6 +408,7 @@ export class ArrivalService {
                 if (
                     !arrival.failure &&
                     !skipIds.has(id) &&
+                    !this.retryLine.isAside(id) &&
                     !waitingIds.has(id) &&
                     !tried.has(id) &&
                     !queue.some((queued) => queued.id === id)
@@ -425,12 +431,11 @@ export class ArrivalService {
                 );
             } finally {
                 // However the try ends, also when it throws and ends the pass.
-                if (arrival.failure) {
-                    this.retryLine.note(arrival, performance.now() - started, {
-                        applied: outcome?.type === "applied",
-                        failed: outcome?.type === "failed",
-                    });
-                }
+                this.retryLine.note(arrival, performance.now() - started, {
+                    applied: outcome?.type === "applied",
+                    failed: outcome?.type === "failed",
+                    setAside: outcome?.type === "busy",
+                });
             }
             if (trace.pausedWith !== null) {
                 notePaused(pass, arrival.kind, trace.pausedWith);
@@ -499,7 +504,7 @@ export class ArrivalService {
                 const query = {
                     now: this.clock.now(),
                     kinds: [...this.kinds.keys()],
-                    skipIds: [...skipIds, ...waitingIds],
+                    skipIds: leftOut(),
                     limit: batchSize,
                 };
                 enqueue(await this.unitOfWork.run(({ arrivals }) => arrivals.due(query)));
@@ -521,8 +526,8 @@ export class ArrivalService {
                 }
             }
 
-            // Then a slice of those that failed: as many as nothing else waits for, a share of the
-            // batch while others keep coming.
+            // Then a slice of those that failed or were set aside: as many as nothing else waits
+            // for, a share of the batch while others keep coming.
             const batch = this.takenSinceSlice;
             const sliceTries =
                 batch > 0
@@ -531,11 +536,12 @@ export class ArrivalService {
             const query = {
                 now: this.clock.now(),
                 kinds: [...this.kinds.keys()],
-                skipIds: [...skipIds, ...waitingIds, ...tried],
+                skipIds: [...leftOut(), ...tried],
                 limit: RETRY_SLICE_TRIES,
             };
             const retries = this.retryLine.queuesOf(
-                await this.unitOfWork.run(({ arrivals }) => arrivals.dueRetries(query))
+                await this.unitOfWork.run(({ arrivals }) => arrivals.dueRetries(query)),
+                skipIds
             );
             this.takenSinceSlice = 0;
             const sliceStarted = performance.now();
@@ -802,13 +808,18 @@ export class ArrivalService {
         if (!read) {
             return { type: "gone" };
         }
+        // Another server had its turn meanwhile: this one, set aside or found before, has none left.
+        const triedSince = read.failure?.failedAt.getTime() !== trace.failure?.failedAt.getTime();
         trace.failure = read.failure;
         const kind = this.kinds.get(read.kind);
         if (!kind) {
             return { type: "unknown", kind: read.kind };
         }
         const { retryAt } = read;
-        if (purpose.type === "apply" && failingNow(read, purpose, this.clock.now())) {
+        if (
+            purpose.type === "apply" &&
+            (triedSince || failingNow(read, purpose, this.clock.now()))
+        ) {
             return { type: "retryLater", retryAt: retryAt ?? this.clock.now() };
         }
         const baseIds = await involvedBaseIds(kind, read, repositories);

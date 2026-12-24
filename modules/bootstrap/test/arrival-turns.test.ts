@@ -1,4 +1,9 @@
-import { ArrivalService, DomainEventBus, PASS_MS } from "@4x-engine/application";
+import {
+    ARRIVAL_LOCK_WAIT_MS,
+    ArrivalService,
+    DomainEventBus,
+    PASS_MS,
+} from "@4x-engine/application";
 import {
     compareScheduledArrivals,
     MAX_TRIES,
@@ -18,7 +23,13 @@ const MINUTE = 60 * SECOND;
 
 /** What an arrival's `nth` try at `nowMs` comes to, and how long it takes. */
 type Work = (nth: number, nowMs: number) => { ms: number; fails?: "slow" | "broken" };
-type Planned = { kind: string; dueMs: number; work: Work };
+type Planned = {
+    kind: string;
+    dueMs: number;
+    work: Work;
+    /** Until when someone else holds its locks, if they do at `nowMs`. */
+    heldUntil?: (nowMs: number) => number;
+};
 /** A try that began: how long after the arrival was due for it, and what had failed before. */
 type Try = { plan: Planned; atMs: number; waitedMs: number; group: string };
 
@@ -69,8 +80,21 @@ function stream(
     }));
 }
 
+/** Holds the locks for the first half of every `periodMs`, which begins at `offset` of one. */
+function heldHalfOf(periodMs: number, offset: number): Planned["heldUntil"] {
+    return (nowMs) => {
+        const heldForMs = (nowMs + Math.floor(offset * periodMs)) % periodMs;
+        return nowMs + periodMs / 2 - heldForMs;
+    };
+}
+
 /** The list in memory, for arrivals each alone at a point, which is locked for its try. */
-function memoryList(rows: Map<string, ListedArrival>, sleep: (ms: number) => Promise<void>) {
+function memoryList(
+    rows: Map<string, ListedArrival>,
+    sleep: (ms: number) => Promise<void>,
+    /** How long someone else still holds the locks of an arrival. */
+    heldMs: (id: string) => number
+) {
     const locked = new Set<string>();
     const pauses = new Map<string, { until: Date; wokenAt: Date | null }>();
     const failing = (kind: string, exceptId?: string) =>
@@ -82,10 +106,10 @@ function memoryList(rows: Map<string, ListedArrival>, sleep: (ms: number) => Pro
         findById: read,
         lockById: read,
         async lockPoints([{ pointId }], wait) {
-            if (locked.has(pointId)) {
-                await sleep(wait!.waitMs);
+            if (locked.has(pointId) || heldMs(pointId) > 0) {
+                await sleep(Math.min(wait!.waitMs, heldMs(pointId) || Infinity));
             }
-            if (locked.has(pointId)) {
+            if (locked.has(pointId) || heldMs(pointId) > 0) {
                 throw new ServerBusy("lock_limit", null);
             }
             locked.add(pointId);
@@ -213,7 +237,9 @@ async function simulate(
         end: async () => [],
     }));
 
-    const unitOfWork = memoryList(rows, sleep);
+    const unitOfWork = memoryList(rows, sleep, (id) =>
+        Math.max(0, (plans.get(id)!.heldUntil?.(nowMs) ?? 0) - nowMs)
+    );
     const runServer = async (index: number) => {
         const worker = new ArrivalService(
             partOf<ContentPack>({}),
@@ -221,7 +247,7 @@ async function simulate(
             unitOfWork,
             new DomainEventBus(() => {}),
             kinds,
-            { lockWaitMs: 500, passMs: PASS_MS }
+            { lockWaitMs: ARRIVAL_LOCK_WAIT_MS, passMs: PASS_MS }
         );
         // Their passes don't start together.
         await sleep(Math.floor((index * SECOND) / servers));
@@ -336,41 +362,48 @@ it("tries a brief failure again at once while a thousand of another kind that wo
     expect(longestWaitMs(retries)).toBeLessThanOrEqual(2 * SECOND);
 });
 
-it("tries every healthy arrival within a turn of each queue of those too slow, whatever the kinds, their failures and the servers", async () => {
-    const forMs = 40 * MINUTE;
-    const untilMs = forMs - 10 * MINUTE;
-    for (let seed = 0; seed < 4; seed++) {
-        const random = randomFrom(seed);
-        vi.spyOn(Math, "random").mockImplementation(random);
-        const upTo = (most: number) => Math.floor(random() * (most + 1));
-        const servers = 1 + (seed % 3);
-        const [slowKinds, brokenKinds, healthyKinds] = [1 + upTo(2), upTo(2), 1 + upTo(2)];
-        const planned: Array<Planned> = [];
-        /** One of `count` kinds every `everyMs` or so, each with work of its own. */
-        const mixed = (name: string, count: number, everyMs: number, workOf: () => Work) => {
-            let atMs = count > 0 ? random() * everyMs : untilMs;
-            while (atMs < untilMs) {
-                const kind = `${name} ${upTo(count - 1)}`;
-                planned.push({ kind, dueMs: Math.floor(atMs), work: workOf() });
-                atMs += everyMs * (0.5 + random());
-            }
-        };
-        // About one every 40 seconds for each server that runs past the limit, one in ten healthy.
-        const slowMs = (40 * SECOND) / servers;
-        mixed("slow", slowKinds, slowMs / 0.9, () => () => TOO_SLOW);
-        mixed("healthy", healthyKinds, slowMs / 0.1, () => failsFirst(1 + upTo(1), TOO_SLOW));
-        mixed("broken", brokenKinds, 4 * SECOND, () => () => BROKEN);
-        mixed("healthy", healthyKinds, 2 * SECOND, () =>
-            failsFirst(random() < 0.2 ? 1 + upTo(2) : 0, BROKEN)
-        );
-        const { tries, appliedAtMs } = await simulate(planned, { servers, forMs });
+for (const { when, seeds, heldShare = 0 } of [
+    { when: "whatever the kinds, their failures and the servers", seeds: [0, 1, 2, 3] },
+    { when: "also when one in ten is held half of the time", seeds: [8, 15, 66], heldShare: 0.1 },
+]) {
+    it(`tries every healthy arrival within a turn of each queue of those too slow, ${when}`, async () => {
+        const forMs = 40 * MINUTE;
+        const untilMs = forMs - 10 * MINUTE;
+        for (const seed of seeds) {
+            const random = randomFrom(seed);
+            vi.spyOn(Math, "random").mockImplementation(random);
+            const upTo = (most: number) => Math.floor(random() * (most + 1));
+            const servers = 1 + (seed % 3);
+            const [slowKinds, brokenKinds, healthyKinds] = [1 + upTo(2), upTo(2), 1 + upTo(2)];
+            const planned: Array<Planned> = [];
+            /** One of `count` kinds every `everyMs` or so, each with work of its own. */
+            const mixed = (name: string, count: number, everyMs: number, workOf: () => Work) => {
+                let atMs = count > 0 ? random() * everyMs : untilMs;
+                while (atMs < untilMs) {
+                    const kind = `${name} ${upTo(count - 1)}`;
+                    const isHeld = name === "healthy" && heldShare > 0 && random() < heldShare;
+                    const heldUntil = isHeld ? heldHalfOf(10 * SECOND, random()) : undefined;
+                    planned.push({ kind, dueMs: Math.floor(atMs), work: workOf(), heldUntil });
+                    atMs += everyMs * (0.5 + random());
+                }
+            };
+            // About one every 40 seconds for each server that runs past the limit, one in ten healthy.
+            const slowMs = (40 * SECOND) / servers;
+            mixed("slow", slowKinds, slowMs / 0.9, () => () => TOO_SLOW);
+            mixed("healthy", healthyKinds, slowMs / 0.1, () => failsFirst(1 + upTo(1), TOO_SLOW));
+            mixed("broken", brokenKinds, 4 * SECOND, () => () => BROKEN);
+            mixed("healthy", healthyKinds, 2 * SECOND, () =>
+                failsFirst(random() < 0.2 ? 1 + upTo(2) : 0, BROKEN)
+            );
+            const { tries, appliedAtMs } = await simulate(planned, { servers, forMs });
 
-        // A turn of each of the two queues of a kind too slow that share a credit, and the one
-        // under way: 40 seconds each to pay it back, and up to 20 of the other tries in between.
-        const boundMs = (2 * slowKinds + 1) * MINUTE;
-        const healthy = planned.filter(({ kind }) => kind.startsWith("healthy"));
-        expect(healthy.filter((plan) => !appliedAtMs.has(plan))).toEqual([]);
-        const waits = tries.filter(({ plan }) => plan.kind.startsWith("healthy"));
-        expect(longestWaitMs(waits), `seed ${seed}`).toBeLessThanOrEqual(boundMs);
-    }
-});
+            // A turn of each of the two queues of a kind too slow that share a credit, and the one
+            // under way: 40 seconds each to pay it back, and up to 20 of the other tries in between.
+            const boundMs = (2 * slowKinds + 1) * MINUTE;
+            const healthy = planned.filter(({ kind }) => kind.startsWith("healthy"));
+            expect(healthy.filter((plan) => !appliedAtMs.has(plan))).toEqual([]);
+            const waits = tries.filter(({ plan }) => plan.kind.startsWith("healthy"));
+            expect(longestWaitMs(waits), `seed ${seed}`).toBeLessThanOrEqual(boundMs);
+        }
+    });
+}

@@ -25,7 +25,8 @@ export const RETRY_SHARE = 1 / 3;
  *
  * Such a try starts only while there is some left, so it is never further below 0 than one try
  * took (and its safe ending, if that fails too), which the time limits of a transaction bound:
- * three times as long pays it back.
+ * three times as long pays it back. Only those set aside at their turn (see RetryLine.aside) may
+ * add a try each.
  *
  * It grows by the server's clock: one that jumps ahead adds RETRY_SLICE_MS at most, and one that
  * goes back nothing.
@@ -50,8 +51,8 @@ class RetryCredit {
 }
 
 /**
- * Whose turn it is among the arrivals that failed before, on this server: the line their queues
- * (see queueOf) stand in, and what their tries that fail again may still spend.
+ * Whose turn it is among the arrivals that failed before or were set aside, on this server: the
+ * line their queues (see queueOf) stand in, and what their tries that fail again may still spend.
  */
 export class RetryLine {
     /** What tries that fail again may still spend on this server, by creditOf. */
@@ -63,15 +64,35 @@ export class RetryLine {
     private readonly line = new Map<string, number>();
     /** Whether the last try was of one that ran past a time limit (see next). */
     private lastTryWasSlow = false;
+    /**
+     * Those whose last try found their locks taken, whether they ever failed or not, first to
+     * last. They are out of the searches, so that none holds up the others again, and wait in one
+     * queue of their own, each once a pass at most. It needs no credit: each had its turn, and only
+     * its locks were missing. It grows by one for each half second waited, so it stays short.
+     */
+    private readonly aside = new Map<string, ListedArrival>();
 
     constructor(private readonly clock: Clock) {}
 
+    /** The ids of those set aside, which a search leaves out. */
+    asideIds(): Iterable<string> {
+        return this.aside.keys();
+    }
+
+    isAside(id: string): boolean {
+        return this.aside.has(id);
+    }
+
     /**
-     * The queues of these, which are due for their next try. Of those their kind failed, each
-     * starts anywhere among them, so that servers that search at the same time don't go along the
-     * same ones side by side, each trying what the other does.
+     * The queues of `due`, which failed and are due for their next try, and of those set aside, but
+     * for `skipIds`. Of those their kind failed, each queue starts anywhere among them, so that
+     * servers that search at the same time don't go along the same ones side by side, each trying
+     * what the other does.
      */
-    queuesOf(due: ReadonlyArray<ListedArrival>): Map<string, Array<ListedArrival>> {
+    queuesOf(
+        due: ReadonlyArray<ListedArrival>,
+        skipIds: ReadonlySet<string>
+    ): Map<string, Array<ListedArrival>> {
         const queues = new Map<string, Array<ListedArrival>>();
         for (const arrival of due) {
             const queue = queueOf(arrival);
@@ -83,6 +104,10 @@ export class RetryLine {
                 queues.set(queue, [...waiting.slice(from), ...waiting.slice(0, from)]);
             }
         }
+        queues.set(
+            ASIDE,
+            [...this.aside.values()].filter(({ id }) => !skipIds.has(id))
+        );
         return queues;
     }
 
@@ -110,7 +135,7 @@ export class RetryLine {
 
         const ready = [...this.line.keys()]
             .map((queue) => queues.get(queue)!)
-            .filter(([first]) => this.creditOf(first).left(now) > 0);
+            .filter(([first]) => this.isAside(first.id) || this.creditOf(first).left(now) > 0);
         const next =
             (this.lastTryWasSlow ? ready.find(([first]) => !isSlow(first)) : undefined) ?? ready[0];
         if (!next) {
@@ -122,27 +147,34 @@ export class RetryLine {
     }
 
     /**
-     * Notes how a try of one that had failed before went. If it failed again, it spends its queue's
-     * credit. The queue's turn is over, and it goes to the end of the line, unless the try was
+     * Notes how a try went, of any arrival: one that is `setAside` goes behind those that are
+     * already. If one that had failed before fails again, it spends its credit. The turn of the
+     * queue it was taken from is over, and that goes to the end of the line, unless the try was
      * applied and the turn has taken less than RETRY_SLICE_MS: so those that work don't wait for a
      * turn each.
      */
     note(
         arrival: ListedArrival,
         tookMs: number,
-        { applied, failed }: { applied: boolean; failed: boolean }
+        { applied, failed, setAside }: { applied: boolean; failed: boolean; setAside: boolean }
     ): void {
-        if (failed) {
+        if (arrival.failure && failed) {
             this.creditOf(arrival).spend(tookMs, this.clock.now());
         }
 
-        const queue = queueOf(arrival);
-        const turnMs = (this.line.get(queue) ?? 0) + tookMs;
-        const goesOn = applied && turnMs < RETRY_SLICE_MS;
-        if (!goesOn) {
-            this.line.delete(queue);
+        const wasAside = this.aside.delete(arrival.id);
+        if (arrival.failure || wasAside) {
+            const queue = wasAside ? ASIDE : queueOf(arrival);
+            const turnMs = (this.line.get(queue) ?? 0) + tookMs;
+            const goesOn = applied && turnMs < RETRY_SLICE_MS;
+            if (!goesOn) {
+                this.line.delete(queue);
+            }
+            this.line.set(queue, goesOn ? turnMs : 0);
         }
-        this.line.set(queue, goesOn ? turnMs : 0);
+        if (setAside) {
+            this.aside.set(arrival.id, arrival);
+        }
     }
 
     /**
@@ -159,6 +191,9 @@ export class RetryLine {
         return credit;
     }
 }
+
+/** The queue of those set aside, of every kind. */
+const ASIDE = "aside";
 
 /** The queue a failed arrival waits in for its next try: each kind has one for each group. */
 function queueOf({ kind, failure }: ListedArrival): string {
