@@ -84,4 +84,4 @@ Protection takes nothing away: a protected base can still send resources and tro
 
 Limits on what a base can receive aren't part of the engine yet.
 
-A solo recall before arrival deletes the attack row in the same transaction. A rally recall is replayed from the rally row instead. Attack rows are pruned once all sides have saved past them (see [Pruning arrival rows](pruning.md)).
+A solo recall before arrival deletes the attack row in the same transaction. It doesn't lock the defender, so a save of the defender may have read the attack before and settled its landing; it finds the row gone when it stores the result, and starts over without the attack. A rally recall is replayed from the rally row instead. Attack rows are pruned once all sides have saved past them (see [Pruning arrival rows](pruning.md)).

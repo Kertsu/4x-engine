@@ -122,7 +122,10 @@ export type BaseRepository = {
      * holds no other block's lock, so two never wait for each other.
      */
     lockBlock(mapWorldId: string, block: Tile): Promise<void>;
-    /** Optimistic save; throws NAME_TAKEN for a profile name conflict in its world. */
+    /**
+     * Optimistic save; throws NAME_TAKEN for a profile name conflict in its world, and `RetryWork`
+     * when an attack the base was settled with is gone, because its march was recalled meanwhile.
+     */
     update(base: Base, options?: BaseSaveOptions): Promise<void>;
     /** The id and tile of every base on the map of `mapWorldId`. */
     positions(mapWorldId: string): Promise<Array<BasePosition>>;

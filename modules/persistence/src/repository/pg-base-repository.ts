@@ -985,18 +985,24 @@ export class PgBaseRepository implements BaseRepository {
             });
     }
 
-    /** Stores the result of each attack this base's settle has landed; set once, never changed. */
+    /**
+     * Stores the result of each attack this base's settle has landed; set once, never changed.
+     * Throws `RetryWork` when one of them is gone: its march was recalled after the base was
+     * loaded, so the base was settled as if a march had landed that turned around. An attack that
+     * has its result already isn't gone, as when a unit of work saves the same base twice.
+     */
     private async saveLandedAttacks(base: Base) {
+        const { baseAttacks } = schema;
         for (const attack of base.incoming.filter((incoming) => incoming.result)) {
-            await this.db
-                .update(schema.baseAttacks)
-                .set({ result: attack.result })
-                .where(
-                    and(
-                        eq(schema.baseAttacks.marchId, attack.marchId),
-                        isNull(schema.baseAttacks.result)
-                    )
-                );
+            const result = JSON.stringify(attack.result);
+            const saved = await this.db
+                .update(baseAttacks)
+                .set({ result: sql`coalesce(${baseAttacks.result}, ${result}::jsonb)` })
+                .where(eq(baseAttacks.marchId, attack.marchId))
+                .returning({ id: baseAttacks.marchId });
+            if (saved.length === 0) {
+                throw new RetryWork();
+            }
         }
     }
 
