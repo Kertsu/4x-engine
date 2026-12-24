@@ -238,6 +238,28 @@ export class PgBaseRepository implements BaseRepository {
             .where(inArray(bases.id, ids));
     }
 
+    async rosterByIds(ids: Array<string>): ReturnType<BaseRepository["rosterByIds"]> {
+        const { bases } = schema;
+        const rows = await this.db
+            .select({
+                id: bases.id,
+                profile: profileColumns,
+                vipPoints: bases.vipPoints,
+                power: bases.power,
+                total: sql<number>`sum(${bases.power}) over ()`.mapWith(Number),
+            })
+            .from(bases)
+            .where(inArray(bases.id, ids));
+
+        return {
+            profiles: rows.map((row) => {
+                const { total: _, ...profile } = row;
+                return profile;
+            }),
+            power: rows[0]?.total ?? 0,
+        };
+    }
+
     profilesAt(moments: Array<ProfileMoment>): ReturnType<BaseRepository["profilesAt"]> {
         const { bases, baseProfileHistory: history } = schema;
         const at = sql<Date>`moments.at`.mapWith(bases.resourcesAt);
