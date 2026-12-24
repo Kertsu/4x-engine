@@ -654,6 +654,12 @@ export const reinforcements = pgTable(
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
         returnsAt: timestamp("returns_at", { withTimezone: true, mode: "date" }),
+        /**
+         * Whether it has reached its host: its arrival was processed. True for every row from
+         * before reinforcements were on the list. No default: a server from then leaves it out, so
+         * during a deploy it can't send troops that nobody would station.
+         */
+        arrived: boolean("arrived").notNull(),
         returned: boolean("returned").notNull().default(false),
         /** Written by the host's saves; dates as ISO strings. */
         defences: jsonb("defences").$type<Array<StoredDefence>>().notNull().default([]),

@@ -5,6 +5,7 @@ import { beforeEach, expect, it } from "vitest";
 import {
     attackOf,
     foundBase,
+    landReinforcement,
     parseContentPack,
     recallReinforcement,
     settleWith,
@@ -88,7 +89,18 @@ function get(id: string): Base | null {
     return { ...found, reinforcements };
 }
 
-const read = (id: string, seconds: number) => settleWith(pack, sources, get(id)!, at(seconds));
+/** Reads the base at `seconds`, once the list has processed the troops that arrived by then. */
+function read(id: string, seconds: number) {
+    for (const row of rows.values()) {
+        if (row.arrivesAt <= at(seconds)) {
+            rows.set(
+                row.id,
+                landReinforcement(row, () => true)
+            );
+        }
+    }
+    return settleWith(pack, sources, get(id)!, at(seconds));
+}
 
 /** Saves like Postgres: hosts write defences, senders their returns and wipe-outs. */
 function save(saved: Base) {
@@ -258,6 +270,26 @@ it("leaves out deployments still travelling or recalled before the landing", asy
     expect(host.reports[0].payload).not.toHaveProperty("allyLosses");
     expect((await read("ally", 200)).units).toEqual({ "unit-a": 20 });
     expect((await read("late", 200)).reports).toEqual([]);
+});
+
+it("counts troops only once their arrival is processed, or due at the very instant", async () => {
+    base("host", 0, { "unit-a": 5 });
+    base("ally", 6, { "unit-a": 20 });
+    base("raider", -6, { "unit-a": 8 });
+    await reinforce("ally", "host", { "unit-a": 20 }, 0);
+    await attack("raider", "host", { "unit-a": 8 }, 0);
+    // A settle on its own, without the list: nothing has processed the arrival.
+    const settledAt = (seconds: number) => settleWith(pack, sources, get("host")!, at(seconds));
+
+    const together = await settledAt(60);
+    expect(together.reinforcements[0]).toMatchObject({ arrived: false });
+    expect(together.reports[0].payload).toHaveProperty("allyLosses.ally");
+
+    // Overdue: a base is never settled past it, and a settle doesn't station them by itself.
+    rows.set("ally>host", { ...rows.get("ally>host")!, arrivesAt: at(59) });
+    expect((await settledAt(60)).reports[0].payload).not.toHaveProperty("allyLosses");
+    rows.set("ally>host", { ...rows.get("ally>host")!, arrived: true });
+    expect((await settledAt(60)).reports[0].payload).toHaveProperty("allyLosses.ally");
 });
 
 it("settles two bases reinforcing each other while both are attacked", async () => {

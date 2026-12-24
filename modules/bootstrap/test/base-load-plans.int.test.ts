@@ -65,8 +65,9 @@ const FILLER_ROWS = {
         select world_id, 'filler-' || i, id, id, at, '{}', '[]', 0, 0`,
     base_attacks: `(march_id, defender_base_id, attacker_base_id, arrives_at, army, modifiers, load_percent)
         select other_id, id, id, at, '{}', '[]', 0`,
-    reinforcements: `(id, sender_base_id, host_base_id, army, modifiers, started_at, arrives_at)
-        select other_id, id, id, '{}', '[]', at, at`,
+    reinforcements: `(id, sender_base_id, host_base_id, army, modifiers, started_at, arrives_at,
+            arrived)
+        select other_id, id, id, '{}', '[]', at, at, true`,
     transfers: `(id, from_base_id, to_base_id, sent, delivered, sent_at, lands_at)
         select other_id, id, id, '{}', '{}', at, at`,
     scouts: `(id, sender_base_id, target_base_id, started_at, arrives_at, returns_at)
@@ -336,9 +337,10 @@ async function insertTravel(
         },
     ]);
 
+    const stay = { ...trip, ...force, arrived: true };
     await database.insert(schema.reinforcements).values([
-        { ...trip, ...force, id: randomUUID(), senderBaseId: base.id, hostBaseId: ally.id },
-        { ...trip, ...force, id: randomUUID(), senderBaseId: ally.id, hostBaseId: base.id },
+        { ...stay, id: randomUUID(), senderBaseId: base.id, hostBaseId: ally.id },
+        { ...stay, id: randomUUID(), senderBaseId: ally.id, hostBaseId: base.id },
     ]);
     await database.insert(schema.scouts).values([
         { ...trip, returnsAt, id: randomUUID(), senderBaseId: base.id, targetBaseId: enemy.id },

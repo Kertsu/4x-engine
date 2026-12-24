@@ -90,6 +90,7 @@ const stationed: Reinforcement = {
     modifiers: [],
     startedAt: now,
     arrivesAt: at,
+    arrived: true,
     recall: null,
     returned: false,
     defences: [
@@ -126,7 +127,13 @@ function targetAtArrival(): Base {
             marches: [march, { ...march, id: "home", returned: true }],
             reinforcements: [
                 { ...stationed, army: { ...stationed.army } },
-                { ...stationed, id: "travelling", senderBaseId: "late", arrivesAt: later },
+                {
+                    ...stationed,
+                    id: "travelling",
+                    senderBaseId: "late",
+                    arrivesAt: later,
+                    arrived: false,
+                },
                 {
                     ...stationed,
                     id: "recalled",
@@ -139,6 +146,7 @@ function targetAtArrival(): Base {
                     senderBaseId: target.id,
                     hostBaseId: "ally",
                     arrivesAt: later,
+                    arrived: false,
                     defences: [],
                 },
             ],

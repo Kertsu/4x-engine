@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
     CommonErrors,
-    recallReinforcement,
+    reinforcementArrival,
     startReinforcement,
     type Army,
     type ContentPack,
@@ -12,10 +12,12 @@ import type { BaseCommandRunner } from "../base/base-commands.js";
 import { settleBase } from "../base/base-settlement.js";
 import type { BaseView } from "../base/base-view.js";
 import { getBaseAttackTarget } from "../march/base-attack-target.js";
+import { turnHome } from "./reinforcement-recall.js";
 
 /**
- * Sends troops to allies and calls them back. Both base rows are locked so two senders can't
- * both take a host's last garrison capacity.
+ * Sends troops to allies and calls them back. Both base rows are locked, so two senders can't
+ * both take a host's last garrison capacity, and neither base is saved past an arrival that isn't
+ * published yet.
  *
  * Every operation throws `NOT_FOUND` for a base the account doesn't own.
  */
@@ -26,7 +28,8 @@ export class ReinforcementService {
     ) {}
 
     /**
-     * Sends `army` to an allied host. Throws `UNKNOWN_BASE` for a missing host or the base
+     * Sends `army` to an allied host, and puts its arrival on the list in the same transaction (see
+     * reinforcementArrivals). Throws `UNKNOWN_BASE` for a missing host or the base
      * itself, and what `startReinforcement` throws.
      */
     send(accountId: string, baseId: string, hostId: string, army: Army): Promise<BaseView> {
@@ -52,6 +55,7 @@ export class ReinforcementService {
                 );
 
                 await repositories.reinforcements.insert(sent.reinforcement);
+                await repositories.arrivals.add(reinforcementArrival(sent.reinforcement));
                 return sent.base;
             },
             { lockAlso: [hostId] }
@@ -74,9 +78,7 @@ export class ReinforcementService {
                     throw CommonErrors.NOT_FOUND("reinforcement not found");
                 }
 
-                const recalled = recallReinforcement(row, now);
-                await repositories.reinforcements.recall(recalled);
-
+                const recalled = await turnHome(repositories, row, now);
                 const reinforcements = base.reinforcements.map((existing) =>
                     existing.id === recalled.id ? recalled : existing
                 );

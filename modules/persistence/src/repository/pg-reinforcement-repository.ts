@@ -78,10 +78,17 @@ export class PgReinforcementRepository implements ReinforcementRepository {
         return rows.map(fromReinforcementRow);
     }
 
-    async recall({ id, recall }: RecalledReinforcement): Promise<void> {
+    async arrive(id: string): Promise<void> {
         await this.db
             .update(reinforcements)
-            .set({ recalledAt: recall.at, returnsAt: recall.returnsAt })
+            .set({ arrived: true })
+            .where(eq(reinforcements.id, id));
+    }
+
+    async recall({ id, arrived, recall }: RecalledReinforcement): Promise<void> {
+        await this.db
+            .update(reinforcements)
+            .set({ arrived, recalledAt: recall.at, returnsAt: recall.returnsAt })
             .where(and(eq(reinforcements.id, id), isNull(reinforcements.recalledAt)));
     }
 

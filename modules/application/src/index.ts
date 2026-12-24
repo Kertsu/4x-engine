@@ -120,6 +120,7 @@ export * from "./receipt/product-view.js";
 export * from "./receipt/receipt-refund-service.js";
 export { RefundReadings } from "./receipt/refund-readings.js";
 export * from "./receipt/receipt-service.js";
+export * from "./reinforcement/reinforcement-arrivals.js";
 export * from "./reinforcement/reinforcement-service.js";
 export * from "./reinforcement/reinforcement-view.js";
 export * from "./receipt/receipt-view.js";
