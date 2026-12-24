@@ -177,6 +177,7 @@ export class PgBaseRepository implements BaseRepository {
                 id: bases.id,
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
+                power: bases.power,
                 buildings: bases.buildings,
                 world: worlds,
             })
@@ -185,8 +186,8 @@ export class PgBaseRepository implements BaseRepository {
             .where(eq(bases.accountId, accountId))
             .orderBy(asc(worlds.number));
 
-        return rows.map(({ id, profile, vipPoints, buildings, world }) => ({
-            base: { id, profile, vipPoints, buildings },
+        return rows.map(({ world, ...base }) => ({
+            base,
             world,
         }));
     }
@@ -216,6 +217,7 @@ export class PgBaseRepository implements BaseRepository {
                 id: bases.id,
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
+                power: bases.power,
                 shield: shieldColumns(shieldParts, isBase),
             })
             .from(bases)
@@ -227,7 +229,12 @@ export class PgBaseRepository implements BaseRepository {
     profilesByIds(ids: Array<string>): ReturnType<BaseRepository["profilesByIds"]> {
         const { bases } = schema;
         return this.db
-            .select({ id: bases.id, profile: profileColumns, vipPoints: bases.vipPoints })
+            .select({
+                id: bases.id,
+                profile: profileColumns,
+                vipPoints: bases.vipPoints,
+                power: bases.power,
+            })
             .from(bases)
             .where(inArray(bases.id, ids));
     }
@@ -610,6 +617,7 @@ export class PgBaseRepository implements BaseRepository {
                 y: bases.y,
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
+                power: bases.power,
                 allianceTag,
                 shield: shieldColumns(shieldParts, isShown),
             })

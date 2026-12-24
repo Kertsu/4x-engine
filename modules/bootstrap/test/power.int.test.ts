@@ -27,9 +27,16 @@ const files = {
         },
     ],
     units: [
-        { id: "guard", trainSeconds: 10, trainedIn: "hall", power: 0.1 },
+        {
+            id: "guard",
+            trainSeconds: 10,
+            trainedIn: "hall",
+            stats: { hp: 10, atk: 5 },
+            power: 0.1,
+        },
         { id: "giant", trainSeconds: 10, trainedIn: "hall", power: 0.2 },
     ],
+    chat: { direct: {} },
     base: { allianceBuildHelp: { secondsPerHelp: 60, maxHelpers: 5 } },
 };
 
@@ -181,6 +188,70 @@ it("adds up exactly over bases, in whatever order", async () => {
         `select sum(power)::text as sum from bases where id in ('${one.id}', '${other.id}')`
     );
     expect(rows).toEqual([{ sum: "0.3" }]);
+});
+
+const read = async (reader: Player, url: string) => {
+    const answer = await app.inject({ url, headers: reader.headers });
+    expect(answer.statusCode, answer.body).toBe(200);
+    return answer.json();
+};
+
+/** The power of `player` everywhere its profile is shown to itself or to `viewer`, an ally. */
+async function shown(player: Player, viewer: Player, allianceId: string) {
+    const { rows } = await database.db.execute<{ id: string }>("select id from worlds");
+    const isPlayer = (entry: { id?: string; baseId?: string; otherBaseId?: string }) =>
+        [entry.id, entry.baseId, entry.otherBaseId].includes(player.id);
+    const profiles = {
+        profile: await read(viewer, `/bases/${player.id}/profile`),
+        map: (await read(viewer, `/map?worldId=${rows[0].id}`)).bases.find(isPlayer).profile,
+        roster: (await read(viewer, `/alliances/${allianceId}`)).members.find(isPlayer).profile,
+        alliance: (await read(viewer, `/bases/${viewer.id}/alliance`)).alliance.members.find(
+            isPlayer
+        ).profile,
+        browser: (await read(viewer, `/bases/${viewer.id}/alliances`)).alliances.find(
+            ({ id }: { id: string }) => id === allianceId
+        ).leader.profile,
+        thread: (await read(viewer, `/bases/${viewer.id}/chat/direct`)).threads.find(isPlayer)
+            .profile,
+        own: (await read(player, "/accounts/me/bases")).bases[0].profile,
+    };
+
+    return new Set(Object.values(profiles).map(({ power }) => power));
+}
+
+it("shows the stored power in every profile, also while it lags", async () => {
+    const [player, viewer] = [await foundPlayer(app), await foundPlayer(app)];
+    const allianceId = await allianceOf(player, viewer);
+    await post(player, `/chat/direct/${viewer.id}/messages`, { text: "hello" });
+    expect(await shown(player, viewer, allianceId)).toEqual(new Set([10]));
+
+    await post(player, "/training", { unitId: "guard", count: 3 });
+    now = addSeconds(now, 30);
+    expect(await shown(player, viewer, allianceId)).toEqual(new Set([10]));
+
+    // The answer to a change of the profile has the power that it saves.
+    const changed = await app.inject({
+        method: "PATCH",
+        url: `/bases/${player.id}/profile`,
+        headers: player.headers,
+        payload: {},
+    });
+    expect(changed.json()).toMatchObject({ power: 10.3 });
+    expect(await shown(player, viewer, allianceId)).toEqual(new Set([10.3]));
+});
+
+it("has no power in the profiles that a report keeps", async () => {
+    const [attacker, target] = [await foundPlayer(app), await foundPlayer(app)];
+    await change(attacker, () => ({ units: { guard: 10 } }));
+    await post(attacker, "/marches", { baseId: target.id, army: { guard: 5 } });
+    now = addSeconds(now, 86_400);
+
+    const [{ payload }] = await attacker.reports("march.fought");
+    expect(Object.keys(Object(payload.profiles)[target.id])).toEqual([
+        "name",
+        "avatar",
+        "allianceTag",
+    ]);
 });
 
 // Last: the server of the other tests is outdated once a new pack is active.

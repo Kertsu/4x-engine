@@ -2,8 +2,8 @@ import {
     equippedCosmetic,
     profileIdentity,
     publicVip,
-    type Base,
     type ContentPack,
+    type ProfileParts,
 } from "@4x-engine/core";
 
 export type ProfileView = {
@@ -16,6 +16,8 @@ export type ProfileView = {
     allianceTag: string | null;
     /** The base's VIP level now; absent unless the pack makes it public. */
     vipLevel?: number;
+    /** The base's power as its last save stored it; 0 in a pack that gives none. */
+    power: number;
 };
 
 /**
@@ -30,7 +32,7 @@ export type PublicProfileView = ProfileView & {
 /** Projects public fields only; removals from the pack cannot leave invalid cosmetics equipped. */
 export function toProfileView(
     pack: ContentPack,
-    { id, profile, vipPoints }: Pick<Base, "id" | "profile" | "vipPoints">,
+    { id, profile, vipPoints, power }: ProfileParts,
     allianceTag: string | null
 ): ProfileView {
     return {
@@ -40,5 +42,6 @@ export function toProfileView(
         motto: pack.profile.mottoMaxLength === undefined ? null : profile.motto,
         allianceTag,
         ...publicVip(pack, { vipPoints }),
+        power,
     };
 }

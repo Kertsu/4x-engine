@@ -1,6 +1,6 @@
 # Power
 
-A base's power is one public number that sums up its army and development. The pack says what everything is worth:
+A base's power is one public number that sums up its army and development. Every player sees it as `power` in the base's [public profile](profiles.md#public-display), always there, also when it is 0. Reports don't keep it. The pack says what everything is worth:
 
 ```jsonc
 // units.json: one unit
