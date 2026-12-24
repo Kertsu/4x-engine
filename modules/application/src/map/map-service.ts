@@ -5,7 +5,6 @@ import {
     isInViewport,
     isShielded,
     levelOf,
-    rallyReplaysFor,
     replayNode,
     replaySpawn,
     requireValidViewport,
@@ -22,6 +21,7 @@ import {
 import { settleSourcesOf } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
 import { getWorld } from "../world/get-world.js";
+import { launchedArrivals } from "./launched-arrivals.js";
 import type { MapInfoView, MapView, NodeView, SpawnView } from "./map-view.js";
 
 /**
@@ -85,7 +85,7 @@ export class MapService {
             const { width, height, baseSize } = this.pack.map;
             const spawns = this.pack.map.spawns.filter((spawn) => isInViewport(spawn, area));
             const nodes = this.pack.map.nodes.filter((node) => isInViewport(node, area));
-            const spawnArrivals = viewport
+            const allSpawnArrivals = viewport
                 ? await repositories.spawns.arrivals(
                       now,
                       spawns.map((spawn) => ({ worldId, spawnId: spawn.id }))
@@ -99,7 +99,10 @@ export class MapService {
                 : await repositories.nodes.worldArrivals(worldId, now);
             const sources = settleSourcesOf(repositories);
             const allied = await alliesAt(sources, nodeArrivals);
-            const rallies = await rallyReplaysFor(sources, spawnArrivals);
+            const { arrivals: spawnArrivals, rallies } = await launchedArrivals(
+                repositories,
+                allSpawnArrivals
+            );
             const anchors = viewport ? anchorsOverlapping(this.pack.map, area) : undefined;
             const bases =
                 anchors === null

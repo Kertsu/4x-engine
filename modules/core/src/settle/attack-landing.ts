@@ -16,7 +16,7 @@ import type { ContentPack } from "../content/content-pack.js";
 import { garrison } from "../garrison/garrison.js";
 import { carryCapacity } from "../gather/node.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
-import { getRallyReplay, rallyParticipantsAt, type RallyReplays } from "../rally/rally.js";
+import { getRallyReplay, rallyLandingParticipants, type RallyReplays } from "../rally/rally.js";
 import { stationedGarrisons, withDefence } from "../reinforcement/reinforcement.js";
 import { fileReport } from "../report/report.js";
 import { total, type Amounts } from "../shared/amounts.js";
@@ -44,11 +44,7 @@ export function attackLands(
     }
     const participants =
         "rallyId" in attack && rallies
-            ? rallyParticipantsAt(
-                  getRallyReplay(rallies, attack.rallyId),
-                  rallies.memberships,
-                  attack.arrivesAt
-              )
+            ? rallyLandingParticipants(getRallyReplay(rallies, attack.rallyId))
             : undefined;
     if (participants?.length === 0) {
         return withResult(base, attack, { outcome: "recalled" });

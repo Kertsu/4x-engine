@@ -119,9 +119,10 @@ export type TransferLanded = {
 
 /**
  * A leader called a rally off before its launch, or back after it, so that it never arrives.
- * Published by `POST /bases/:id/rallies/:rallyId/recall`, while its bases are locked. No event when
- * one that joined it turns back alone, nor for a rally that doesn't launch because its leader isn't
- * in the alliance then: that follows from `alliance.member-left`, `alliance.disbanded` and
+ * Published by `POST /bases/:id/rallies/:rallyId/recall`, while its bases are locked, and when its
+ * launch can't be processed and ends safely (docs/arrivals.md), as nobody sets out then. No event
+ * when one that joined it turns back alone, nor for a rally that doesn't launch because its leader
+ * isn't in the alliance then: that follows from `alliance.member-left`, `alliance.disbanded` and
  * `alliance.member-joined`.
  */
 export type RallyRecalled = {

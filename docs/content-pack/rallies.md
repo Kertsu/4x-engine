@@ -6,15 +6,31 @@ The leader and each joiner use one of their own march slots and obey their own `
 
 ## Gathering and launch
 
-A rally walks on its leader's [world's map](worlds.md#maps), and every participant must stand on that map: a base target on another one is `DIFFERENT_MAP` (409) at start, as for an attack, and so is a joiner on another map, checked after `OWN_RALLY` and `NOT_ALLIED`. Joining requires current membership in the rally's alliance. Joiners walk to the leader's base and must reach it by `launchAt`. At `launchAt`, the rally travels from the leader's centre to the target at the usual map speed (to the centre for a base). The single spawn arrival or base attack is written at start; nothing is written at launch. Replays use the stored membership history at launch: the leader leaving cancels the rally, a non-member joiner turns back, and changes after launch do not affect the roster. While gathering, the roster shows all non-recalled joins, including those still travelling.
+A rally walks on its leader's [world's map](worlds.md#maps), and every participant must stand on that map: a base target on another one is `DIFFERENT_MAP` (409) at start, as for an attack, and so is a joiner on another map, checked after `OWN_RALLY` and `NOT_ALLIED`. Joining requires current membership in the rally's alliance. Joiners walk to the leader's base and must reach it by `launchAt`. At `launchAt`, the rally travels from the leader's centre to the target at the usual map speed (to the centre for a base). The single spawn arrival or base attack is written at start, together with [the launch](#the-launch). While gathering, the roster shows all non-recalled joins, including those still travelling.
 
 Before launch, a joiner can recall their troops, and the leader can cancel the whole rally. A joiner walks back the way they came, or from the leader if already there. The leader's troops are still home. After launch and before arrival, only the leader can recall the whole rally. The leader reverses the travelled leg; joiners walk straight home from the rally's position at recall. A recalled or cancelled rally never fights.
+
+### The launch
+
+The launch is an [arrival](../arrivals.md) at `launchAt`, on the list from the start of the rally. It lists the leader, every joiner and the target, a base or the spawn's point on its map. A join adds the joiner, a joiner's recall takes it off, and the leader's cancel removes the launch, each in the transaction of that request.
+
+When it is processed, it checks who is in the rally's alliance at `launchAt`, however late that is: a leader who has left cancels the rally, and a joiner who has left turns back. It saves the roster once, and from then on nothing changes who is in the rally: not a leave, a kick or a disband, nor a join. The landing reads that roster and nothing else. Leaving at the very moment of the launch is too late, and so is joining the alliance then.
+
+The landing itself is still [worked out when somebody looks](attacking-bases.md#rallies-are-still-worked-out-when-read), but never before the launch: the bases it lists are settled no further than the launch until that is processed, and a settle of any other base that meets the rally's landing at a spawn processes the launch first.
+
+### When a launch fails
+
+A launch that keeps failing, or that an operator cancels, [ends safely](../arrivals.md#failures): nobody sets out. Everyone in the rally walks home from the leader at `launchAt` with all they brought, and gets a `rally.returned` report dated `launchAt` with `{ rallyId, leaderBaseId, targetBaseId, spawnId }`, besides the usual `march.recalled` once home. The target gets no report, and the rally leaves its view; a spawn stays as it is. Until then, requests of every base in the rally and of its target get `503 ARRIVAL_PENDING`.
+
+### Locks and clocks
 
 Rally writes lock the alliance first, then the affected bases in id order: the leader, the joiners, and the defender for a base rally. Membership changes lock those same bases when they can affect a rally on its way: one of the alliance that hasn't launched and has the changing base in it, or one of any alliance whose leader or target the changing base is. Writes take effect at the clock time after locking. Concurrent joins cannot both claim the last space.
 
 With several servers, a rally or a join may start a little later than another server's clock says it is. It counts there from the moment it is saved, as it stands at its start: in the list and in the defender's view, for the capacity and for a recall, and for the locks of a membership change. Troops recalled before their start are home at once.
 
-A server whose clock is ahead also saves a landing a little early. From the first participant or target that is saved past it, the rally has landed for everybody, whatever another server's clock says: a recall is `MARCH_NOT_RECALLABLE` and a join `RALLY_NOT_GATHERING`, and a base that joins or leaves an alliance [does so after the landing](alliances.md#when-a-change-counts). The base's last settle (`resourcesAt`) shows it, read with the locks above. Until then a recall counts by the server's own clock, however far ahead a base was saved. This covers neither what the target itself still does by a slower clock, such as changing its garrison, nor what an ally stationed there was told of the fight.
+A server whose clock is ahead also launches a rally a little early. From then on it has launched for everybody: a join is `RALLY_NOT_GATHERING`, a joiner's recall `MARCH_NOT_RECALLABLE`, the leader's recall counts from `launchAt`, and a base that leaves or joins the rally's alliance does so after the launch. So has a rally that still gathers once a base that such a server has saved past `launchAt` asks to join it: that base would come to the launch too late, so the launch is processed first.
+
+Such a server also saves a landing a little early. From the first participant or target that is saved past it, the rally has landed for everybody, whatever another server's clock says: a recall is `MARCH_NOT_RECALLABLE` and a join `RALLY_NOT_GATHERING`, and a base that joins or leaves an alliance [does so after the landing](alliances.md#when-a-change-counts). The base's last settle (`resourcesAt`) shows it, read with the locks above. Until then a recall counts by the server's own clock, however far ahead a base was saved. This covers neither what the target itself still does by a slower clock, such as changing its garrison, nor what an ally stationed there was told of the fight.
 
 ## Fight and return
 
@@ -26,3 +42,11 @@ Every participant fights with their own [stacks and snapshotted modifiers](comba
 See [the HTTP API](../getting-started.md#rallies) for alliance rally discovery and commands.
 
 An arriving rally keeps its actual roster so participants' return reports can include [each participant's name and avatar at return](profiles.md#public-display), plus the target if it was a base. For a cancelled rally, a returning member sees their own identity and any base target, not a combat roster. Rallies already saved as landed before this feature do not have a stored roster for their return reports.
+
+## Deploying and going back
+
+Servers from before the launch was an arrival can run beside newer ones, and one deploy is enough. They can't start or join a rally (the player gets a 500 and keeps the troops), they can recall and cancel one (but get a 500 that saves nothing in the seconds after a newer server whose clock is ahead has launched it), and they answer `503 ARRIVAL_PENDING` for its bases from `launchAt` until a newer server has launched it. After that they work the landing out from the joins and the alliance history, which say the same as the roster. So don't run maintenance with a margin near 0 while both run: it may delete history that only they still read.
+
+The migration that brings this in refuses to run while a rally gathers, because nothing would launch it. So before the deploy, let no more be started: a pack without `rallyWaitSeconds` does that. Then wait as long as the longest of its waits, and a few seconds more. Rallies that have launched stay on their way: the migration saves the roster of each, also of those that have landed, from the same history as before.
+
+Before going back to such a version, let no more be started either, and wait until `GET /admin/arrivals` lists no `rally-launch`. It can't start or join any until the columns `launch_id` and `launched` of `rallies` and `launched` of `rally_joins` are dropped. The migration doesn't bring them back, as it runs only once: before a newer server starts again, wait once more until no rally gathers, and run the migration's file by hand, or every rally started there fails with a 500. Run it in one transaction that ends at the first error (`psql -1 -v ON_ERROR_STOP=1 -f`): statement by statement, its lock fails and its refusal stops nothing.

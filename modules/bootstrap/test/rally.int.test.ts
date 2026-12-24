@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { joinRally, startBaseRally, startSpawnRally, type ContentPack } from "@4x-engine/core";
+import {
+    joinRally,
+    launchArrival,
+    startBaseRally,
+    startSpawnRally,
+    type ContentPack,
+} from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -180,22 +186,23 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
     const joinId = randomUUID();
     const spawnId = "spawn-1";
     const army = { "unit-a": 3 };
-    const rally = await transactions.run(async ({ bases, rallies, spawns }) => {
+    const rally = await transactions.run(async ({ arrivals, bases, rallies, spawns }) => {
         const leaderBase = (await bases.findByIdForUpdate(leader.id))!;
         const started = startSpawnRally(
             pack,
             leaderBase,
-            { id: rallyId, spawnId, waitSeconds },
+            { id: rallyId, launchId: randomUUID(), spawnId, waitSeconds },
             army,
             allianceId,
             clock.now()
         );
         await rallies.insert(started.rally);
         await spawns.addArrival(started.arrival);
+        await arrivals.add(launchArrival(started.rally));
         await bases.update(started.base);
         return started.rally;
     });
-    await transactions.run(async ({ bases, rallies, spawns }) => {
+    await transactions.run(async ({ arrivals, bases, rallies, spawns }) => {
         const point = { worldId: rally.worldId, spawnId };
         expect(await spawns.arrivals(rally.arrivesAt, [point])).toEqual([
             { ...point, marchId: rallyId, rallyId, arrivesAt: rally.arrivesAt },
@@ -204,10 +211,13 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
         const joinerBase = (await bases.findByIdForUpdate(joiner.id))!;
         const joined = joinRally(pack, joinerBase, stored, joinId, army, allianceId, clock.now());
         await rallies.addJoin(rallyId, joined.join);
+        expect(await arrivals.addBase(rally.launchId, joiner.id)).toBe(true);
         await bases.update(joined.base);
     });
 
     timestamp = rally.arrivesAt.getTime();
+    // Reading a base in the rally launches it, which the map alone doesn't wait for.
+    expect(await reports(joiner)).toEqual([]);
     expect(await mapSpawn(joiner, spawnId)).toMatchObject({ up: false });
     const rival = await player();
     advance(600);
@@ -1018,7 +1028,12 @@ it.each(["approval", "leave"])(
                 const { rally, attack } = startBaseRally(
                     pack,
                     (await bases.findById(attacker.id))!,
-                    { id: randomUUID(), target: (await bases.findById(member.id))!, waitSeconds },
+                    {
+                        id: randomUUID(),
+                        launchId: randomUUID(),
+                        target: (await bases.findById(member.id))!,
+                        waitSeconds,
+                    },
                     { "unit-a": 1 },
                     attackers,
                     clock.now()

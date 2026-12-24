@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 import {
     foundBase,
     joinRally,
+    launchArrival,
     parseContentPack,
+    rallyChangeTime,
+    rallyLaunched,
     rallyStatusAt,
     recallRally,
     replaySpawn,
@@ -16,6 +19,7 @@ import {
     type Membership,
     type Rally,
 } from "../src/index.js";
+import { launched } from "./launched-rally.js";
 
 const directory = new URL("../../../content/fixture/", import.meta.url);
 const load = (file: string) => JSON.parse(readFileSync(new URL(file, directory), "utf8"));
@@ -47,7 +51,7 @@ const pack = parseContentPack(files);
 const epoch = Date.parse("2026-01-01T00:00:00Z");
 const at = (seconds: number) => new Date(epoch + seconds * 1000);
 const army = { "unit-a": 10 };
-const spawn = { id: "rally", spawnId: "spawn-1", waitSeconds: 60 };
+const spawn = { id: "rally", launchId: "launch", spawnId: "spawn-1", waitSeconds: 60 };
 const allianceId = "alliance";
 const base = (id: string, y: number) => ({
     ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, at(0)),
@@ -61,7 +65,7 @@ describe("base rally dispatch", () => {
         const started = startBaseRally(
             pack,
             leader(),
-            { id: "rally", target, waitSeconds: 60 },
+            { id: "rally", launchId: "launch", target, waitSeconds: 60 },
             army,
             allianceId,
             at(0)
@@ -83,7 +87,7 @@ describe("base rally dispatch", () => {
     it("rejects allied and shielded targets and ends the sending bases' shields", () => {
         const target = base("target", 10);
         const perks = [{ itemId: "shield-1h", startedAt: at(0), endsAt: at(3600) }];
-        const request = { id: "rally", target, waitSeconds: 60 };
+        const request = { id: "rally", launchId: "launch", target, waitSeconds: 60 };
         const sending = { ...leader(), perks };
         expect(() =>
             startBaseRally(pack, sending, { ...request, allied: true }, army, allianceId, at(1))
@@ -126,10 +130,7 @@ const stints: Array<Membership> = ["leader", "joiner"].map((baseId) => ({
     joinedAt: at(-1),
     leftAt: null,
 }));
-const replays = (rally: Rally, memberships = stints) => ({
-    byId: new Map([[rally.id, rally]]),
-    memberships,
-});
+const replays = (rally: Rally) => new Map([[rally.id, rally]]);
 
 describe("spawn rallies", () => {
     it("records one arrival at start, then pays each owner on their own return", () => {
@@ -140,7 +141,10 @@ describe("spawn rallies", () => {
         expect(started.arrival.arrivesAt).toEqual(at(120));
         const joined = joinRally(pack, joiner(), started.rally, "join", army, allianceId, at(5));
         const rally = { ...started.rally, joins: [joined.join] };
-        const inputs = { spawnArrivals: [started.arrival], rallies: replays(rally) };
+        const inputs = {
+            spawnArrivals: [started.arrival],
+            rallies: replays(launched(rally, stints)),
+        };
 
         expect(settle(pack, started.base, at(179), inputs).reports).toEqual([]);
         const leaderHome = settle(pack, started.base, at(180), inputs);
@@ -204,9 +208,9 @@ describe("spawn rallies", () => {
         const joined = joinRally(pack, joiner(), started.rally, "join", army, allianceId, at(5));
         const rally = { ...started.rally, joins: [joined.join] };
         const roster = (current: Rally, seconds: number) =>
-            rallyStatusAt(current, stints, at(seconds))?.participantBaseIds;
+            rallyStatusAt(current, at(seconds))?.participantBaseIds;
 
-        expect(rallyStatusAt(rally, stints, at(-30))).toEqual(rallyStatusAt(rally, stints, at(5)));
+        expect(rallyStatusAt(rally, at(-30))).toEqual(rallyStatusAt(rally, at(5)));
         expect(roster(rally, 0)).toEqual(["leader", "joiner"]);
         // The space it takes is taken for a server that is behind, too.
         expect(() =>
@@ -214,14 +218,14 @@ describe("spawn rallies", () => {
         ).toThrow(expect.objectContaining({ code: "RALLY_FULL" }));
 
         // A server that is behind can recall it, and nobody shows it then, whatever their clock.
-        const recalled = recallRally(rally, "joiner", stints, at(4));
-        const cancelled = recallRally(rally, "leader", stints, at(-1));
+        const recalled = recallRally(rally, "joiner", at(4));
+        const cancelled = recallRally(rally, "leader", at(-1));
         for (const seconds of [-30, 4, 5, 50, 90]) {
             expect(roster(recalled, seconds)).toEqual(["leader"]);
             expect(roster(cancelled, seconds)).toBeUndefined();
         }
         // The leader's recall may also fall between their start and the join's.
-        const between = recallRally(rally, "leader", stints, at(4));
+        const between = recallRally(rally, "leader", at(4));
         for (const turned of [recalled, cancelled, between]) {
             const { units } = settle(pack, joined.base, at(5), { rallies: replays(turned) });
             expect(units).toEqual({ "unit-a": 30 });
@@ -238,7 +242,10 @@ describe("spawn rallies", () => {
             { ...stints[0], leftAt: at(100) },
             { ...stints[1], leftAt: at(50) },
         ];
-        const inputs = { spawnArrivals: [started.arrival], rallies: replays(rally, history) };
+        const inputs = {
+            spawnArrivals: [started.arrival],
+            rallies: replays(launched(rally, history)),
+        };
         expect(settle(pack, joined.base, at(79), inputs).units).toEqual({ "unit-a": 20 });
         expect(settle(pack, joined.base, at(80), inputs).reports[0]).toMatchObject({
             type: "march.recalled",
@@ -246,7 +253,7 @@ describe("spawn rallies", () => {
         });
         expect(settle(pack, started.base, at(180), inputs).reports[0].type).toBe("march.fought");
 
-        const cancelled = replays(rally, [{ ...stints[0], leftAt: at(50) }, stints[1]]);
+        const cancelled = replays(launched(rally, [{ ...stints[0], leftAt: at(50) }, stints[1]]));
         expect(
             replaySpawn(
                 pack,
@@ -261,22 +268,89 @@ describe("spawn rallies", () => {
         });
     });
 
+    it("puts its launch on the list with everyone still in it and its target", () => {
+        const started = startSpawnRally(pack, leader(), spawn, army, allianceId, at(0));
+        const joined = joinRally(pack, joiner(), started.rally, "join", army, allianceId, at(5));
+        const rally = { ...started.rally, joins: [joined.join] };
+        const launch = {
+            id: "launch",
+            kind: "rally-launch",
+            rank: 10,
+            dueAt: at(60),
+            detailId: "rally",
+        };
+        expect(launchArrival(rally)).toEqual({
+            ...launch,
+            baseIds: ["joiner", "leader"],
+            point: { worldId: "world", pointId: "spawn:spawn-1" },
+        });
+
+        const position = { x: 0, y: 0 };
+        const onBase = { ...rally, target: { baseId: "target", position } };
+        expect(launchArrival(recallRally(onBase, "joiner", at(10)))).toEqual({
+            ...launch,
+            baseIds: ["leader", "target"],
+            point: null,
+        });
+    });
+
+    it("keeps the roster that its launch saved, and turns back only those it leaves behind", () => {
+        const started = startSpawnRally(pack, leader(), spawn, army, allianceId, at(0));
+        const joined = joinRally(pack, joiner(), started.rally, "join", army, allianceId, at(5));
+        const rally = { ...started.rally, joins: [joined.join] };
+        const left = launched(rally, [stints[0], { ...stints[1], leftAt: at(59) }]);
+        const kept = launched(rally, [stints[0], { ...stints[1], leftAt: at(60) }]);
+
+        expect(kept.roster).toEqual(["leader", "joiner"]);
+        expect(left.roster).toEqual(["leader"]);
+        expect(rallyLaunched(pack, started.base, left)).toBe(started.base);
+        expect(rallyLaunched(pack, joined.base, kept)).toBe(joined.base);
+        expect(rallyLaunched(pack, joined.base, left).marches[0]).toMatchObject({
+            arrivesAt: at(60),
+            returnsAt: at(80),
+            result: { outcome: "recalled" },
+        });
+        // By a clock that hasn't reached the launch yet, too.
+        expect(rallyStatusAt(left, at(59))).toMatchObject({
+            phase: "marching",
+            participantBaseIds: ["leader"],
+        });
+        expect(rallyChangeTime(rally, new Map(), at(58))).toEqual(at(58));
+        expect(rallyChangeTime(left, new Map(), at(58))).toEqual(at(60));
+        expect(rallyChangeTime(left, new Map(), at(61))).toEqual(at(61));
+        expect(rallyChangeTime(left, new Map([["leader", at(120)]]), at(61))).toEqual(at(120));
+        // It has turned back: its landing is none of this rally.
+        expect(rallyChangeTime(left, new Map([["joiner", at(120)]]), at(61))).toEqual(at(61));
+    });
+
+    it("gathers until its launch is processed, and never lands before", () => {
+        const started = startSpawnRally(pack, leader(), spawn, army, allianceId, at(0));
+        const { rally, arrival } = started;
+        const inputs = { spawnArrivals: [arrival], rallies: replays(rally) };
+
+        expect(rallyStatusAt(rally, at(100))).toMatchObject({ phase: "gathering" });
+        expect(settle(pack, started.base, at(100), inputs).marches[0].result).toBeNull();
+        expect(() => settle(pack, started.base, at(120), inputs)).toThrow(
+            "lands before its launch is processed"
+        );
+    });
+
     it("recalls individuals before launch and the whole rally on the way to the spawn", () => {
         const started = startSpawnRally(pack, leader(), spawn, army, allianceId, at(0));
         const joined = joinRally(pack, joiner(), started.rally, "join", army, allianceId, at(5));
         const rally = { ...started.rally, joins: [joined.join] };
-        const recalled = recallRally(rally, "joiner", stints, at(10));
+        const recalled = recallRally(rally, "joiner", at(10));
         expect(
             settle(pack, joined.base, at(15), { rallies: replays(recalled) }).reports[0]
         ).toMatchObject({ type: "march.recalled", at: at(15) });
-        const cancelled = recallRally(rally, "leader", stints, at(30));
+        const cancelled = recallRally(rally, "leader", at(30));
         expect(
             settle(pack, joined.base, at(50), { rallies: replays(cancelled) }).reports[0]
         ).toMatchObject({ type: "march.recalled", at: at(50) });
-        expect(() => recallRally(rally, "joiner", stints, at(70))).toThrow(
+        expect(() => recallRally(rally, "joiner", at(70))).toThrow(
             expect.objectContaining({ code: "MARCH_NOT_RECALLABLE" })
         );
-        const turned = recallRally(rally, "leader", stints, at(90));
+        const turned = recallRally(launched(rally, stints), "leader", at(90));
         expect(
             settle(pack, joined.base, at(140), { rallies: replays(turned) }).reports[0]
         ).toMatchObject({ type: "march.recalled", at: at(140) });

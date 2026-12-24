@@ -21,7 +21,7 @@ import type { MarchResult } from "../march/march-result.js";
 import type { March } from "../march/march.js";
 import {
     getRallyReplay,
-    rallyParticipantsAt,
+    rallyLandingParticipants,
     type Rally,
     type RallyReplays,
 } from "../rally/rally.js";
@@ -35,7 +35,10 @@ export type SettleSources = {
     base(id: string): Promise<Base | null>;
     /** Arrivals at the given spawns, each on its world's map, at or before `upTo`. */
     spawnArrivals(upTo: Date, points: Array<SpawnPoint>): Promise<Array<SpawnReplayArrival>>;
-    /** The rallies and their join rows for arrivals or still-outbound deployments. */
+    /**
+     * The rallies and their join rows for arrivals or still-outbound deployments, with the saved
+     * roster of each that has launched by the time settled to.
+     */
     rallies(ids: Array<string>): Promise<Array<Rally>>;
     /** Arrivals at the given nodes, each on its world's map, at or before `upTo`. */
     nodeArrivals(upTo: Date, points: Array<NodePoint>): Promise<Array<NodeArrival>>;
@@ -124,8 +127,11 @@ async function replay(
     { scope = "all", landing }: SettleOptions,
     replays: Replays
 ): Promise<Base> {
+    // Only once the base's march is there: until then it needs nothing of who reached the spawn.
     const spawns = unresolvedTargets(base, (march) =>
-        march.spawnId === null ? null : { worldId: march.worldId, spawnId: march.spawnId }
+        march.spawnId === null || march.arrivesAt > now
+            ? null
+            : { worldId: march.worldId, spawnId: march.spawnId }
     );
     const spawnArrivals = spawns.length > 0 ? await sources.spawnArrivals(now, spawns) : [];
     const rallyIds = [
@@ -142,11 +148,9 @@ async function replay(
 
         if (march.rally && march.targetBaseId !== null && !march.result && dueAt <= now) {
             if (
-                !rallyParticipantsAt(
-                    getRallyReplay(rallies, march.rally.id),
-                    rallies.memberships,
-                    march.arrivesAt
-                ).some((owner) => owner.marchId === march.id)
+                !rallyLandingParticipants(getRallyReplay(rallies, march.rally.id)).some(
+                    (owner) => owner.marchId === march.id
+                )
             ) {
                 continue;
             }
@@ -188,11 +192,11 @@ async function replay(
     });
 }
 
-/** Loads the history for rallies in the spawn timeline and any other rallies being settled. */
-export async function rallyReplaysFor(
-    sources: Pick<SettleSources, "rallies" | "memberships">,
+/** The rallies in the spawn timeline, and any others being settled. */
+async function rallyReplaysFor(
+    sources: Pick<SettleSources, "rallies">,
     arrivals: Array<SpawnReplayArrival>,
-    pendingRallyIds: Array<string> = []
+    pendingRallyIds: Array<string>
 ): Promise<RallyReplays> {
     const ids = new Set(pendingRallyIds);
     for (const arrival of arrivals) {
@@ -201,24 +205,7 @@ export async function rallyReplaysFor(
         }
     }
     const rallies = ids.size > 0 ? await sources.rallies([...ids]) : [];
-    return {
-        byId: new Map(rallies.map((rally) => [rally.id, rally])),
-        memberships: await rallyMemberships(sources, rallies),
-    };
-}
-
-/** History for every base in these rally rosters. */
-export function rallyMemberships(
-    sources: Pick<SettleSources, "memberships">,
-    rallies: Array<Rally>
-): Promise<Array<Membership>> {
-    const bases = new Set(
-        rallies.flatMap(({ leader, joins }) => [
-            leader.baseId,
-            ...joins.map(({ baseId }) => baseId),
-        ])
-    );
-    return bases.size > 0 ? sources.memberships([...bases]) : Promise.resolve([]);
+    return new Map(rallies.map((rally) => [rally.id, rally]));
 }
 
 /** The fixed times of every window the base has, or gains from `schedules` by `now`. */

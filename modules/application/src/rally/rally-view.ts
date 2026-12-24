@@ -1,13 +1,4 @@
-import {
-    rallyMemberships,
-    rallyStatusAt,
-    type Rally,
-    type RallyStatus,
-    type RallyTarget,
-    type Repositories,
-} from "@4x-engine/core";
-
-import { settleSourcesOf } from "../base/base-settlement.js";
+import { rallyStatusAt, type Rally, type RallyStatus, type RallyTarget } from "@4x-engine/core";
 
 export type RallyStatusView = Omit<RallyStatus, "launchAt" | "arrivesAt"> & {
     launchAt: string;
@@ -35,15 +26,9 @@ export function toRallyView(target: RallyTarget, status: RallyStatus): RallyView
  * The rallies as `GET /bases/:id/rallies` lists them at `at`, also on the live alliance feed: those
  * still gathering or marching, with who is in them then.
  */
-export async function toRallyViews(
-    repositories: Repositories,
-    rallies: Array<Rally>,
-    at: Date
-): Promise<Array<RallyView>> {
-    const memberships = await rallyMemberships(settleSourcesOf(repositories), rallies);
-
+export function toRallyViews(rallies: Array<Rally>, at: Date): Array<RallyView> {
     return rallies.flatMap((rally) => {
-        const status = rallyStatusAt(rally, memberships, at);
+        const status = rallyStatusAt(rally, at);
         return status ? [toRallyView(rally.target, status)] : [];
     });
 }

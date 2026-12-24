@@ -2,10 +2,13 @@ import {
     compareScheduledArrivals,
     endOf,
     latestDate,
+    launchArrival,
     type ArrivalPlace,
     type Base,
     type BaseRepository,
     type ListedArrival,
+    type Rally,
+    type RallyRepository,
     type Repositories,
 } from "@4x-engine/core";
 
@@ -50,6 +53,9 @@ export class CatchUpNeeded extends Error {
  *
  * A base loaded without its lock is checked before it is read, so an arrival applied meanwhile is
  * either found on the list or in what is read. Checked after, it could be in neither.
+ *
+ * The rallies a settle reads are checked too: one whose launch is due must have its roster saved,
+ * also for a base that isn't in it and whose march reaches the same spawn later.
  */
 export class ArrivalGuard {
     /** By base: the first arrival involving it when it was last asked, or null for none. */
@@ -99,6 +105,27 @@ export class ArrivalGuard {
         }
     }
 
+    /** The rallies as `read` returns them, with the roster of each whose launch is due. */
+    private async launched(
+        read: () => ReturnType<RallyRepository["findByIds"]>
+    ): ReturnType<RallyRepository["findByIds"]> {
+        const place = this.loadPlace();
+        const unlaunched = (rally: Rally) =>
+            !rally.roster &&
+            !rally.leader.recalledAt &&
+            compareScheduledArrivals(launchArrival(rally), place) < 0;
+        const rallies = await read();
+        const due = rallies.filter(unlaunched);
+        for (const { launchId, launchAt, leader } of due) {
+            const launch = await this.unguarded.arrivals.findById(launchId);
+            if (launch) {
+                throw new CatchUpNeeded(leader.baseId, endOf(launchAt), launch);
+            }
+        }
+        // Those that aren't on the list any more were launched since they were read.
+        return due.length > 0 ? read() : rallies;
+    }
+
     /** Where a base that is loaded now stands. */
     private loadPlace(): ArrivalPlace {
         const place = this.loadedAt();
@@ -107,8 +134,9 @@ export class ArrivalGuard {
     }
 
     /**
-     * `repositories` with every base it loads and saves checked (see require). The rest are as
-     * they are: locking a base without loading it, or adding a report, needs no check.
+     * `repositories` with every base it loads and saves checked (see require), and the rallies its
+     * settles read. The rest are as they are: locking a base without loading it, or adding a
+     * report, needs no check.
      */
     guard<Guarded extends Repositories>(repositories: Guarded): Guarded {
         const bases: BaseRepository = new Proxy(repositories.bases, {
@@ -152,6 +180,16 @@ export class ArrivalGuard {
             },
         });
 
-        return { ...repositories, bases };
+        const rallies: RallyRepository = new Proxy(repositories.rallies, {
+            get: (target, key, receiver) => {
+                if (key === "findByIds") {
+                    return (ids: Array<string>) => this.launched(() => target.findByIds(ids));
+                }
+                const value: unknown = Reflect.get(target, key, receiver);
+                return typeof value === "function" ? value.bind(target) : value;
+            },
+        });
+
+        return { ...repositories, bases, rallies };
     }
 }

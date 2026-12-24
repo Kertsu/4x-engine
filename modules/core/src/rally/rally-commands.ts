@@ -1,5 +1,4 @@
 import { AllianceErrors } from "../alliance/alliance-errors.js";
-import type { Membership } from "../alliance/alliance.js";
 import type { RallyBaseAttack } from "../attack/incoming-attack.js";
 import { getMarch, type Base } from "../base/base.js";
 import { baseEffectPercent } from "../base/effects.js";
@@ -28,7 +27,12 @@ import {
     type RallyTarget,
 } from "./rally.js";
 
-type RallyStart = { id: string; waitSeconds: number };
+type RallyStart = {
+    id: string;
+    /** The id of its launch on the scheduled list. */
+    launchId: string;
+    waitSeconds: number;
+};
 
 /**
  * Reserves the leader's deployment on a settled base and creates its single spawn arrival.
@@ -105,6 +109,7 @@ function startRally(
     target: RallyTarget,
     {
         id,
+        launchId,
         waitSeconds,
         army,
         allianceId,
@@ -126,6 +131,7 @@ function startRally(
     const leader = deploymentOf(pack, sent, getMarch(sent, id), origin, now);
     const rally: Rally = {
         id,
+        launchId,
         worldId: base.mapWorldId,
         allianceId,
         target,
@@ -134,6 +140,7 @@ function startRally(
         capacity,
         leader,
         joins: [],
+        roster: null,
     };
     return { base: sent, rally };
 }
@@ -208,7 +215,7 @@ export function joinRally(
             ),
         }
     );
-    const committed = rallyParticipantsAt(rally, [], now).reduce(
+    const committed = rallyParticipantsAt(rally, now).reduce(
         (size, participant) => size + total(participant.army),
         0
     );
@@ -221,19 +228,12 @@ export function joinRally(
 }
 
 /** Turns back a join or the whole rally. Throws `MARCH_NOT_RECALLABLE` if neither is possible. */
-export function recallRally(
-    rally: Rally,
-    baseId: string,
-    memberships: Array<Membership>,
-    now: Date
-): Rally {
+export function recallRally(rally: Rally, baseId: string, now: Date): Rally {
     if (now >= rally.arrivesAt || (now >= rally.launchAt && rally.leader.baseId !== baseId)) {
         throw MarchErrors.MARCH_NOT_RECALLABLE();
     }
 
-    const caller = rallyParticipantsAt(rally, memberships, now).find(
-        (entry) => entry.baseId === baseId
-    );
+    const caller = rallyParticipantsAt(rally, now).find((entry) => entry.baseId === baseId);
     if (!caller) {
         throw MarchErrors.MARCH_NOT_RECALLABLE();
     }

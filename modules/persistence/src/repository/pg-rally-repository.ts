@@ -1,5 +1,5 @@
 import type { MembershipChange, Rally, RallyDeployment, RallyRepository } from "@4x-engine/core";
-import { and, asc, eq, gt, inArray, isNull, min, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, min, or, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { baseAttacks, marches, rallies, rallyJoins } from "../schema.js";
@@ -9,7 +9,7 @@ type RallyRow = typeof rallies.$inferSelect;
 export class PgRallyRepository implements RallyRepository {
     constructor(private readonly db: Executor) {}
 
-    async insert(rally: Omit<Rally, "joins">): Promise<void> {
+    async insert(rally: Omit<Rally, "joins" | "roster">): Promise<void> {
         const { leader, ...details } = rally;
         await this.db.insert(rallies).values({
             ...details,
@@ -29,6 +29,7 @@ export class PgRallyRepository implements RallyRepository {
             reachesLeaderAt: join.reachesLeaderAt,
             recalledAt: join.recalledAt,
             deployment: snapshotOf(join),
+            launched: false,
         });
     }
 
@@ -58,11 +59,44 @@ export class PgRallyRepository implements RallyRepository {
         }
     }
 
+    async launch(rallyId: string, roster: ReadonlyArray<string>): Promise<void> {
+        await this.db
+            .update(rallies)
+            .set({ launched: roster.length > 0 })
+            .where(eq(rallies.id, rallyId));
+        // The leader has no join of its own.
+        if (roster.length > 1) {
+            await this.db
+                .update(rallyJoins)
+                .set({ launched: true })
+                .where(
+                    and(eq(rallyJoins.rallyId, rallyId), inArray(rallyJoins.baseId, [...roster]))
+                );
+        }
+    }
+
     async findByIds(ids: Array<string>): Promise<Array<Rally>> {
         if (ids.length === 0) {
             return [];
         }
         return this.withJoins(await this.db.select().from(rallies).where(inArray(rallies.id, ids)));
+    }
+
+    async findDecided(ids: Array<string>): Promise<Array<Rally>> {
+        if (ids.length === 0) {
+            return [];
+        }
+        return this.withJoins(
+            await this.db
+                .select()
+                .from(rallies)
+                .where(
+                    and(
+                        inArray(rallies.id, ids),
+                        or(isNotNull(rallies.launched), isNotNull(rallies.recalledAt))
+                    )
+                )
+        );
     }
 
     async outbound(allianceId: string, now: Date): Promise<Array<Rally>> {
@@ -128,26 +162,48 @@ export class PgRallyRepository implements RallyRepository {
             )
             .orderBy(asc(rallyJoins.startedAt), asc(rallyJoins.marchId));
         const joinsByRally = new Map<string, Array<RallyDeployment>>();
-        for (const { rallyId, deployment, ...join } of joins) {
+        const joinersOut = new Map<string, Array<string>>();
+        for (const { rallyId, deployment, launched, ...join } of joins) {
             const group = joinsByRally.get(rallyId) ?? [];
             group.push({ ...deployment, ...join, loadPercent: deployment.loadPercent ?? 0 });
             joinsByRally.set(rallyId, group);
+            if (launched) {
+                joinersOut.set(rallyId, [...(joinersOut.get(rallyId) ?? []), join.baseId]);
+            }
         }
+        const rosterOf = ({ id, launched, leaderBaseId }: RallyRow) => {
+            if (launched === null) {
+                return null;
+            }
+            return launched ? [leaderBaseId, ...(joinersOut.get(id) ?? [])] : [];
+        };
 
-        return rows.map(({ id, leaderBaseId, leader, startedAt, recalledAt, ...details }) => ({
-            ...details,
-            id,
-            leader: {
-                ...leader,
-                loadPercent: leader.loadPercent ?? 0,
-                baseId: leaderBaseId,
-                marchId: id,
+        return rows.map((row) => {
+            const {
+                id,
+                leaderBaseId,
+                leader,
                 startedAt,
-                reachesLeaderAt: startedAt,
                 recalledAt,
-            },
-            joins: joinsByRally.get(id) ?? [],
-        }));
+                launched: _launched,
+                ...details
+            } = row;
+            return {
+                ...details,
+                id,
+                leader: {
+                    ...leader,
+                    loadPercent: leader.loadPercent ?? 0,
+                    baseId: leaderBaseId,
+                    marchId: id,
+                    startedAt,
+                    reachesLeaderAt: startedAt,
+                    recalledAt,
+                },
+                joins: joinsByRally.get(id) ?? [],
+                roster: rosterOf(row),
+            };
+        });
     }
 }
 

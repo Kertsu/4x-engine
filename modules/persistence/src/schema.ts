@@ -628,6 +628,11 @@ export const rallies = pgTable(
     "rallies",
     {
         id: uuid("id").primaryKey(),
+        /**
+         * Its launch on the list of arrivals. A server from before that leaves it out, so during a
+         * deploy it can't start a rally that nobody would launch.
+         */
+        launchId: uuid("launch_id").notNull(),
         /** The world whose map the rally walks on, for good. */
         worldId: uuid("world_id").notNull(),
         allianceId: uuid("alliance_id").notNull(),
@@ -638,9 +643,21 @@ export const rallies = pgTable(
         launchAt: timestamp("launch_at", { withTimezone: true, mode: "date" }).notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
+        /**
+         * Set once, by its launch: whether it set out, or was cancelled as its leader was gone.
+         * Null until then, and for good when the leader called it off before.
+         */
+        launched: boolean("launched"),
         capacity: bigint("capacity", { mode: "number" }),
     },
-    (t) => [index("rallies_alliance_id_arrives_at_idx").on(t.allianceId, t.arrivesAt)]
+    (t) => [
+        index("rallies_alliance_id_arrives_at_idx").on(t.allianceId, t.arrivesAt),
+        // Also for a server from before the launch was saved, whose clock hasn't reached it yet.
+        check(
+            "rallies_recall_after_launch",
+            sql`${t.launched} is null or ${t.recalledAt} is null or ${t.recalledAt} >= ${t.launchAt}`
+        ),
+    ]
 );
 
 export const rallyJoins = pgTable(
@@ -658,8 +675,20 @@ export const rallyJoins = pgTable(
             mode: "date",
         }).notNull(),
         recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
+        /**
+         * Whether it set out with the rally, which the launch decides once; false until then. A
+         * server from before that leaves it out, so during a deploy it can't add a joiner that the
+         * launch doesn't list.
+         */
+        launched: boolean("launched").notNull(),
     },
-    (t) => [unique("rally_joins_rally_id_base_id_key").on(t.rallyId, t.baseId)]
+    (t) => [
+        unique("rally_joins_rally_id_base_id_key").on(t.rallyId, t.baseId),
+        check(
+            "rally_joins_recall_before_launch",
+            sql`not ${t.launched} or ${t.recalledAt} is null`
+        ),
+    ]
 );
 
 /**

@@ -182,6 +182,7 @@ function memoryList(
                             lockReinforcementsOf: async () => {},
                         },
                         events: { limitSnapshotWait: () => {} },
+                        rallies: {},
                     })
                 );
             } finally {
