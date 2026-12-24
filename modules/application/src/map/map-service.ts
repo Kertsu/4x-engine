@@ -3,17 +3,20 @@ import {
     anchorsOverlapping,
     clampViewport,
     isInViewport,
+    isShielded,
     levelOf,
     rallyReplaysFor,
     replayNode,
     replaySpawn,
     requireValidViewport,
     requireViewportArea,
+    shieldSourcesOf,
     wholeMap,
     WorldErrors,
     type Clock,
     type ContentPack,
     type Repositories,
+    type ShieldSources,
     type UnitOfWork,
     type Viewport,
 } from "@4x-engine/core";
@@ -28,11 +31,15 @@ import type { MapInfoView, MapView, NodeView, SpawnView } from "./map-view.js";
  * nodes asked for: nothing at another spawn or node changes one's state.
  */
 export class MapService {
+    private readonly shields: ShieldSources;
+
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork
-    ) {}
+    ) {
+        this.shields = shieldSourcesOf(pack);
+    }
 
     /**
      * The static facts of the map of `worldId`, the same for every world: its size, its bases'
@@ -96,7 +103,9 @@ export class MapService {
             const rallies = await rallyReplaysFor(sources, spawnArrivals);
             const anchors = viewport ? anchorsOverlapping(this.pack.map, area) : undefined;
             const bases =
-                anchors === null ? [] : await repositories.bases.mapBases(worldId, anchors);
+                anchors === null
+                    ? []
+                    : await repositories.bases.mapBases(worldId, this.shields.parts, anchors);
 
             const spawnViews = spawns.map((spawn): SpawnView => {
                 const point = { worldId, spawnId: spawn.id };
@@ -135,12 +144,13 @@ export class MapService {
                 width,
                 height,
                 baseSize,
-                bases: bases.map(({ id, homeWorldId, x, y, profile, vipPoints, allianceTag }) => ({
-                    id,
-                    homeWorldId,
-                    x,
-                    y,
-                    profile: toProfileView(this.pack, { id, profile, vipPoints }, allianceTag),
+                bases: bases.map((base) => ({
+                    id: base.id,
+                    homeWorldId: base.homeWorldId,
+                    x: base.x,
+                    y: base.y,
+                    profile: toProfileView(this.pack, base, base.allianceTag),
+                    shielded: isShielded(this.shields.pack, base.shieldState, now),
                 })),
                 spawns: spawnViews,
                 nodes: nodeViews,

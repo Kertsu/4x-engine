@@ -14,6 +14,7 @@ import {
     type ProfileIdentity,
     type ProfileMoment,
     scheduleIdOf,
+    type ShieldParts,
     type SpawnPoint,
     type Tile,
     type EventProgress,
@@ -72,6 +73,7 @@ import {
     scoutsInvolving,
 } from "./pg-scout-repository.js";
 import { transferAfterCheckpoint, transfersInvolving } from "./pg-transfer-repository.js";
+import { shieldColumns, withShieldStates } from "./shield-columns.js";
 
 /** Two bases may not share a tile of one map; see the bases table. */
 const POSITION_CONSTRAINT = "bases_position_key";
@@ -196,6 +198,25 @@ export class PgBaseRepository implements BaseRepository {
             })
             .from(bases)
             .where(eq(bases.id, id));
+        return found ?? null;
+    }
+
+    async findPublicProfile(
+        id: string,
+        shieldParts: ShieldParts
+    ): ReturnType<BaseRepository["findPublicProfile"]> {
+        const { bases } = schema;
+        const isBase = eq(bases.id, id);
+        const rows = await this.db
+            .select({
+                id: bases.id,
+                profile: profileColumns,
+                vipPoints: bases.vipPoints,
+                shield: shieldColumns(shieldParts, isBase),
+            })
+            .from(bases)
+            .where(isBase);
+        const [found] = withShieldStates(shieldParts, rows);
         return found ?? null;
     }
 
@@ -553,7 +574,11 @@ export class PgBaseRepository implements BaseRepository {
             .where(eq(bases.mapWorldId, mapWorldId));
     }
 
-    mapBases(mapWorldId: string, anchors?: AnchorRange): ReturnType<BaseRepository["mapBases"]> {
+    async mapBases(
+        mapWorldId: string,
+        shieldParts: ShieldParts,
+        anchors?: AnchorRange
+    ): ReturnType<BaseRepository["mapBases"]> {
         const { bases, allianceMemberships: memberships, alliances } = schema;
         // Asked of each base on its own, so only the memberships of this map's bases are read,
         // one probe of the current membership's index each, however many other worlds there are.
@@ -563,7 +588,12 @@ export class PgBaseRepository implements BaseRepository {
             join ${alliances} as alliance on alliance.id = membership.alliance_id
             where membership.base_id = ${bases}.id and membership.left_at is null
         )`;
-        return this.db
+        const isShown = and(
+            eq(bases.mapWorldId, mapWorldId),
+            anchors && between(bases.x, anchors.minX, anchors.maxX),
+            anchors && between(bases.y, anchors.minY, anchors.maxY)
+        );
+        const rows = await this.db
             .select({
                 id: bases.id,
                 homeWorldId: bases.homeWorldId,
@@ -572,16 +602,13 @@ export class PgBaseRepository implements BaseRepository {
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
                 allianceTag,
+                shield: shieldColumns(shieldParts, isShown),
             })
             .from(bases)
-            .where(
-                and(
-                    eq(bases.mapWorldId, mapWorldId),
-                    anchors && between(bases.x, anchors.minX, anchors.maxX),
-                    anchors && between(bases.y, anchors.minY, anchors.maxY)
-                )
-            )
+            .where(isShown)
             .orderBy(asc(bases.x), asc(bases.y));
+
+        return withShieldStates(shieldParts, rows);
     }
 
     async findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null> {

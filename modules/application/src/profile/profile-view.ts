@@ -18,6 +18,15 @@ export type ProfileView = {
     vipLevel?: number;
 };
 
+/**
+ * A base's public profile as its own endpoint gives it. `shielded` isn't in ProfileView: rosters,
+ * chat threads and the alliance browser show that one too, and nobody attacks from there.
+ */
+export type PublicProfileView = ProfileView & {
+    /** Whether an attack sent now would find the base shielded; see isShielded. */
+    shielded: boolean;
+};
+
 /** Projects public fields only; removals from the pack cannot leave invalid cosmetics equipped. */
 export function toProfileView(
     pack: ContentPack,
