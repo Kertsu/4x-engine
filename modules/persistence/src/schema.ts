@@ -502,6 +502,9 @@ export const receipts = pgTable(
             .$type<Receipt["unrecoveredItems"]>()
             .notNull()
             .default({}),
+        /** When the store told of the last refund applied and of the last reversal: see `Receipt`. */
+        refundToldAt: timestamp("refund_told_at", { withTimezone: true, mode: "date" }),
+        reversedAt: timestamp("reversed_at", { withTimezone: true, mode: "date" }),
         items: jsonb("items").$type<Receipt["items"]>().notNull(),
         eventPoints: jsonb("event_points").$type<Array<EventContribution>>().notNull(),
         questProgress: jsonb("quest_progress")

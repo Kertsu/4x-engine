@@ -199,6 +199,8 @@ export class ReceiptService {
                 unreserved: !reserved,
                 voidedAt: null,
                 unrecoveredItems: {},
+                refundToldAt: null,
+                reversedAt: null,
             };
 
             if (!(await repositories.receipts.insertIfNew(record))) {

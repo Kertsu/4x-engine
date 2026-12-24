@@ -28,16 +28,14 @@ it("tells of an outage once per reason, and when it is over", () => {
     expect(warn).toHaveBeenCalledTimes(3);
 });
 
-it("tells once of a refund that the store took back too late", () => {
+it("tells once of a paid purchase that was never granted", () => {
     const { log } = Fastify();
     const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
     const { onReversed } = refundLog(() => log);
     const receipt = {
         provider: "app-store",
         transactionId: "1",
-        accountId: "account",
-        baseId: "base",
-        productId: "pack",
+        environment: "production" as const,
     };
 
     onReversed(receipt);

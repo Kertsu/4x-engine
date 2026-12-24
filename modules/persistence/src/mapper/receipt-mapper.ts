@@ -1,13 +1,22 @@
-import type { Receipt } from "@4x-engine/core";
+import type { Receipt, ReceiptGrant } from "@4x-engine/core";
 
 import type { receipts } from "../schema.js";
 
 type ReceiptRow = typeof receipts.$inferSelect;
 
 export function toReceiptRow(receipt: Receipt): ReceiptRow {
+    return { ...receipt, ...toGrantColumns(receipt) };
+}
+
+export function toGrantColumns(grant: ReceiptGrant): Pick<ReceiptRow, keyof ReceiptGrant> {
+    const { amounts, debtPaid, items, eventPoints, questProgress } = grant;
+
     return {
-        ...receipt,
-        questProgress: receipt.questProgress.map((entry) => ({
+        amounts,
+        debtPaid,
+        items,
+        eventPoints,
+        questProgress: questProgress.map((entry) => ({
             ...entry,
             periodStart: entry.periodStart.toISOString(),
         })),

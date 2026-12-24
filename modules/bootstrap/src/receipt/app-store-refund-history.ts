@@ -6,8 +6,7 @@ import {
     MS_PER_HOUR,
     MS_PER_SECOND,
     type Clock,
-    type ReversedVoid,
-    type VoidedReceipt,
+    type StoreNotice,
 } from "@4x-engine/core";
 import { SignJWT } from "jose";
 import { z } from "zod";
@@ -106,20 +105,17 @@ export class AppStoreRefundHistory {
      * Reads all pages or throws, as it does for a notification that isn't signed by Apple or
      * can't be read, so nothing is passed over. No error holds the key, a token or an answer.
      */
-    async list(
-        environment: AppleEnvironment,
-        since: Date | null
-    ): Promise<Array<VoidedReceipt | ReversedVoid>> {
+    async list(environment: AppleEnvironment, since: Date | null): Promise<Array<StoreNotice>> {
         // In this order: a refund that is reversed in between is found reversed.
         const refunds = await this.latestNotices(environment, "REFUND", since);
         const reversals = await this.latestNotices(environment, "REFUND_REVERSED", since);
 
-        const voids: Array<VoidedReceipt | ReversedVoid> = [];
+        const voids: Array<StoreNotice> = [];
         for (const [transactionId, { signedAt, revokedAt }] of refunds) {
             const reversal = reversals.get(transactionId);
-            if (!reversal || reversal.signedAt <= signedAt) {
+            if (!reversal || reversal.signedAt < signedAt) {
                 reversals.delete(transactionId);
-                voids.push({ transactionId, voidedAt: revokedAt ?? signedAt });
+                voids.push({ transactionId, voidedAt: revokedAt ?? signedAt, signedAt });
             }
         }
         for (const [transactionId, { signedAt }] of reversals) {

@@ -1,8 +1,13 @@
 import type { Amounts } from "../shared/amounts.js";
 import type { ProductReservation, ReservationChange } from "./product-reservation.js";
-import type { Receipt, ReceiptKey } from "./receipt.js";
+import type { StoreNotice } from "./receipt-provider.js";
+import type { RefundRecord } from "./receipt-refund.js";
+import type { Receipt, ReceiptGrant, ReceiptKey } from "./receipt.js";
 
-export type ReceiptRefund = { voidedAt: Date; unrecoveredItems: Amounts };
+export type ReceiptRefund = { voidedAt: Date; refundToldAt: Date; unrecoveredItems: Amounts };
+
+/** What is saved of a purchase's refunds: `ungranted` is one refunded before it was granted. */
+export type SavedRefund = RefundRecord | { status: "ungranted"; voidedAt: Date };
 
 /** How far a store's refunds were read. */
 export type VoidCursor = {
@@ -41,12 +46,24 @@ export type ReceiptRepository = {
     insertIfNew(receipt: Receipt): Promise<boolean>;
     /** True only for the first transition from granted to voided. */
     markVoided(key: ReceiptKey, refund: ReceiptRefund): Promise<boolean>;
-    /** Which of these transactions are voided already, whether or not they were ever granted. */
-    voidedAmong(
+    /**
+     * Makes a voided receipt granted again, with `grant` for its credits, as the store told at
+     * `reversedAt`. It counts toward its product's limit from its old `countedAt`. False when it
+     * isn't voided.
+     */
+    markRestored(key: ReceiptKey, reversedAt: Date, grant: ReceiptGrant): Promise<boolean>;
+    /**
+     * Notes when the store told of a refund of a voided receipt, or of a reversal of a granted
+     * one. Changes nothing when the receipt has the other status, or a later time.
+     */
+    noteToldAt(key: ReceiptKey, notice: StoreNotice): Promise<void>;
+    /** What is saved of these transactions, those that are neither granted nor refunded left out. */
+    savedRefunds(
         provider: string,
         transactionIds: ReadonlyArray<string>
-    ): Promise<ReadonlySet<string>>;
+    ): Promise<ReadonlyMap<string, SavedRefund>>;
     hasUnmatchedVoid(key: ReceiptKey): Promise<boolean>;
+    /** Remembers a refund of a purchase that isn't granted, the latest one if there are several. */
     recordUnmatchedVoid(key: ReceiptKey, voidedAt: Date): Promise<void>;
     /** Forgets a void of a purchase that was never granted, so that it can be. */
     forgetUnmatchedVoid(key: ReceiptKey): Promise<void>;

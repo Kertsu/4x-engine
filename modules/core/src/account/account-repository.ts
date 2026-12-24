@@ -61,6 +61,8 @@ export type AccountRepository = {
     isDeleted(id: string): Promise<boolean>;
     /** Counts one refund of a purchase the account paid for. */
     recordRefund(id: string): Promise<void>;
+    /** Takes back one such count, when the store reversed the refund. */
+    withdrawRefund(id: string): Promise<void>;
     /**
      * Up to `limit` accounts with at least `minRefunds` refunds, most refunds first, and of equal
      * counts the highest id first, after `after` in that order.

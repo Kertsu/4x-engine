@@ -3243,6 +3243,8 @@ describe("receipt persistence", () => {
             debtPaid: { alpha: 2 },
             items: { "crate-alpha": 1 },
             unrecoveredItems: {},
+            refundToldAt: null,
+            reversedAt: null,
             eventPoints: [
                 { windowId: "window", personalPoints: 2, world: { id: "world", points: 1 } },
             ],
@@ -3280,7 +3282,11 @@ describe("receipt persistence", () => {
                 )
             ).toBe(true);
 
-            const refund = { voidedAt: clock.now(), unrecoveredItems: { "crate-alpha": 1 } };
+            const refund = {
+                voidedAt: clock.now(),
+                refundToldAt: clock.now(),
+                unrecoveredItems: { "crate-alpha": 1 },
+            };
             await expect(
                 unitOfWork.run(async ({ receipts, accounts }) => {
                     expect(await receipts.markVoided(receipt, refund)).toBe(true);

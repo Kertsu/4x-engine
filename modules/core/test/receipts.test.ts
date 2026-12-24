@@ -10,6 +10,7 @@ import {
     getProduct,
     getReservableProduct,
     grantReceipt,
+    latestNotices,
     parseContentPack,
     productsOf,
     recordReceiptVoid,
@@ -462,4 +463,63 @@ it("retracts only saved contributions to mutable scores and recovers lost claims
         points: { 0: 10 },
     });
     expect(recordReceiptVoid(pack, base, product.id, at).events[0].points).toBe(12);
+});
+
+it("counts what is missing of the purchase itself, not of the rewards it earned", () => {
+    const now = new Date("2026-01-02T00:00:00Z");
+    const count = { on: "receipt.granted", points: 5 };
+    const pack = parseContentPack({
+        ...files,
+        products: [product],
+        quests: {
+            quests: [
+                {
+                    id: "permanent",
+                    reset: "none",
+                    steps: [{ count, target: 5, reward: { items: { crate: 1 } } }],
+                },
+            ],
+        },
+    });
+    const founded = foundBase(
+        pack,
+        { id: "base", accountId: "account", homeWorldId: "world" },
+        now
+    );
+    const granted = grantReceipt(pack, founded, getProduct(pack, product.id), "fake", now);
+    const { base: paid } = claimQuestStep(pack, granted.base, "permanent", 0, now);
+    expect(paid.items).toEqual({ crate: 3 });
+    const retract = (crates: number) =>
+        retractReceipt({ ...paid, items: { crate: crates } }, granted.grant, {
+            at: now,
+            unfinalizedEventPoints: [],
+        }).unrecoveredItems;
+
+    expect(retract(2)).toEqual({});
+    expect(retract(1)).toEqual({ crate: 1 });
+});
+
+/** So many minutes into 2026. */
+const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute));
+
+it("keeps what the store told last of each purchase, in whatever order it is listed", () => {
+    const reversal = { transactionId: "1", reversedAt: at(20) };
+    // Refunded before the reversal and told of after it, and the other way round.
+    const again = { transactionId: "1", voidedAt: at(10), signedAt: at(30) };
+    const before = { transactionId: "1", voidedAt: at(5), signedAt: at(15) };
+    const other = { transactionId: "2", voidedAt: at(1) };
+
+    for (const listed of [
+        [before, reversal, other],
+        [reversal, other, before],
+    ]) {
+        expect(latestNotices(listed)).toHaveLength(2);
+        expect(latestNotices(listed)).toEqual(expect.arrayContaining([reversal, other]));
+        expect(latestNotices([again, ...listed])).toEqual(expect.arrayContaining([again, other]));
+    }
+
+    // Told at the same moment, the reversal counts, as it does for the ledger.
+    const refund = { transactionId: "1", voidedAt: at(20) };
+    expect(latestNotices([refund, reversal])).toEqual([reversal]);
+    expect(latestNotices([reversal, refund])).toEqual([reversal]);
 });

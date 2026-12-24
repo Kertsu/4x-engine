@@ -71,6 +71,7 @@ function notice(type: string, id: string, signedAt: Date, changes: Partial<Notic
 const refundOf = (id: string, signedAt: Date) => ({
     transactionId: id,
     voidedAt: new Date(signedAt.getTime() - MS_PER_HOUR),
+    signedAt,
 });
 
 it("reads every page, and asks as Apple wants to be asked", async () => {
@@ -129,7 +130,7 @@ it("lists a refund again that was told before the cursor, and one Apple tells of
 
     expect(await create().listVoided(ago(DAY / 2))).toEqual([
         refundOf("1", ago(6 * DAY)),
-        { transactionId: "2", voidedAt: ago(100 * DAY) },
+        { transactionId: "2", voidedAt: ago(100 * DAY), signedAt: late.signedAt },
     ]);
 });
 
@@ -161,7 +162,7 @@ describe("counts", () => {
         ];
 
         expect(await create().listVoided(null)).toEqual([
-            { transactionId: "1", voidedAt: ago(DAY) },
+            { transactionId: "1", voidedAt: ago(DAY), signedAt: ago(DAY) },
         ]);
     });
 
@@ -173,12 +174,16 @@ describe("counts", () => {
             notice("REFUND_REVERSED", "20", ago(4 * DAY)),
             notice("REFUND", "20", ago(DAY)),
             notice("REFUND_REVERSED", "30", ago(DAY)),
+            notice("REFUND", "40", ago(DAY)),
+            notice("REFUND_REVERSED", "40", ago(DAY)),
         ];
 
         expect(await create().listVoided(null)).toEqual([
             refundOf("20", ago(DAY)),
             { transactionId: "8", reversedAt: ago(2 * DAY) },
             { transactionId: "30", reversedAt: ago(DAY) },
+            // Signed at the same moment.
+            { transactionId: "40", reversedAt: ago(DAY) },
         ]);
     });
 });
