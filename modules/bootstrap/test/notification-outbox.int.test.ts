@@ -14,6 +14,7 @@ import {
 } from "@4x-engine/application";
 import { MAX_SEND_ATTEMPTS, retryDelaySeconds, type NotificationTrigger } from "@4x-engine/core";
 import {
+    activatePack,
     DEFAULT_DATABASE_LIMITS,
     openFirstWorld,
     PgUnitOfWork,
@@ -24,11 +25,11 @@ import {
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { cryptoRandom, loadContentPack } from "../src/app.js";
+import { cryptoRandom, loadContentPack, loadPack } from "../src/app.js";
 import { oneAtATime } from "../src/background/one-at-a-time.js";
 import { createAccount } from "./accounts.js";
 import { addArrival, testArrival, testKind } from "./arrival-kinds.js";
-import { copyFixturePack, unbootedPack } from "./content-packs.js";
+import { copyFixturePack } from "./content-packs.js";
 import { FakeNotificationAdapter } from "./fake-notification-adapter.js";
 import { spawnServer } from "./server-process.js";
 import { createApp, TEST_AUTH, withActionKeys } from "./test-app.js";
@@ -124,6 +125,19 @@ function march(id: string, target: string | null, inSeconds = 0): MarchDispatche
     };
 }
 
+/** A pack that enables these triggers and no other, removed when the test ends. */
+async function packWith(...triggers: Array<NotificationTrigger>): Promise<string> {
+    const directory = await copyFixturePack();
+    onTestFinished(() => rm(directory, { force: true, recursive: true }));
+    const enabled = Object.fromEntries(triggers.map((trigger) => [trigger, {}]));
+    await writeFile(join(directory, "notifications.json"), JSON.stringify({ triggers: enabled }));
+
+    return directory;
+}
+
+/** Makes the pack the active one, as a server that boots with it does. */
+const activate = (directory: string) => activatePack(database, loadPack(directory).version);
+
 type ServerOptions = {
     adapter?: FakeNotificationAdapter | null;
     pack?: string;
@@ -144,9 +158,10 @@ function startServer({
 }: ServerOptions = {}) {
     const sourceFailures: Array<{ error: unknown; type: string }> = [];
     const bus = new DomainEventBus(() => {});
+    const loaded = loadPack(pack);
     const services = createServices({
-        pack: loadContentPack(pack),
-        packIdentity: unbootedPack,
+        pack: loaded.content,
+        packIdentity: loaded.version,
         clock: { now: () => now },
         random: cryptoRandom,
         unitOfWork: new PgUnitOfWork(connectForTest(databaseUrl), {
@@ -353,12 +368,8 @@ describe("an intent", () => {
             payload: { disabled: ["job.done"] },
         });
 
-        const changed = await copyFixturePack();
-        onTestFinished(() => rm(changed, { force: true, recursive: true }));
-        await writeFile(
-            join(changed, "notifications.json"),
-            JSON.stringify({ triggers: { "job.done": {} } })
-        );
+        const changed = await packWith("job.done");
+        await activate(changed);
         const updated = startServer({ pack: changed });
 
         expect(await updated.dispatch()).toMatchObject({ sent: 0, skipped: 2 });
@@ -972,6 +983,137 @@ describe("a deleted account", () => {
     });
 });
 
+/** A server booted with the pack, whose loop sends; it never checks which pack is active. */
+async function booted(contentPackDir: string) {
+    const adapter = new FakeNotificationAdapter();
+    const app = await createApp({
+        databaseUrl,
+        contentPackDir,
+        authSecret: "test",
+        clock: { now: () => now },
+        notificationAdapter: adapter,
+        notificationSources: SOURCES,
+        notificationPollMs: 10,
+    });
+    onTestFinished(() => app.close());
+    return adapter;
+}
+
+describe("a push of a trigger that the server's pack doesn't enable", () => {
+    it("is left for a server of the newer pack, also by a server that hasn't noticed that pack", async () => {
+        await activate(packDir);
+        const newPack = await packWith("job.done", "scout.incoming");
+        const updated = startServer({ pack: newPack });
+        const old = startServer();
+        const target = await player(updated.api);
+        await activate(newPack);
+        await updated.act(march("scout:1", target.baseId, -1), march("job:1", target.baseId));
+
+        // It goes on sending what its own pack enables.
+        expect(await old.dispatch()).toMatchObject({ sent: 1, skipped: 0 });
+        expect(sentIds(old.adapter)).toEqual(["job:1"]);
+        expect(await intents()).toMatchObject([
+            { source_key: "job:1", status: "sent" },
+            { source_key: "scout:1", status: "pending", attempts: 0 },
+        ]);
+
+        expect(await updated.dispatch()).toMatchObject({ sent: 1 });
+        expect(sentIds(updated.adapter)).toEqual(["scout:1"]);
+    });
+
+    it("is ended once due when that pack is the active one, without a claim", async () => {
+        await activate(packDir);
+        const old = startServer();
+        const target = await player(old.api);
+        await old.act(march("job:1", target.baseId), march("job:2", target.baseId, 60));
+        const newPack = await packWith("scout.incoming");
+        const updated = startServer({ pack: newPack });
+
+        // Not yet active, as while it boots.
+        expect(await updated.dispatch()).toMatchObject({ skipped: 0 });
+        await activate(newPack);
+        expect(await updated.dispatch()).toMatchObject({ sent: 0, skipped: 1 });
+
+        expect(await intents()).toMatchObject([
+            { source_key: "job:1", status: "skipped", attempts: 0 },
+            { source_key: "job:2", status: "pending" },
+        ]);
+        expect(updated.adapter?.started).toEqual([]);
+    });
+
+    it("is left when the newer pack becomes active between the look for it and its end", async () => {
+        await activate(packDir);
+        const newPack = await packWith("scout.incoming");
+        const updated = startServer({ pack: newPack });
+        const target = await player(updated.api);
+        await updated.act(march("scout:1", target.baseId));
+        const connection = connectForTest(databaseUrl, { poolSize: 1 });
+        const client = await connection.$client.connect();
+        const query = client.query.bind(client);
+        let looks = 0;
+        Reflect.set(client, "query", async (...sent: Array<unknown>) => {
+            const result: unknown = await Reflect.apply(query, client, sent);
+            // The first query about these pushes locks them, and the second ends them.
+            if (JSON.stringify(sent[0]).includes("trigger <> all")) {
+                looks += 1;
+                await activate(newPack);
+            }
+            return result;
+        });
+        client.release();
+
+        const skipped = await new PgUnitOfWork(connection).run(({ notifications }) =>
+            notifications.skipNotEnabled({
+                now,
+                triggers: ["job.done"],
+                packHash: loadPack(packDir).version.hash,
+                limit: 10,
+            })
+        );
+
+        expect({ looks, skipped }).toEqual({ looks: 1, skipped: 0 });
+        expect(await updated.dispatch()).toMatchObject({ sent: 1 });
+    });
+
+    it("that an action holds is passed over, and the others are ended", async () => {
+        const old = startServer();
+        const target = await player(old.api);
+        await old.act(march("job:1", target.baseId), march("job:2", target.baseId));
+        const newPack = await packWith("scout.incoming");
+        await activate(newPack);
+        const updated = startServer({ pack: newPack });
+        const holder = connectForTest(databaseUrl, { poolSize: 1 });
+
+        await holder.transaction(async (transaction) => {
+            await transaction.execute(
+                "select * from notification_intents where source_key = 'job:1' for update"
+            );
+            expect(await updated.dispatch()).toMatchObject({ skipped: 1 });
+        });
+
+        expect(await updated.dispatch()).toMatchObject({ skipped: 1 });
+        expect(await intents()).toMatchObject([{ status: "skipped" }, { status: "skipped" }]);
+    });
+
+    it("is left by the loop of a booted server until a server of the newer pack sends it", async () => {
+        const newPack = await packWith("job.done", "scout.incoming");
+        const oldAdapter = await booted(packDir);
+        await activate(newPack);
+        const other = startServer({ pack: newPack });
+        const target = await player(other.api);
+
+        await other.act(march("scout:1", target.baseId, -1));
+        await other.act(march("job:1", target.baseId));
+        // The pass that sends this one saw the scout's too.
+        await vi.waitUntil(() => oldAdapter.sent.length === 1, WAIT);
+        expect(sentIds(oldAdapter)).toEqual(["job:1"]);
+
+        const newAdapter = await booted(newPack);
+        await vi.waitUntil(() => newAdapter.sent.length === 1, WAIT);
+        expect(sentIds(newAdapter)).toEqual(["scout:1"]);
+    });
+});
+
 describe("two dispatchers", () => {
     it("never send the same push at once, on one server or two", async () => {
         const first = startServer();
@@ -1247,6 +1389,7 @@ describe("a send", () => {
         adapter.failures = 1;
         const dispatcher = new NotificationDispatcher(
             loadContentPack(packDir),
+            loadPack(packDir).version.hash,
             { now: () => now },
             new PgUnitOfWork(connectForTest(databaseUrl)),
             adapter,
@@ -1312,6 +1455,7 @@ describe("a dispatcher", () => {
         const lane = oneAtATime(new PgUnitOfWork(connectForTest(databaseUrl)));
         const dispatcher = new NotificationDispatcher(
             loadContentPack(packDir),
+            loadPack(packDir).version.hash,
             { now: () => now },
             lane,
             adapter,
@@ -1364,6 +1508,7 @@ describe("a batch", () => {
         const connection = connectForTest(databaseUrl, { poolSize: 1 });
         const dispatcher = new NotificationDispatcher(
             loadContentPack(packDir),
+            loadPack(packDir).version.hash,
             { now: () => now },
             new PgUnitOfWork(connection),
             new FakeNotificationAdapter(),

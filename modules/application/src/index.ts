@@ -201,6 +201,7 @@ export type Services = {
 /** Builds every service from the same dependencies. */
 export function createServices({
     pack,
+    packIdentity,
     clock,
     random,
     unitOfWork: anyWork,
@@ -315,6 +316,7 @@ export function createServices({
         notificationDispatcher: notificationAdapter
             ? new NotificationDispatcher(
                   pack,
+                  packIdentity.hash,
                   clock,
                   unitOfWork,
                   notificationAdapter,

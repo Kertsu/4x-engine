@@ -4,6 +4,7 @@ import {
     addMilliseconds,
     addSeconds,
     collapsedUntil,
+    enabledNotificationTriggers,
     MAX_SEND_ATTEMPTS,
     MS_PER_SECOND,
     retryDelaySeconds,
@@ -23,6 +24,12 @@ import {
 
 /** How many pushes one claim takes: they are sent side by side. */
 export const NOTIFICATION_BATCH_SIZE = 50;
+
+/**
+ * How many pushes of triggers that the pack doesn't enable one pass ends at most. They are due no
+ * more, so the next pass ends others.
+ */
+const MAX_NOT_ENABLED_PER_PASS = 1000;
 
 /** How many claims one pass makes at most, so a pass ends and the server can stop. */
 const MAX_BATCHES_PER_PASS = 20;
@@ -56,7 +63,7 @@ export type DispatcherOptions = {
 /** What one pass did, by outcome. */
 export type DispatchCounts = {
     sent: number;
-    /** Not sent: turned off, or without a device to send to. */
+    /** Not sent: turned off or not enabled, or without a device to send to. */
     skipped: number;
     /** Sent within `collapseSeconds` of its key's last push: due again when that window ends. */
     postponed: number;
@@ -90,6 +97,8 @@ type Delivery = {
 export class NotificationDispatcher {
     constructor(
         private readonly pack: ContentPack,
+        /** The hash of the pack's version, by which the database knows the active one. */
+        private readonly packHash: string,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
         private readonly adapter: NotificationAdapter,
@@ -122,7 +131,8 @@ export class NotificationDispatcher {
 
         for (let batch = 0; batch < MAX_BATCHES_PER_PASS; batch += 1) {
             stopping?.throwIfAborted();
-            const claimed = await this.claim();
+            const claimed = await this.claim({ first: batch === 0 });
+            counts.skipped += claimed.notEnabled;
             counts.postponed += claimed.postponed;
             const deliveries = await Promise.all(
                 claimed.toSend.map((push) => this.deliver(push, claimed.targets, stopping))
@@ -142,15 +152,30 @@ export class NotificationDispatcher {
     }
 
     /**
-     * Claims a batch of due pushes. Those that their key's last push holds back are postponed in the same transaction: nobody
+     * Claims a batch of the pushes that the pack enables. The first claim of a pass also ends the
+     * due pushes it doesn't enable, unless another pack is the active one: then a server that runs
+     * that pack may know them, and this one, which will soon notice that it is outdated, leaves
+     * them.
+     *
+     * Those that their key's last push holds back are postponed in the same transaction: nobody
      * sees them claimed, so a change of their key never counts them as being sent.
      */
-    private claim() {
+    private claim({ first }: { first: boolean }) {
         return this.unitOfWork.runWithoutWorkLock(async ({ notifications }) => {
             // Read here, so that a wait for the lane before it takes nothing from the lease.
             const now = this.clock.now();
+            const triggers = enabledNotificationTriggers(this.pack);
+            const notEnabled = first
+                ? await notifications.skipNotEnabled({
+                      now,
+                      triggers,
+                      packHash: this.packHash,
+                      limit: MAX_NOT_ENABLED_PER_PASS,
+                  })
+                : 0;
             const pushes = await notifications.claimDue({
                 now,
+                triggers,
                 claimId: randomUUID(),
                 leaseUntil: addMilliseconds(now, NOTIFICATION_LEASE_MS),
                 limit: NOTIFICATION_BATCH_SIZE,
@@ -170,7 +195,7 @@ export class NotificationDispatcher {
                 addMilliseconds(now, -this.sessionLifetimeMs)
             );
 
-            return { pushes, toSend, targets, postponed: postponed.length };
+            return { pushes, toSend, targets, notEnabled, postponed: postponed.length };
         });
     }
 

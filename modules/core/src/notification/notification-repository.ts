@@ -4,14 +4,27 @@ import type {
     ClaimedNotification,
     NotificationIntent,
     NotificationOutcome,
+    NotificationTrigger,
 } from "./notification.js";
 
 /** What a dispatcher claims: the due pushes, and the time and id of its claim. */
 export type NotificationClaim = {
     now: Date;
+    /** The triggers its pack enables: it leaves the pushes of others. */
+    triggers: ReadonlyArray<NotificationTrigger>;
     claimId: string;
     /** Until when the claim holds: a push not sent by then is due again. */
     leaseUntil: Date;
+    limit: number;
+};
+
+/** The due pushes of triggers that a pack doesn't enable, for `skipNotEnabled`. */
+export type NotEnabledPushes = {
+    now: Date;
+    /** The triggers the pack enables. */
+    triggers: ReadonlyArray<NotificationTrigger>;
+    /** The hash of the pack's version. */
+    packHash: string;
     limit: number;
 };
 
@@ -46,9 +59,15 @@ export type NotificationRepository = {
      */
     cancel(sourceKey: string, at: Date): Promise<void>;
     /**
-     * Claims up to `limit` pushes due at `now`, also those whose earlier claim's lease has run
-     * out, earliest due first, and passes over those another unit of work holds: each is due
-     * again at `leaseUntil`, and counts one more attempt.
+     * Ends up to `limit` due pushes of triggers other than `triggers`, as `skipped`, while the pack
+     * of `packHash` is the database's active one, and returns how many. Otherwise it leaves them
+     * all: a newer pack may enable them. Passes over those another unit of work holds.
+     */
+    skipNotEnabled(pushes: NotEnabledPushes): Promise<number>;
+    /**
+     * Claims up to `limit` pushes of `triggers` due at `now`, also those whose earlier claim's
+     * lease has run out, earliest due first, and passes over those another unit of work holds:
+     * each is due again at `leaseUntil`, and counts one more attempt.
      */
     claimDue(claim: NotificationClaim): Promise<Array<ClaimedNotification>>;
     /**

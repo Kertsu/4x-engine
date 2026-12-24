@@ -5,6 +5,7 @@ import {
     nextVersionDueAt,
     type ClaimedNotification,
     type DeviceRegistrationVersion,
+    type NotEnabledPushes,
     type NotificationClaim,
     type NotificationData,
     type NotificationDevice,
@@ -24,6 +25,7 @@ import {
     notificationDevices,
     notificationIntents,
     notificationSettings,
+    packVersions,
     sessions,
 } from "../schema.js";
 
@@ -167,8 +169,34 @@ export class PgNotificationRepository implements NotificationRepository {
         }
     }
 
+    async skipNotEnabled({ now, triggers, packHash, limit }: NotEnabledPushes): Promise<number> {
+        const packIsActive = sql`exists (
+            select 1 from ${packVersions} where hash = ${packHash} and active
+        )`;
+        const { rows } = await this.db.execute<{ id: string }>(sql`
+            select id from ${notificationIntents}
+            where status in ('pending', 'sending') and due_at <= ${now}
+                and trigger <> all(${sql.param([...triggers])}::text[]) and ${packIsActive}
+            limit ${limit}
+            for update skip locked
+        `);
+        if (rows.length === 0) {
+            return 0;
+        }
+
+        // Asked again now that the rows are locked: a server writes pushes only once its pack is
+        // active, so when this one still is, no newer pack asked for any of them.
+        const { rowCount } = await this.db.execute(sql`
+            update ${notificationIntents}
+            set status = 'skipped', claim_id = null, finished_at = ${now}
+            where id = any(${sql.param(rows.map(({ id }) => id))}::uuid[]) and ${packIsActive}
+        `);
+        return rowCount ?? 0;
+    }
+
     async claimDue({
         now,
+        triggers,
         claimId,
         leaseUntil,
         limit,
@@ -177,6 +205,7 @@ export class PgNotificationRepository implements NotificationRepository {
             with due as (
                 select id from ${notificationIntents}
                 where status in ('pending', 'sending') and due_at <= ${now}
+                    and trigger = any(${sql.param([...triggers])}::text[])
                 order by due_at, id
                 limit ${limit}
                 for update skip locked
