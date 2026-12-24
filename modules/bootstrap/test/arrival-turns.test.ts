@@ -379,6 +379,63 @@ it("tries a brief failure again at once while a thousand of another kind that wo
     expect(longestWaitMs(retries)).toBeLessThanOrEqual(2 * SECOND);
 });
 
+for (const [heldMs, everyMs] of [
+    [100, 120],
+    // Free for a moment twice a second, when a pass that starts each second never tries it.
+    [480, 500],
+]) {
+    for (const others of [0, 9, 59]) {
+        it(`applies an arrival whose base is locked for ${heldMs} of every ${everyMs} ms, set aside with ${others} that stay held`, async () => {
+            const heldForever = Array.from({ length: others }, () => ({
+                kind: "test",
+                dueMs: 0,
+                work: () => WORKS,
+                heldUntil: () => Infinity,
+            }));
+            // Until then its base is held too, and it is set aside with the others.
+            const fromMs = 40 * SECOND;
+            const contended: Planned = {
+                kind: "test",
+                dueMs: 0,
+                work: () => WORKS,
+                heldUntil: (nowMs) =>
+                    nowMs < fromMs ? fromMs : nowMs - (nowMs % everyMs) + heldMs,
+            };
+            const { appliedAtMs } = await simulate([...heldForever, contended], {
+                servers: 1,
+                forMs: 3 * MINUTE,
+            });
+
+            const appliedMs = appliedAtMs.get(contended) ?? Infinity;
+            expect(appliedMs).toBeGreaterThan(fromMs);
+            // Its tenth try at the latest, in a pass each.
+            const passMs = (others + 1) * 100 + SECOND;
+            expect(appliedMs - fromMs).toBeLessThanOrEqual(10 * passMs + SECOND);
+        });
+    }
+}
+
+it("applies one of 60 set aside within a pass or so of when its base is free, whenever that is", async () => {
+    const setAsideMs = 40 * SECOND;
+    // Twenty are freed, one every five seconds; the others stay held.
+    const freedAtMs = (index: number) =>
+        index % 3 === 0 ? setAsideMs + (index / 3) * 5 * SECOND : Infinity;
+    const planned = Array.from({ length: 60 }, (_, index) => ({
+        kind: "test",
+        dueMs: 0,
+        work: () => WORKS,
+        heldUntil: () => freedAtMs(index),
+    }));
+    const { appliedAtMs } = await simulate(planned, { servers: 1, forMs: 3 * MINUTE });
+
+    const waitsMs = planned
+        .map((plan, index) => (appliedAtMs.get(plan) ?? Infinity) - freedAtMs(index))
+        .filter((_, index) => index % 3 === 0);
+    expect(waitsMs).toHaveLength(20);
+    expect(Math.min(...waitsMs)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...waitsMs)).toBeLessThanOrEqual(8 * SECOND);
+});
+
 for (const { when, seeds, heldShare = 0, restartMs } of [
     { when: "whatever the kinds, their failures and the servers", seeds: [0, 1, 2, 3] },
     { when: "also when one in ten is held half of the time", seeds: [8, 15, 66], heldShare: 0.1 },

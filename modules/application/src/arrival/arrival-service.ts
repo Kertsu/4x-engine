@@ -45,6 +45,13 @@ import { toArrivalCursor, toArrivalView, type ArrivalPageView } from "./arrival-
 export const ARRIVAL_LOCK_WAIT_MS = 500;
 
 /**
+ * How long it waits at most in most tries of an arrival that is set aside (see
+ * RetryLine.waitsBriefly): it waited in full before, and one whose locks are free by now shouldn't
+ * wait long for the tries of the others.
+ */
+const ASIDE_LOCK_WAIT_MS = 50;
+
+/**
  * The limits an arrival hits by itself once its work started: waiting for its locks, which sets
  * it aside (see RetryLine), and a query, its transaction or an idle moment taking too long (also a
  * query an operator cancelled), which is noted as its failure but never counts as a try: it may
@@ -246,9 +253,10 @@ type Purpose =
     /**
      * To apply it when its time has come: by the worker, or by a request catching up. Only the
      * worker tries a failing arrival again: a request leaves it to the worker and answers at once,
-     * so it doesn't wait for a try that may run past a time limit again.
+     * so it doesn't wait for a try that may run past a time limit again. One that
+     * `waitsBriefly` waits ASIDE_LOCK_WAIT_MS at most for its locks.
      */
-    | { type: "apply"; dueBy: () => Date; retriesFailing: boolean }
+    | { type: "apply"; dueBy: () => Date; retriesFailing: boolean; waitsBriefly: boolean }
     /** To end it safely, by the worker right after the try that decided so (see mayEnd). */
     | { type: "end"; ending: Ending }
     /** To end it by an operator's hand. */
@@ -384,11 +392,12 @@ export class ArrivalService {
         // Left alone for the rest of the pass.
         const skipIds = new Set<string>();
         const batchSize = this.settings.batchSize ?? DEFAULT_BATCH_SIZE;
-        const apply: Purpose = {
+        const applying = (id: string): Purpose => ({
             type: "apply",
             dueBy: () => this.clock.now(),
             retriesFailing: true,
-        };
+            waitsBriefly: this.retryLine.waitsBriefly(id),
+        });
 
         // Held back where their bases are involved, which the search can't tell: out of the
         // searches for the rest of the pass, or it would return them again before the others.
@@ -431,7 +440,7 @@ export class ArrivalService {
             try {
                 outcome = await this.tryToProcess(
                     arrival,
-                    ending ? { type: "end", ending } : apply,
+                    ending ? { type: "end", ending } : applying(arrival.id),
                     trace
                 );
             } finally {
@@ -596,7 +605,11 @@ export class ArrivalService {
                 return;
             }
 
-            await this.catchUpTo(first, { type: "apply", dueBy, retriesFailing: false }, budget);
+            await this.catchUpTo(
+                first,
+                { type: "apply", dueBy, retriesFailing: false, waitsBriefly: false },
+                budget
+            );
         }
     }
 
@@ -817,10 +830,12 @@ export class ArrivalService {
     ): Promise<Outcome> {
         const { arrivals, bases, events } = repositories;
         const { lockWaitMs } = this.settings;
+        const longestMs =
+            purpose.type === "apply" && purpose.waitsBriefly ? ASIDE_LOCK_WAIT_MS : Infinity;
         // An operator waits as long as for any lock.
         const wait =
             purpose.type !== "cancel" && lockWaitMs !== undefined
-                ? { waitMs: lockWaitMs }
+                ? { waitMs: Math.min(lockWaitMs, longestMs) }
                 : undefined;
 
         const read = await arrivals.findById(id);
