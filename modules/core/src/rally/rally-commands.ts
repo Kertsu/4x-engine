@@ -4,6 +4,7 @@ import type { RallyBaseAttack } from "../attack/incoming-attack.js";
 import { getMarch, type Base } from "../base/base.js";
 import { baseEffectPercent } from "../base/effects.js";
 import { grantsAt } from "../base/grants.js";
+import { endShields } from "../base/shield.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { MapErrors } from "../map/map-errors.js";
@@ -12,7 +13,6 @@ import { baseCentre, travelSeconds, type Tile } from "../map/tile.js";
 import {
     attackDestination,
     dispatchMarch,
-    endAttackShield,
     requireOtherBase,
     spawnDestination,
 } from "../march/march-commands.js";
@@ -80,7 +80,7 @@ export function startBaseRally(
     requireRallyStart(pack, allianceId, request.waitSeconds);
     const destination = attackDestination(pack, base, request, now);
     const target = { baseId: destination.targetBaseId, position: destination.target };
-    const started = startRally(pack, endAttackShield(pack, base), target, {
+    const started = startRally(pack, endShields(pack, base, now), target, {
         ...request,
         allianceId,
         army,
@@ -196,7 +196,7 @@ export function joinRally(
 
     const sent = dispatchMarch(
         pack,
-        baseTarget ? endAttackShield(pack, base) : base,
+        baseTarget ? endShields(pack, base, now) : base,
         rallyDestination(target, marchId, { id: rally.id, launchAt }),
         army,
         {

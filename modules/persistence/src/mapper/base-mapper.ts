@@ -37,6 +37,8 @@ export function toBaseRow(base: Base): BaseRow {
     return {
         id: base.id,
         accountId: base.accountId,
+        foundedAt: base.foundedAt,
+        beginnerProtectionForfeitedAt: base.beginnerProtectionForfeitedAt,
         homeWorldId: base.homeWorldId,
         mapWorldId: base.mapWorldId,
         name: base.profile.name,
@@ -84,6 +86,8 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
     return {
         id: row.id,
         accountId: row.accountId,
+        foundedAt: row.foundedAt,
+        beginnerProtectionForfeitedAt: row.beginnerProtectionForfeitedAt,
         homeWorldId: row.homeWorldId,
         mapWorldId: row.mapWorldId,
         profile: {

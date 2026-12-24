@@ -71,6 +71,7 @@ const everyPath = {
     signIn: { days: [{ reward: old }] },
     base: {
         scoutCost: { old: 1 },
+        beginnerProtection: { seconds: 1, untilBuilding: relic },
         allianceRanks: [{ id: "r1", reward: { intervalSeconds: 60, ...chest } }],
         allianceTitles: [{ id: "t1", seats: 1, reward: { intervalSeconds: 60, ...old } }],
         allianceRewardExpirySeconds: 60,
@@ -212,6 +213,7 @@ describe("live content that depends on retired content", () => {
             "vip.levels[1].dailyReward.items → items.old-chest",
             "signIn.days[0].reward.resources → resources.old",
             "base.scoutCost → resources.old",
+            "base.beginnerProtection.untilBuilding → buildings.relic",
             "base.allianceRanks.r1.reward.items → items.old-chest",
             "base.allianceTitles.t1.reward.resources → resources.old",
             "base.allianceTag.changeCost.resources → resources.old",

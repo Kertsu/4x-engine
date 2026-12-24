@@ -9,6 +9,7 @@ import type { SessionRevokeReason } from "@4x-engine/core";
  * sizes. A new event gets its type here, with who publishes it.
  */
 export type DomainEvents = {
+    "base.founded": BaseFounded;
     "march.dispatched": MarchDispatched;
     "alliance.invite-sent": AllianceInviteSent;
     "alliance.invite-ended": AllianceInviteEnded;
@@ -25,6 +26,17 @@ export type DomainEventType = keyof DomainEvents;
 export type DomainEvent<Type extends DomainEventType = DomainEventType> = {
     type: Type;
     payload: DomainEvents[Type];
+};
+
+/**
+ * An account founded a base. Published by `POST /bases`, after the base is saved and while the
+ * founding holds the locks of its name and its block. Nobody else sees the base before the commit.
+ */
+export type BaseFounded = {
+    baseId: string;
+    /** Its home world, for good. */
+    homeWorldId: string;
+    at: Date;
 };
 
 /**

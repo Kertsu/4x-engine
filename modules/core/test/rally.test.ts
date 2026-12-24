@@ -6,6 +6,7 @@ import {
     foundBase,
     joinRally,
     parseContentPack,
+    rallyStatusAt,
     recallRally,
     replaySpawn,
     settle,
@@ -98,7 +99,10 @@ describe("base rally dispatch", () => {
             )
         ).toThrow(expect.objectContaining({ code: "TARGET_SHIELDED" }));
         const started = startBaseRally(pack, sending, request, army, allianceId, at(1));
-        expect(started.base.perks).toEqual([]);
+        expect(started.base).toMatchObject({
+            perks: [],
+            beginnerProtectionForfeitedAt: at(1),
+        });
         const joined = joinRally(
             pack,
             { ...joiner(), perks },
@@ -108,7 +112,10 @@ describe("base rally dispatch", () => {
             allianceId,
             at(5)
         );
-        expect(joined.base.perks).toEqual([]);
+        expect(joined.base).toMatchObject({
+            perks: [],
+            beginnerProtectionForfeitedAt: at(5),
+        });
     });
 });
 const leader = () => base("leader", 4);
@@ -190,6 +197,37 @@ describe("spawn rallies", () => {
         expect(() => joinRally(pack, joiner(), rally, "another", army, allianceId, at(51))).toThrow(
             expect.objectContaining({ code: "ALREADY_JOINED" })
         );
+    });
+
+    it("counts what a server whose clock is ahead took, as it stands at its start", () => {
+        const started = startSpawnRally(pack, leader(), spawn, army, allianceId, at(0));
+        const joined = joinRally(pack, joiner(), started.rally, "join", army, allianceId, at(5));
+        const rally = { ...started.rally, joins: [joined.join] };
+        const roster = (current: Rally, seconds: number) =>
+            rallyStatusAt(current, stints, at(seconds))?.participantBaseIds;
+
+        expect(rallyStatusAt(rally, stints, at(-30))).toEqual(rallyStatusAt(rally, stints, at(5)));
+        expect(roster(rally, 0)).toEqual(["leader", "joiner"]);
+        // The space it takes is taken for a server that is behind, too.
+        expect(() =>
+            joinRally(pack, base("late", 6), rally, "late", army, allianceId, at(4))
+        ).toThrow(expect.objectContaining({ code: "RALLY_FULL" }));
+
+        // A server that is behind can recall it, and nobody shows it then, whatever their clock.
+        const recalled = recallRally(rally, "joiner", stints, at(4));
+        const cancelled = recallRally(rally, "leader", stints, at(-1));
+        for (const seconds of [-30, 4, 5, 50, 90]) {
+            expect(roster(recalled, seconds)).toEqual(["leader"]);
+            expect(roster(cancelled, seconds)).toBeUndefined();
+        }
+        // The leader's recall may also fall between their start and the join's.
+        const between = recallRally(rally, "leader", stints, at(4));
+        for (const turned of [recalled, cancelled, between]) {
+            const { units } = settle(pack, joined.base, at(5), { rallies: replays(turned) });
+            expect(units).toEqual({ "unit-a": 30 });
+        }
+        expect(roster(rally, 119)).toEqual(["leader", "joiner"]);
+        expect(roster(rally, 120)).toBeUndefined();
     });
 
     it("drops members at launch, not when reading or when the rally arrives", () => {

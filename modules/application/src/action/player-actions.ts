@@ -43,7 +43,7 @@ export type ActionWork<Result> = (repositories: ActionRepositories) => Promise<R
 /**
  * Carries out what players ask for, each action once. The action's key is the first thing its
  * transaction writes, so the change and the key are saved together or not at all, and a second
- * copy waits for the first. A repeat changes nothing.
+ * copy waits for the first, for about a second at most. A repeat changes nothing.
  *
  * A changing route runs inside `within`. There, an action has one unit of work, started here, and
  * starting any other fails. So a service that forgets the key can't change anything.

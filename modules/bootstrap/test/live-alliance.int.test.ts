@@ -10,6 +10,7 @@ import {
     type AllianceMemberView,
     type LiveAllianceView,
     type LiveHello,
+    type RallyView,
 } from "@4x-engine/application";
 import type { LiveEnvelope } from "@4x-engine/core";
 import {
@@ -563,6 +564,35 @@ describe("the feed", () => {
         await database.$client.query("delete from base_attacks");
         await database.$client.query("delete from rallies");
         expect(await helloCursors()).toEqual([2, 2]);
+    });
+
+    it("lists a rally and a join that the hello counts, though their server's clock is ahead", async () => {
+        const ahead = await startServer({ clock: { now: () => new Date(Date.now() + 30_000) } });
+        const behind = await startServer();
+        const leader = await player(behind.app);
+        const joiner = await player(behind.app);
+        const target = await player(behind.app);
+        await alliance(behind, leader, joiner);
+        await startRally(ahead, leader, target);
+
+        // The hello counts it, so the client reads the route, and skips the rally's own message.
+        const { hello } = await connectLive(behind, leader);
+        expect(hello.alliance).toMatchObject({ feedCursor: { rallies: 1 } });
+        const listed = async () => {
+            const answer = await act(behind, leader, "GET", "/rallies");
+            return answer.json<{ rallies: Array<RallyView> }>().rallies;
+        };
+        const [rally, ...others] = await listed();
+        expect(others).toEqual([]);
+        expect(rally).toMatchObject({ phase: "gathering", participantBaseIds: [leader.baseId] });
+
+        const joined = await act(ahead, joiner, "POST", `/rallies/${rally.rallyId}/join`, {
+            army: { "unit-a": 1 },
+        });
+        expect(joined.statusCode, joined.body).toBe(201);
+        expect(await listed()).toEqual([
+            { ...rally, participantBaseIds: [leader.baseId, joiner.baseId] },
+        ]);
     });
 
     it("tells the members when the account of one is deleted, and its base leaves", async () => {
@@ -1181,28 +1211,23 @@ describe("when reads fail or are slow", () => {
     });
 
     it("gives a member kicked while its roster was read nothing after the kick", async () => {
+        const quiet = await startServer({ live: false });
         const server = await startServer();
         const leader = await player(server.app);
         const kicked = await player(server.app);
         const staying = await player(server.app);
-        await alliance(server, leader, kicked, staying);
+        await alliance(quiet, leader, kicked, staying);
         const kickedSocket = await connectLive(server, kicked);
         const stayingSocket = await connectLive(server, staying);
         // The first read of the roster is of before the kick, and returns after it.
-        const kickDone = Promise.withResolvers<void>();
-        vi.spyOn(LiveService.prototype, "rosterOf").mockImplementationOnce(async (allianceId) => {
-            const roster = await new PgUnitOfWork(database).run(({ alliances }) =>
-                alliances.rosterOf(allianceId)
-            );
-            await kickDone.promise;
-            return roster;
-        });
-        onTestFinished(() => vi.restoreAllMocks());
+        const read = heldRead((id: string) => ownReads().rosterOf(id));
+        vi.spyOn(LiveService.prototype, "rosterOf").mockImplementationOnce(read.answer);
 
         const before = await act(server, leader, "POST", "/alliance/announcements", {
             text: "before",
         });
         expect(before.statusCode).toBe(201);
+        await read.taken;
         const kick = await act(server, leader, "POST", "/alliance/kick", {
             baseId: kicked.baseId,
         });
@@ -1212,7 +1237,7 @@ describe("when reads fail or are slow", () => {
             text: "after",
         });
         expect(after.statusCode).toBe(201);
-        kickDone.resolve();
+        read.release();
 
         await stayingSocket.next(
             (message) => message.type === "announcement.posted" && isPost(message, "after")
@@ -1237,6 +1262,11 @@ const ownReads = () => {
 /**
  * A stand-in for one read of a server: it reads at once, and answers once `release` is called.
  * `taken` resolves when it has read.
+ *
+ * It stands in for the next read, whichever message that is for. So what the test did before must
+ * not cause one: a join's own message may come late, and either takes this read or leaves the
+ * server a roster with which it needs none. Such a join goes through a server without live
+ * updates, which publishes nothing.
  */
 function heldRead<Input, Value>(read: (input: Input) => Promise<Value>) {
     const taken = Promise.withResolvers<void>();
@@ -1344,9 +1374,10 @@ describe("when a base moves while its server reads", () => {
         ["loses its alliance to a disband", "/alliance/disband"],
     ])("lets go of a base that %s when the members can't be read then", async (_name, path) => {
         const [server, other] = [await startServer(), await startServer()];
+        const quiet = await startServer({ live: false });
         const leader = await player(other.app);
         const member = await player(other.app);
-        await alliance(other, leader, member);
+        await alliance(quiet, leader, member);
         const socket = await connectLive(server, member);
         const rosters = vi.spyOn(LiveService.prototype, "rosterOf");
         onTestFinished(() => vi.restoreAllMocks());
@@ -1468,7 +1499,7 @@ describe("when a base moves while its server reads", () => {
         const relay = await startRelay();
         const leader = await player(server.app);
         const member = await player(server.app);
-        const allianceId = await alliance(server, leader, member);
+        const allianceId = await alliance(quiet, leader, member);
         const socket = await connectLive(server, leader);
         const read = heldRead((id: string) => ownReads().rosterOf(id));
         vi.spyOn(LiveService.prototype, "rosterOf").mockImplementationOnce(read.answer);

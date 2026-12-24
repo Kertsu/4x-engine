@@ -5,6 +5,7 @@ import { buildApi } from "@4x-engine/api";
 import {
     createServices,
     DomainEventBus,
+    type BaseFounded,
     type BaseView,
     type MapView,
 } from "@4x-engine/application";
@@ -60,6 +61,10 @@ let banning69: FastifyInstance;
 let shortNames: FastifyInstance;
 let beforeInsert: (base: Base) => Promise<void>;
 let beforeTryLock: (block: Tile) => Promise<void>;
+/** What the servers published as `base.founded`. */
+let founded: Array<BaseFounded>;
+const bus = new DomainEventBus(() => {});
+bus.listen("base.founded", ({ payload }) => void founded.push(payload));
 
 beforeAll(async () => {
     postgres = await startPostgres();
@@ -96,7 +101,7 @@ beforeAll(async () => {
                     clock,
                     random: cryptoRandom,
                     unitOfWork,
-                    domainEvents: new DomainEventBus(() => {}),
+                    domainEvents: bus,
                     auth: TEST_AUTH,
                 }),
                 TEST_API
@@ -113,6 +118,7 @@ beforeEach(async () => {
     vi.mocked(nodeCrypto.randomUUID).mockReset();
     beforeInsert = async () => {};
     beforeTryLock = async () => {};
+    founded = [];
 });
 
 afterAll(async () => {
@@ -343,6 +349,28 @@ it("keeps the chosen name across lost blocks before and after a name collision",
             profile: expect.objectContaining({ name: `${fallback} 2` }),
         })
     );
+});
+
+it("publishes base.founded once, also after lost blocks and for a repeat", async () => {
+    const player = await signUp();
+    let attempts = 0;
+    beforeInsert = async (base) => {
+        attempts += 1;
+        if (attempts < 3) {
+            await claimBeforeInsert(base, "block");
+        }
+    };
+    const headers = { ...player, "idempotency-key": crypto.randomUUID() };
+
+    const response = await found(headers);
+    const { id, mapWorldId } = response.json<BaseView>();
+    const event = { baseId: id, homeWorldId: mapWorldId, at: clock.now() };
+    expect(attempts).toBe(3);
+    expect(founded).toEqual([event]);
+
+    expect((await found(headers)).json<BaseView>().id).toBe(id);
+    expect((await found(player)).json().error).toBe("BASE_LIMIT_REACHED");
+    expect(founded).toEqual([event]);
 });
 
 it("gives two foundings whose fallback names clash at once different names", async () => {

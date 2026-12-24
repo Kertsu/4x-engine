@@ -1,5 +1,6 @@
 import type { ChatChannel } from "./chat-channel.js";
 import type { ChatMessage } from "./chat-message.js";
+import type { ChatReadState } from "./chat-read.js";
 
 /** A base reading an alliance's channel, which it may while it is a member. */
 export type ChatReader = { baseId: string; allianceId: string };
@@ -58,7 +59,39 @@ export type ChatRepository = {
      * it had then. Locks those messages only.
      */
     renameAuthor(baseId: string, name: string): Promise<void>;
-    /** Deletes the channel with all of its messages, if it has a row. */
+    /**
+     * Where the base stands in the channel, of whose messages the newest `keep` count. With
+     * `reader`, null when that base isn't a member of the alliance now, read in the same statement.
+     */
+    findReadState(
+        key: string,
+        baseId: string,
+        options: { keep: number; reader?: ChatReader }
+    ): Promise<ChatReadState | null>;
+    /**
+     * Marks the channel's messages through `seq` as read by the base, or all there are now without
+     * it. A mark never goes back, nor past the newest message; a channel without a row, or a `seq`
+     * of 0, gets none.
+     *
+     * Locks the base's mark when it moves. Only its first mark in a channel also locks the
+     * channel's row, for key share, which nothing waits for but the deletion of the channel.
+     */
+    markRead(key: string, baseId: string, seq?: number): Promise<void>;
+    /**
+     * Deletes the marks of the bases in every channel, and every mark in the channels
+     * `channelKeys`, which the same unit of work is about to delete. For the deletion of the bases'
+     * account, once it is locked, so that no mark of theirs is being made.
+     *
+     * Locks those channels first, by key, since a base's first mark also locks its channel before
+     * itself. Then all the marks, by channel key and base id. A deletion of a channel takes its
+     * marks too, also those of bases it hasn't locked, so without one order two deletions could
+     * wait for each other.
+     */
+    deleteMarks(marks: {
+        baseIds: ReadonlyArray<string>;
+        channelKeys: ReadonlyArray<string>;
+    }): Promise<void>;
+    /** Deletes the channel with all of its messages and marks, if it has a row. */
     deleteChannel(key: string): Promise<void>;
     /**
      * Deletes the direct threads of the bases that nobody can read any more, with their messages:

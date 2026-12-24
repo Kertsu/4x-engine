@@ -342,6 +342,12 @@ export const bases = pgTable(
         x: integer("x").notNull(),
         y: integer("y").notNull(),
         version: integer("version").notNull(),
+        /** Null for a base from before this column, which never has beginner protection. */
+        foundedAt: timestamp("founded_at", { withTimezone: true, mode: "date" }),
+        beginnerProtectionForfeitedAt: timestamp("beginner_protection_forfeited_at", {
+            withTimezone: true,
+            mode: "date",
+        }),
     },
     // One base per tile of a map; two bases founded at once on the same tile: one fails, retries.
     (t) => [
@@ -1091,6 +1097,27 @@ export const chatPosters = pgTable(
         lastPostedAt: timestamp("last_posted_at", { withTimezone: true, mode: "date" }).notNull(),
     },
     (table) => [primaryKey({ columns: [table.channelKey, table.baseId] })]
+);
+
+/**
+ * How far each base has read each channel: every message up to `read_seq`. Without a row it has
+ * read none. The base has no foreign key: it would lock the base's row for the first mark, and a
+ * save or a kick would wait for that. A base is never deleted; the deletion of its account deletes
+ * its marks, found by the index.
+ */
+export const chatReads = pgTable(
+    "chat_reads",
+    {
+        channelKey: text("channel_key")
+            .notNull()
+            .references(() => chatChannels.key, { onDelete: "cascade" }),
+        baseId: uuid("base_id").notNull(),
+        readSeq: bigint("read_seq", { mode: "number" }).notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.channelKey, table.baseId] }),
+        index("chat_reads_base_id_idx").on(table.baseId),
+    ]
 );
 
 /** A base's one pending request to join an alliance (see JoinRequest). */

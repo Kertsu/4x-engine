@@ -4,6 +4,16 @@ import { expect } from "vitest";
 
 import { WAIT } from "./test-database.js";
 
+/** A copy of an action that waits for the first one. 5 is ACTION_KEY_LOCK_CLASS. */
+export const WAITS_FOR_KEY = waitsForAdvisoryLock("classid = 5 and objsubid = 2");
+
+/** The sessions that wait for an advisory lock which `lock` picks from `pg_locks`. */
+export function waitsForAdvisoryLock(lock: string): string {
+    return `pid in (
+        select pid from pg_locks where locktype = 'advisory' and not granted and ${lock}
+    )`;
+}
+
 type LockTable = "alliances" | "bases";
 
 export async function expectRowLockWaiters(

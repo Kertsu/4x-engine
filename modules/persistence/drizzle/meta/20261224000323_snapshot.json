@@ -1,6 +1,6 @@
 {
-  "id": "87953748-0b09-4581-bc85-c0ade7c25210",
-  "prevId": "b2e862ed-7a67-492d-a689-f01d041032b8",
+  "id": "36d18285-8207-47ee-a9e0-7f10663e7c88",
+  "prevId": "0cdcfe54-0674-426f-b7fd-a584d4a9e7dc",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2021,6 +2021,18 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "founded_at": {
+          "name": "founded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "beginner_protection_forfeited_at": {
+          "name": "beginner_protection_forfeited_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -2403,6 +2415,75 @@
       "compositePrimaryKeys": {
         "chat_posters_channel_key_base_id_pk": {
           "name": "chat_posters_channel_key_base_id_pk",
+          "columns": [
+            "channel_key",
+            "base_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.chat_reads": {
+      "name": "chat_reads",
+      "schema": "",
+      "columns": {
+        "channel_key": {
+          "name": "channel_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "base_id": {
+          "name": "base_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "read_seq": {
+          "name": "read_seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "chat_reads_base_id_idx": {
+          "name": "chat_reads_base_id_idx",
+          "columns": [
+            {
+              "expression": "base_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "chat_reads_channel_key_chat_channels_key_fk": {
+          "name": "chat_reads_channel_key_chat_channels_key_fk",
+          "tableFrom": "chat_reads",
+          "tableTo": "chat_channels",
+          "columnsFrom": [
+            "channel_key"
+          ],
+          "columnsTo": [
+            "key"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "chat_reads_channel_key_base_id_pk": {
+          "name": "chat_reads_channel_key_base_id_pk",
           "columns": [
             "channel_key",
             "base_id"
@@ -5715,22 +5796,16 @@
           "primaryKey": false,
           "notNull": true
         },
-        "lands_at": {
-          "name": "lands_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
         "arrives_at": {
           "name": "arrives_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         }
       },
       "indexes": {
-        "transfers_from_lands_at_idx": {
-          "name": "transfers_from_lands_at_idx",
+        "transfers_from_arrives_at_idx": {
+          "name": "transfers_from_arrives_at_idx",
           "columns": [
             {
               "expression": "from_base_id",
@@ -5739,7 +5814,7 @@
               "nulls": "last"
             },
             {
-              "expression": "lands_at",
+              "expression": "arrives_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -5750,8 +5825,8 @@
           "method": "btree",
           "with": {}
         },
-        "transfers_to_lands_at_idx": {
-          "name": "transfers_to_lands_at_idx",
+        "transfers_to_arrives_at_idx": {
+          "name": "transfers_to_arrives_at_idx",
           "columns": [
             {
               "expression": "to_base_id",
@@ -5760,7 +5835,22 @@
               "nulls": "last"
             },
             {
-              "expression": "lands_at",
+              "expression": "arrives_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "transfers_arrives_at_idx": {
+          "name": "transfers_arrives_at_idx",
+          "columns": [
+            {
+              "expression": "arrives_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

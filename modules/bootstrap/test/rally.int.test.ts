@@ -559,6 +559,8 @@ it("locks a gathering rally's defender when its leader leaves", async () => {
     expect(await reports(defender)).toEqual([]);
 });
 
+type RallyTimes = { startedAt: string; arrivesAt: string };
+
 const postAlliance = (owner: Player, path: string, payload: object) =>
     app.inject({
         method: "POST",
@@ -567,18 +569,23 @@ const postAlliance = (owner: Player, path: string, payload: object) =>
         payload,
     });
 
-it("holds a rally's participants back while its target joins their alliance", async () => {
+it.each([
+    ["just before the landing", ({ arrivesAt }: RallyTimes) => Date.parse(arrivesAt) - 1],
+    // Its clock is behind that of the server which took the rally.
+    ["before the rally's start", ({ startedAt }: RallyTimes) => Date.parse(startedAt) - 1],
+])("holds a rally back while its target joins, planned %s", async (_name, plannedAt) => {
     const [leader, joiner, target] = [await player(), await player(), await player()];
     const allianceId = await allies(leader, joiner);
     const army = { "unit-a": 2 };
     const started = await requestRally(leader, "", { baseId: target.id, army, waitSeconds });
-    const [{ rallyId, arrivesAt }] = started.json().marches;
+    const [{ rallyId, startedAt, arrivesAt }] = started.json().marches;
     advance(1);
     expect((await requestRally(joiner, `/${rallyId}/join`, { army })).statusCode).toBe(201);
     expect((await postAlliance(target, "/request", { allianceId })).statusCode).toBe(200);
 
-    // The approval is dated just before the landing, and stops where it drops the request.
-    timestamp = Date.parse(arrivesAt) - 1;
+    // The approval waits for a lock until just before the landing, which is its date, and stops
+    // where it drops the request.
+    timestamp = plannedAt({ startedAt, arrivesAt });
     const held = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const holder = transactions.run(async ({ alliances }) => {
@@ -587,7 +594,14 @@ it("holds a rally's participants back while its target joins their alliance", as
         await release.promise;
     });
     await held.promise;
-    const approving = (async () => postAlliance(leader, "/approve", { baseId: target.id }))();
+    const approving = behindBaseLock(
+        database.db,
+        target.id,
+        () => [postAlliance(leader, "/approve", { baseId: target.id })],
+        () => {
+            timestamp = Date.parse(arrivesAt) - 1;
+        }
+    );
     let saved = false;
     let saving: ReturnType<typeof saveBase> | undefined;
     try {
@@ -615,7 +629,7 @@ it("holds a rally's participants back while its target joins their alliance", as
         release.resolve();
     }
     await holder;
-    expect((await approving).statusCode).toBe(200);
+    expect((await approving)[0].statusCode).toBe(200);
     expect((await saving)?.statusCode).toBe(200);
 
     // They are allied at the landing, for every base that took part: nobody fought.

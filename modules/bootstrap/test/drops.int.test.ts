@@ -10,8 +10,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 
 import { loadContentPack, type AppConfig } from "../src/app.js";
 import { createAccount } from "./accounts.js";
+import { untilTaken } from "./action-requests.js";
 import { copyFixturePack, unbootedPack } from "./content-packs.js";
 import { fixedRandom } from "./fixed-random.js";
+import { WAITS_FOR_KEY } from "./postgres-locks.js";
 import { createApp, TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
@@ -22,9 +24,8 @@ const now = new Date("2026-01-01T00:00:00Z");
 /** Longer than a test, so that only a lock it lets go of ends a wait. */
 const PATIENT = { lockMs: 50_000, transactionMs: 50_000, queryMs: 50_000 };
 
-/** A session stopped by `pauseActions`, and one that waits for another's key. */
+/** A session stopped by `pauseActions`. */
 const PAUSED = "wait_event = 'advisory'";
-const WAITS_FOR_KEY = `wait_event = 'transactionid' and query like 'insert into "action_keys"%'`;
 
 /** Rolls of 0 give a crate, 1 gives beta, and 2 and 3 give nothing. */
 const EGG = {
@@ -193,7 +194,7 @@ describe("using drop items", () => {
 
         const first = useEggs(app, owner, 3, key);
         await expectSessions(database, PAUSED, 1);
-        const second = useEggs(other, owner, 3, key);
+        const second = untilTaken(() => useEggs(other, owner, 3, key));
         await expectSessions(database, WAITS_FOR_KEY, 1);
         await resume();
         const answers = [await first, await second];

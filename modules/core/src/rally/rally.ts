@@ -107,8 +107,12 @@ export function rallyParticipantsAt(
     ];
 }
 
-function outAt(deployment: RallyDeployment, at: Date): boolean {
-    return deployment.startedAt <= at && (!deployment.recalledAt || at < deployment.recalledAt);
+/**
+ * A deployment is out from the moment it is committed. One that starts after `at` was sent by a
+ * server whose clock is ahead, so it counts as it stands at its start.
+ */
+function outAt({ startedAt, recalledAt }: RallyDeployment, at: Date): boolean {
+    return !recalledAt || (at < recalledAt && startedAt < recalledAt);
 }
 
 /** The turn and return of one deployment that never reaches the target, if known at `now`. */
@@ -159,8 +163,7 @@ export function rallyTurnaround(
 
 function returnFromGathering(deployment: RallyDeployment, at: Date) {
     const travelledUntil = Math.min(at.getTime(), deployment.reachesLeaderAt.getTime());
-    return {
-        at,
-        returnsAt: addMilliseconds(at, travelledUntil - deployment.startedAt.getTime()),
-    };
+    // A recall by a server whose clock is behind may come before the start.
+    const travelledMs = Math.max(0, travelledUntil - deployment.startedAt.getTime());
+    return { at, returnsAt: addMilliseconds(at, travelledMs) };
 }

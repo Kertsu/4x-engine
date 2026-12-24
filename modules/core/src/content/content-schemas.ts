@@ -335,6 +335,9 @@ export const DEFAULT_ALLIANCE_INVITE_LIMIT = 50;
 /** The most a pack may set: a disband locks the base of each invite. */
 export const MAX_ALLIANCE_INVITE_LIMIT = 1000;
 
+/** Ten years: longer than any game needs, and short enough that every end is a valid time. */
+export const MAX_BEGINNER_PROTECTION_SECONDS = 315_360_000;
+
 export const AllianceRewardSchema = z
     .strictObject({
         intervalSeconds: z.number().int().positive(),
@@ -376,6 +379,19 @@ export const AllianceTitleSchema = z.object({
 export const BaseSettingsSchema = z.object({
     /** Default capacities before any building. Queue counts default to 1 each. */
     grants: GrantsSchema.default({ marches: 1 }).transform((g) => ({ ...QUEUE_DEFAULTS, ...g })),
+    /**
+     * New bases can't be attacked or scouted until the first of: `seconds` after the founding,
+     * `untilBuilding` finishing its level, or their own first act against another base. No
+     * protection if unset.
+     */
+    beginnerProtection: z
+        .strictObject({
+            seconds: z.number().int().positive().max(MAX_BEGINNER_PROTECTION_SECONDS),
+            untilBuilding: z
+                .strictObject({ buildingId: id, level: z.number().int().positive() })
+                .optional(),
+        })
+        .optional(),
     rallyWaitSeconds: z.array(z.number().int().positive()).min(1).optional(),
     transferTaxPercent: z.number().min(0).max(PERCENT).default(0),
     transferSpeed: z.number().positive().optional(),
