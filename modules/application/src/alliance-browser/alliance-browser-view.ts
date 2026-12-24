@@ -13,6 +13,8 @@ export type AllianceBrowserEntryView = {
     /** The most members it may have; null for no limit. */
     allianceSize: number | null;
     full: boolean;
+    /** The sum of its members' power, the same number as in the alliance itself. */
+    power: number;
     /** The VIP level isn't shown here, also in a pack that makes it public. */
     leader: { baseId: string; profile: Omit<ProfileView, "vipLevel"> };
     createdAt: string;
@@ -41,6 +43,7 @@ export function toAllianceBrowserEntryView(
         memberCount: listing.memberCount,
         allianceSize,
         full: allianceSize !== null && listing.memberCount >= allianceSize,
+        power: Number(listing.power),
         leader: { baseId: listing.leaderBaseId, profile },
         createdAt: listing.createdAt.toISOString(),
     };

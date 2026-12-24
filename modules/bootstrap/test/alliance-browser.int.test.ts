@@ -18,6 +18,7 @@ import {
 } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { z } from "zod";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
@@ -164,6 +165,8 @@ type AllianceSeed = {
     id?: string;
     tag?: string | null;
     members?: number;
+    /** The power of its first members; the others have 0. */
+    powers?: Array<number>;
     /** As Postgres reads it, so that it can be finer than a Date. */
     createdAt?: string;
 };
@@ -177,6 +180,11 @@ async function insertAlliances(seeds: Array<AllianceSeed>) {
         memberIds: Array.from({ length: seed.members ?? 1 }, () => randomUUID()),
     }));
     const memberIds = rows.flatMap((row) => row.memberIds);
+    const powers = new Map(
+        rows.flatMap((row) =>
+            (row.powers ?? []).map((power, index) => [row.memberIds[index], power] as const)
+        )
+    );
     await database!.db.insert(accounts).values(memberIds.map((id) => ({ id, createdAt: START })));
     await database!.db.insert(bases).values(
         memberIds.map((id, index) => ({
@@ -191,6 +199,7 @@ async function insertAlliances(seeds: Array<AllianceSeed>) {
             x: -1 - index,
             y: -1,
             version: 1,
+            power: powers.get(id) ?? 0,
         }))
     );
     await database!.db.insert(alliances).values(
@@ -220,6 +229,22 @@ async function insertAlliances(seeds: Array<AllianceSeed>) {
             )
         );
     return rows;
+}
+
+/** Stores this power for a base, as a save would. */
+async function setPower(baseId: string, power: number) {
+    await database!.db.$client.query("update bases set power = $1 where id = $2", [power, baseId]);
+}
+
+/** The same numbers from 0 up to 1 for the same seed (mulberry32). */
+function seeded(seed: number): () => number {
+    let state = seed;
+    return () => {
+        state = (state + 0x6d2b79f5) | 0;
+        let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+        mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+        return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32;
+    };
 }
 
 type PoolClient = Awaited<ReturnType<Connection["db"]["$client"]["connect"]>>;
@@ -267,6 +292,7 @@ describe("listing", () => {
                     memberCount: 2,
                     allianceSize: ALLIANCE_SIZE,
                     full: false,
+                    power: 0,
                     leader: {
                         baseId: leader.id,
                         profile: {
@@ -308,7 +334,33 @@ describe("listing", () => {
         }
     });
 
-    it("lists those with room first, then most members, newest and lowest id", async () => {
+    it("lists those with most power first, however many members share it, also when full", async () => {
+        const newer = "2026-01-02T00:00:00Z";
+        await insertAlliances([
+            { name: "weak", members: 2, powers: [0, 4] },
+            { name: "tied, full", members: 3, powers: [1, 2, 7], createdAt: newer },
+            { name: "tied, one", powers: [10] },
+            { name: "tied, one, newer", powers: [10], createdAt: newer },
+            { name: "tied, two", members: 2, powers: [9.9, 0.1] },
+            { name: "a little more", members: 3, powers: [9.901, 0.1] },
+            { name: "none", members: 2, createdAt: newer },
+        ]);
+        const player = await foundPlayer();
+
+        const { alliances } = await player.page();
+
+        expect(alliances.map(({ name, power }) => [name, power])).toEqual([
+            ["a little more", 10.001],
+            ["tied, two", 10],
+            ["tied, one, newer", 10],
+            ["tied, one", 10],
+            ["tied, full", 10],
+            ["weak", 4],
+            ["none", 0],
+        ]);
+    });
+
+    it("lists those with room first without power, then most members, newest and lowest id", async () => {
         const newer = "2026-01-02T00:00:00Z";
         await insertAlliances([
             { name: "full", members: 3, createdAt: newer },
@@ -452,11 +504,11 @@ describe("searching", () => {
         }
     });
 
-    it("puts the alliance whose tag is the search first, even when full", async () => {
+    it("puts the alliance whose tag is the search first, even when full and weak", async () => {
         await insertAlliances([
-            { name: "Large ABC", members: 2 },
-            { name: "Longer tag", tag: "ABCD" },
-            { name: "Exact", tag: "aBc", members: 3 },
+            { name: "Large ABC", members: 2, powers: [500, 500] },
+            { name: "Longer tag", tag: "ABCD", powers: [900] },
+            { name: "Exact", tag: "aBc", members: 3, powers: [0.1] },
         ]);
         const player = await foundPlayer();
 
@@ -602,6 +654,150 @@ describe("paging", () => {
         expect(second.next).toBeNull();
     });
 
+    it("goes on from the same place after the powers around it have changed", async () => {
+        const seeds = await insertAlliances(
+            Array.from({ length: PAGE_SIZE + 5 }, (_, index) => ({
+                name: `Power ${100 - index}`,
+                powers: [100 - index],
+            }))
+        );
+        const player = await foundPlayer();
+        const first = await player.page();
+        expect(first.alliances.at(-1)!.power).toBe(81);
+
+        const lastOfPage = seeds[PAGE_SIZE - 1];
+        const next = seeds[PAGE_SIZE];
+        await setPower(lastOfPage.memberIds[0], 1);
+        await setPower(next.memberIds[0], 81.001);
+
+        // The one that lost power comes again, and the one that gained some is missed.
+        const second = await player.page({ after: first.next! });
+        expect(second.alliances.map(({ power }) => power)).toEqual([79, 78, 77, 76, 1]);
+    });
+
+    it("tells sums apart that are the same number in JSON", async () => {
+        const most = Number.MAX_SAFE_INTEGER;
+        const seeds = await insertAlliances(
+            Array.from({ length: PAGE_SIZE + 5 }, (_, index) => ({
+                name: `Huge ${index}`,
+                members: 4,
+                powers: [most, most, most, index / 1000],
+            }))
+        );
+        const player = await foundPlayer();
+
+        const found = (await player.pages()).flatMap(({ alliances }) => alliances);
+
+        expect(new Set(found.map(({ power }) => power))).toEqual(new Set([3 * most]));
+        expect(found.map(({ id }) => id)).toEqual(seeds.map(({ id }) => id).toReversed());
+    });
+
+    it.each([1, 2, 3])(
+        "pages through random alliances with many ties as a sort of all does, %i",
+        async (seed) => {
+            const random = seeded(seed);
+            const pick = <T>(options: ReadonlyArray<T>) =>
+                options[Math.floor(random() * options.length)];
+            const seeds = await insertAlliances(
+                Array.from({ length: 5 * PAGE_SIZE + 7 }, (_, index) => {
+                    const members = pick([1, 2, 3, 4]);
+                    return {
+                        name: `${pick(["Wolf", "Bear"])} ${index}`,
+                        tag: index === 50 ? "WOLF" : null,
+                        members,
+                        // Few sums, made up in many ways: 0.1 + 0.2 ties with 0.3.
+                        powers: Array.from({ length: members }, () => pick([0, 0, 0.1, 0.2, 0.3])),
+                        createdAt: `2026-01-0${pick([1, 2])}T00:00:00.123${pick(["", "456"])}Z`,
+                    };
+                })
+            );
+            const player = await foundPlayer();
+
+            for (const q of ["", "wolf"]) {
+                const wanted = seeds.filter(
+                    ({ name, tag }) => name.toLowerCase().includes(q) || tag?.toLowerCase() === q
+                );
+                const inOrder = (withPower: boolean) =>
+                    wanted
+                        .map(({ id, tag, members, powers, createdAt }) => ({
+                            id,
+                            // Every key but the id counts down.
+                            keys: [
+                                Number(tag?.toLowerCase() === q),
+                                withPower
+                                    ? powers.reduce((sum, power) => sum + Math.round(power * 10), 0)
+                                    : 0,
+                                Number(members < ALLIANCE_SIZE),
+                                members,
+                                new Date(createdAt).getTime(),
+                            ],
+                        }))
+                        .toSorted(
+                            (one, other) =>
+                                one.keys
+                                    .map((key, index) => other.keys[index] - key)
+                                    .find((difference) => difference !== 0) ??
+                                (one.id < other.id ? -1 : 1)
+                        )
+                        .map(({ id }) => id);
+                const idsOf = (pages: Array<Page>) =>
+                    pages.flatMap(({ alliances }) => alliances.map(({ id }) => id));
+
+                const pages = await player.pages({ q });
+                expect(idsOf(pages)).toEqual(inOrder(true));
+
+                // A cursor of the version before, from the first place of the order without power.
+                const [first, ...others] = inOrder(false);
+                const start = pages
+                    .flatMap(({ alliances }) => alliances)
+                    .find(({ id }) => id === first)!;
+                const rest = await player.pages({
+                    q,
+                    after: [
+                        start.tag?.toLowerCase() === q ? 1 : 0,
+                        start.memberCount,
+                        start.createdAt,
+                        first,
+                        Buffer.from(q).toString("base64url"),
+                    ].join("/"),
+                });
+                expect(idsOf(rest)).toEqual(others);
+            }
+        }
+    );
+
+    it("gives a cursor that a server of the version before takes, and takes back its own", async () => {
+        await insertAlliances([
+            ...Array.from({ length: PAGE_SIZE }, (_, index) => ({
+                name: `Strong ${index}`,
+                powers: [10.25],
+                id: orderedId(index),
+            })),
+            // Before all others in the order without power.
+            { name: "Weak", members: 2, id: orderedId(100) },
+        ]);
+        const player = await foundPlayer();
+
+        const { next } = await player.page();
+
+        // What the version before reads a cursor with.
+        const VersionBefore = z.tuple([
+            z.enum(["0", "1"]),
+            z.string().regex(/^\d{1,9}$/),
+            z.iso.datetime().transform((time) => new Date(time)),
+            z.uuid(),
+            z.base64url(),
+        ]);
+        const [tagMatch, members, createdAt, id, search] = VersionBefore.parse(next!.split("/"));
+        const last = orderedId(PAGE_SIZE - 1);
+        expect([tagMatch, members, createdAt, id, search]).toEqual(["0", "1", START, last, ""]);
+
+        // From there the version before found nothing more: the weak one comes first there.
+        const before = `0/1/${createdAt.toISOString()}/${id}/`;
+        expect(await player.names({ after: next! })).toEqual(["Weak"]);
+        expect(await player.names({ after: before })).toEqual([]);
+    });
+
     it("answers INVALID_QUERY for the cursor of another search", async () => {
         await insertAlliances(
             Array.from({ length: PAGE_SIZE + 1 }, (_, index) => ({ name: `Wolves ${index}` }))
@@ -628,7 +824,10 @@ describe("paging", () => {
         const time = START.toISOString();
         const id = randomUUID();
         const valid = `0/1/${time}/${id}/`;
-        expect((await player.browse({ after: valid })).statusCode).toBe(200);
+        const withPower = (digits: string) => valid.replace("Z", `${digits}Z`);
+        for (const after of [valid, withPower("000"), withPower("0310300"), withPower("0305")]) {
+            expect((await player.browse({ after })).statusCode, after).toBe(200);
+        }
 
         for (const query of [
             ...[
@@ -644,6 +843,9 @@ describe("paging", () => {
                 `0/1/yesterday/${id}/`,
                 `0/1/0000-01-01T00:00:00Z/${id}/`,
                 `0/1/${time}/me/`,
+                withPower("03-5"),
+                withPower("031.5"),
+                withPower("031e5"),
                 `0/1/${time}/${id}/%`,
             ].map((after) => ({ after })),
             { q: ["one", "two"] },

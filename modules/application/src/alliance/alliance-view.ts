@@ -27,6 +27,8 @@ export type AllianceView = {
     leaderBaseId: string;
     /** Who may join it without an invite. */
     joinPolicy: JoinPolicy;
+    /** The sum of its members' `profile.power`. */
+    power: number;
     members: Array<AllianceMemberView>;
     createdAt: string;
 };
@@ -81,6 +83,7 @@ export function toAllianceMemberView(
 
 export function toAllianceView(
     alliance: Alliance,
+    power: number,
     profiles: ReadonlyMap<string, ProfileView>
 ): AllianceView {
     return {
@@ -90,6 +93,7 @@ export function toAllianceView(
         description: alliance.description,
         leaderBaseId: alliance.leaderBaseId,
         joinPolicy: alliance.joinPolicy,
+        power,
         members: alliance.members.map((member) => {
             const profile = profiles.get(member.baseId);
             if (!profile) {

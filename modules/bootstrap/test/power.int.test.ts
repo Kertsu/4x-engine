@@ -241,6 +241,56 @@ it("shows the stored power in every profile, also while it lags", async () => {
     expect(await shown(player, viewer, allianceId)).toEqual(new Set([10.3]));
 });
 
+/** An alliance's power, the same wherever `viewer`, a member, reads it. */
+async function alliancePower(viewer: Player, allianceId: string) {
+    const views = [
+        await read(viewer, `/alliances/${allianceId}`),
+        (await read(viewer, `/bases/${viewer.id}/alliance`)).alliance,
+        (await read(viewer, `/bases/${viewer.id}/alliances`)).alliances.find(
+            ({ id }: { id: string }) => id === allianceId
+        ),
+    ];
+    const powers = new Set(views.map(({ power }) => power));
+    expect(powers.size).toBe(1);
+    return [...powers][0];
+}
+
+/** Gives the base this power: its hall is gone, and each guard is worth 0.1. */
+const withGuards = (player: Player, guard: number) =>
+    change(player, () => ({ units: { guard }, buildings: {} }));
+
+it("gives an alliance the sum of its members' power, also after a join, a leave and a kick", async () => {
+    const [leader, member, leaver] = [
+        await foundPlayer(app),
+        await foundPlayer(app),
+        await foundPlayer(app),
+    ];
+    await withGuards(leader, 1);
+    await withGuards(member, 2);
+    await withGuards(leaver, 40);
+
+    const created = await post(leader, "/alliance", { name: "Adding Up" });
+    expect(created.power).toBe(0.1);
+    const admit = async (player: Player) => {
+        await post(player, "/alliance/request", { allianceId: created.id });
+        return post(leader, "/alliance/approve", { baseId: player.id });
+    };
+    // As doubles, 0.1 and 0.2 make 0.30000000000000004.
+    expect((await admit(member)).power).toBe(0.3);
+    expect(await alliancePower(leader, created.id)).toBe(0.3);
+    expect((await admit(leaver)).power).toBe(4.3);
+
+    await withGuards(member, 25);
+    expect(await alliancePower(leader, created.id)).toBe(6.6);
+
+    await post(leaver, "/alliance/leave");
+    expect(await alliancePower(leader, created.id)).toBe(2.6);
+
+    const kicked = await post(leader, "/alliance/kick", { baseId: member.id });
+    expect(kicked.power).toBe(0.1);
+    expect(await alliancePower(leader, created.id)).toBe(0.1);
+});
+
 it("has no power in the profiles that a report keeps", async () => {
     const [attacker, target] = [await foundPlayer(app), await foundPlayer(app)];
     await change(attacker, () => ({ units: { guard: 10 } }));

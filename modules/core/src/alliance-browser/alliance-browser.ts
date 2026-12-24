@@ -10,6 +10,11 @@ export type AllianceListing = Pick<
     "id" | "name" | "tag" | "description" | "leaderBaseId" | "createdAt"
 > & {
     memberCount: number;
+    /**
+     * The sum of its members' stored power as a decimal, such as "10.3". Text, because the order
+     * needs every digit, and a number has no room for those of a very large sum.
+     */
+    power: string;
     /** Whether its tag is exactly the search, ignoring case; such alliances come first. */
     tagMatch: boolean;
 };
@@ -21,7 +26,13 @@ export type AllianceListing = Pick<
 export type AllianceBrowserCursor = Pick<
     AllianceListing,
     "tagMatch" | "memberCount" | "createdAt" | "id"
->;
+> & {
+    /**
+     * Null in a cursor of a server from before alliances had power, whose order had none: its pages
+     * go on in that order to their end.
+     */
+    power: AllianceListing["power"] | null;
+};
 
 /**
  * The search `query` asks for, trimmed; null for none, which lists every alliance.

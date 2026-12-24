@@ -71,6 +71,8 @@ export type BaseRepository = {
     findPublicProfile(id: string, shieldParts: ShieldParts): Promise<PublicProfile | null>;
     /** Profile state, VIP points and power for a roster, without owners or gameplay state. */
     profilesByIds(ids: Array<string>): Promise<Array<ProfileParts>>;
+    /** The same with the exact sum of their stored power, both as of one moment. */
+    rosterByIds(ids: Array<string>): Promise<{ profiles: Array<ProfileParts>; power: number }>;
     /** Reads the identity in effect for each report time, falling back to current when unchanged. */
     profilesAt(moments: Array<ProfileMoment>): Promise<Array<ProfileAtMoment>>;
     /** Deletes every name and avatar the bases had before, so no report shows them again. */
