@@ -5,6 +5,7 @@ import { buildApi } from "@4x-engine/api";
 import {
     createServices,
     DomainEventBus,
+    NOTIFICATION_BATCH_SIZE,
     NOTIFICATION_LEASE_MS,
     NotificationDispatcher,
     type MarchDispatched,
@@ -1353,6 +1354,78 @@ describe("a dispatcher", () => {
 
         expect(await sending).toMatchObject({ sent: 1, deadDevices: 1 });
         expect(await deviceCount()).toBe(0);
+    });
+});
+
+describe("a batch", () => {
+    it("takes as many queries to claim and save as a single push", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        const connection = connectForTest(databaseUrl, { poolSize: 1 });
+        const dispatcher = new NotificationDispatcher(
+            loadContentPack(packDir),
+            { now: () => now },
+            new PgUnitOfWork(connection),
+            new FakeNotificationAdapter(),
+            TEST_AUTH.refreshTokenTtlDays * 24 * 3600 * 1000
+        );
+        const client = await connection.$client.connect();
+        const queries = vi.spyOn(client, "query");
+        client.release();
+        const queriesOf = async (pushes: number) => {
+            const keys = Array.from({ length: pushes }, (_, index) => `job:${index}`);
+            await server.act(...keys.map((key) => march(key, target.baseId)));
+            queries.mockClear();
+            expect(await dispatcher.dispatch()).toMatchObject({ sent: pushes });
+            return queries.mock.calls.length;
+        };
+
+        const single = await queriesOf(1);
+        expect(single).toBeGreaterThan(0);
+        // One less than a full batch, after which the pass would claim again.
+        expect(await queriesOf(NOTIFICATION_BATCH_SIZE - 1)).toBe(single);
+    });
+
+    it("saves each push's own outcome, and leaves those whose key changed meanwhile", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        const { adapter } = server;
+        if (!adapter) {
+            throw new Error("no adapter");
+        }
+        await server.act(march("attack:postponed", target.baseId));
+        await server.dispatch();
+        const sentAt = now;
+        now = later(1);
+        await server.act(
+            march("attack:failed", target.baseId),
+            march("attack:again", target.baseId),
+            march("attack:back", target.baseId),
+            march("attack:postponed", target.baseId),
+            march("attack:sent", target.baseId)
+        );
+        adapter.fails = ({ data }) => ["attack:failed", "attack:again"].includes(`${data.marchId}`);
+        adapter.hold();
+        const sending = server.dispatch();
+        await vi.waitUntil(() => adapter.started.length === 5, WAIT);
+        await server.act(march("attack:again", target.baseId, 300), march("attack:back", null));
+        adapter.letGo();
+
+        expect(await sending).toMatchObject({ sent: 2, retried: 2, postponed: 1 });
+        const retryAt = later(retryDelaySeconds(1));
+        const windowEnd = new Date(sentAt.getTime() + COLLAPSE_SECONDS * 1000);
+        const { rows } = await database.execute(
+            `select source_key from notification_intents where last_sent_at is null
+             order by source_key`
+        );
+        expect(rows).toEqual([{ source_key: "attack:again" }, { source_key: "attack:failed" }]);
+        expect(await intents()).toMatchObject([
+            { source_key: "attack:again", status: "pending", attempts: 0, due_at: later(300) },
+            { source_key: "attack:back", status: "skipped" },
+            { source_key: "attack:failed", status: "pending", attempts: 1, due_at: retryAt },
+            { source_key: "attack:postponed", status: "pending", attempts: 0, due_at: windowEnd },
+            { source_key: "attack:sent", status: "sent", attempts: 1 },
+        ]);
     });
 });
 

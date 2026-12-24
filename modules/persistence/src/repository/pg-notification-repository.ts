@@ -77,25 +77,22 @@ function overtakenClaimId(at: Date): SQL {
         then ${notificationIntents.claimId} else ${notificationIntents.overtakenClaimId} end`;
 }
 
-/** What an outcome changes on the row of its own push. */
-function changeOf(outcome: NotificationOutcome): SQL {
-    switch (outcome.kind) {
-        case "sent":
-            return sql`status = 'sent', claim_id = null, finished_at = ${outcome.at},
-                last_sent_at = ${outcome.at}, overtaken_claim_id = null`;
-        case "skipped":
-        case "failed":
-            return sql`status = ${outcome.kind}, claim_id = null, finished_at = ${outcome.at}`;
-        case "retry":
-            return sql`status = 'pending', claim_id = null, due_at = ${outcome.dueAt}`;
-        case "released":
-            return sql`status = 'pending', claim_id = null, due_at = ${outcome.dueAt},
-                attempts = attempts - 1`;
-        default:
-            // Postponed. Keeps the claim, which tells that due_at is a window's end and not the
-            // push's own.
-            return sql`status = 'pending', due_at = ${outcome.dueAt}, attempts = attempts - 1`;
-    }
+/**
+ * The outcomes as rows that a query joins, so that it saves any number of them at once. `at` is
+ * when a push ended, `next_due_at` see nextVersionDueAt.
+ */
+function rowsOf(outcomes: ReadonlyArray<NotificationOutcome>): SQL {
+    const rows = outcomes.map((outcome) => {
+        const { sourceKey, claimId, kind } = outcome;
+        const at = "at" in outcome ? outcome.at : null;
+        const dueAt = "dueAt" in outcome ? outcome.dueAt : null;
+        return sql`(${sourceKey}::text, ${claimId}::uuid, ${outcome.lastSentAt}::timestamptz, ${kind}::text,
+            ${at}::timestamptz, ${dueAt}::timestamptz,
+            ${nextVersionDueAt(outcome)}::timestamptz)`;
+    });
+
+    return sql`(values ${sql.join(rows, sql`, `)}) as outcome(source_key, claim_id, last_sent_at,
+        kind, at, due_at, next_due_at)`;
 }
 
 /** A time of a raw query: pg gives a Date, but nothing in the type says so. */
@@ -279,32 +276,65 @@ export class PgNotificationRepository implements NotificationRepository {
             locked = new Set(rows.map(({ source_key }) => source_key));
         }
 
-        for (const outcome of outcomes.filter(({ sourceKey }) => locked.has(sourceKey))) {
-            const { sourceKey, claimId } = outcome;
-            // A claim that another replaced, or a key changed or taken back meanwhile, matches no
-            // row.
-            const { rowCount } = await this.db.execute(sql`
-                update ${notificationIntents} set ${changeOf(outcome)}
-                where source_key = ${sourceKey} and status = 'sending' and claim_id = ${claimId}
-            `);
-            const nextDueAt = nextVersionDueAt(outcome);
-            if (rowCount || !nextDueAt) {
-                continue;
+        const free = outcomes.filter(({ sourceKey }) => locked.has(sourceKey));
+        if (free.length > 0) {
+            const saved = await this.saveOutcomes(free);
+            const overtaken = free.filter(
+                (outcome) => !saved.has(outcome.sourceKey) && nextVersionDueAt(outcome)
+            );
+            if (overtaken.length > 0) {
+                await this.correctNextVersions(overtaken);
             }
-
-            // The key changed during a send that didn't go out: it doesn't count as sent. The new
-            // version keeps its own time when that is later, but not the end of the window.
-            await this.db.execute(sql`
-                update ${notificationIntents}
-                set last_sent_at = ${outcome.lastSentAt}, overtaken_claim_id = null,
-                    due_at = case when status <> 'pending' then due_at
-                        when claim_id is null then greatest(due_at, ${nextDueAt})
-                        else ${nextDueAt}::timestamptz end
-                where source_key = ${sourceKey} and overtaken_claim_id = ${claimId}
-            `);
         }
 
         return outcomes.filter(({ sourceKey }) => !locked.has(sourceKey));
+    }
+
+    /**
+     * Saves the outcomes on the rows of their own pushes, in one query. Returns the keys it saved:
+     * a claim that another replaced, or a key changed or taken back meanwhile, matches no row.
+     *
+     * A postponed push keeps its claim, which tells that `due_at` is a window's end and not the
+     * push's own.
+     */
+    private async saveOutcomes(outcomes: ReadonlyArray<NotificationOutcome>): Promise<Set<string>> {
+        const { rows } = await this.db.execute<{ source_key: string }>(sql`
+            update ${notificationIntents} as intent
+            set status = case when outcome.at is null then 'pending' else outcome.kind end,
+                claim_id = case when outcome.kind = 'postponed' then intent.claim_id end,
+                finished_at = outcome.at,
+                last_sent_at =
+                    case when outcome.kind = 'sent' then outcome.at else intent.last_sent_at end,
+                overtaken_claim_id =
+                    case when outcome.kind = 'sent' then null else intent.overtaken_claim_id end,
+                due_at = coalesce(outcome.due_at, intent.due_at),
+                attempts = intent.attempts
+                    - case when outcome.kind in ('released', 'postponed') then 1 else 0 end
+            from ${rowsOf(outcomes)}
+            where intent.source_key = outcome.source_key and intent.claim_id = outcome.claim_id
+                and intent.status = 'sending'
+            returning intent.source_key
+        `);
+
+        return new Set(rows.map(({ source_key }) => source_key));
+    }
+
+    /**
+     * Corrects, in one query, the newer versions of keys that changed during a send that wasn't
+     * made or failed: it no longer counts as sent. The new version keeps its own time when that is
+     * later than the retry, but not the end of the window it was postponed to.
+     */
+    private async correctNextVersions(outcomes: ReadonlyArray<NotificationOutcome>): Promise<void> {
+        await this.db.execute(sql`
+            update ${notificationIntents} as intent
+            set last_sent_at = outcome.last_sent_at, overtaken_claim_id = null,
+                due_at = case when intent.status <> 'pending' then intent.due_at
+                    when intent.claim_id is null then greatest(intent.due_at, outcome.next_due_at)
+                    else outcome.next_due_at end
+            from ${rowsOf(outcomes)}
+            where intent.source_key = outcome.source_key
+                and intent.overtaken_claim_id = outcome.claim_id
+        `);
     }
 
     /** The transaction's limits on one lock and one query, in milliseconds; 0 for none. */

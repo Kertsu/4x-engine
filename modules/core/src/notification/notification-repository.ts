@@ -65,7 +65,8 @@ export type NotificationRepository = {
      * and throws `SERVER_BUSY` after that, so save the others first. Passes over a push whose
      * claim another replaced, or whose key was changed or taken back meanwhile, but for one thing:
      * when such a push wasn't sent, it no longer counts as sent for collapsing, and the key's new
-     * version is due at `nextVersionDueAt`, or at its own time when that is later.
+     * version is due at `nextVersionDueAt`, or at its own time when that is later. Takes as many
+     * queries for one outcome as for many.
      */
     finish(
         outcomes: ReadonlyArray<NotificationOutcome>,
