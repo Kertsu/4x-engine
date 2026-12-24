@@ -17,6 +17,7 @@ export type DomainEvents = {
     "alliance.member-left": AllianceMemberLeft;
     "alliance.disbanded": AllianceDisbanded;
     "account.sessions-revoked": SessionsRevoked;
+    "account.deleted": AccountDeleted;
     "alliance.announcement-posted": AllianceAnnouncementPosted;
 };
 
@@ -161,4 +162,15 @@ export type SessionsRevoked = {
      */
     sessionIds: ReadonlyArray<string> | "all";
     reason: SessionRevokeReason;
+};
+
+/**
+ * An account's deletion was carried out: its bases stay on their maps, without a player. Published
+ * by the maintenance pass that carries it out, after `account.sessions-revoked`, while the bases
+ * and the account are locked, and the account reads as deleted already.
+ */
+export type AccountDeleted = {
+    accountId: string;
+    /** All of its bases, in every world. */
+    baseIds: ReadonlyArray<string>;
 };

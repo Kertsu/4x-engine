@@ -732,6 +732,139 @@ describe("a deleted account", () => {
         expect(await deleting).toMatchObject({ deletedAccounts: 1, failedAccountDeletions: 0 });
         expect(await intents()).toEqual([]);
     });
+
+    it("loses its pushes also when its own events change some of them, and another base's stay", async () => {
+        let other = "";
+        const server = startServer({
+            sources: {
+                ...SOURCES,
+                "account.sessions-revoked": ({ payload }) =>
+                    payload.reason === "deletion"
+                        ? [{ cancel: "attack:b" }, ...moved("attack:d", other)]
+                        : [],
+            },
+        });
+        const moved = (sourceKey: string, baseId: string) => [
+            {
+                schedule: {
+                    sourceKey,
+                    trigger: "attack.incoming" as const,
+                    baseId,
+                    deliverAt: later(60),
+                    data: {},
+                },
+            },
+        ];
+        const target = await player(server.api);
+        other = (await player(server.api)).baseId;
+        await server.act(
+            ...["attack:a", "attack:b", "attack:c", "attack:d", "attack:e"].map((key) =>
+                march(key, target.baseId)
+            ),
+            march("attack:bb", other)
+        );
+        // A sent push outlives a take-back, but not its base's account.
+        expect(await server.dispatch()).toMatchObject({ sent: 6 });
+        await server.services.accountDeletions.schedule(target.accountId);
+        await server.services.sessions.start(target.accountId);
+        now = later(DUE_SECONDS);
+
+        expect(await server.services.accountDeletions.deleteDue()).toMatchObject({
+            deletedAccounts: 1,
+        });
+
+        expect(await intents()).toMatchObject([
+            { source_key: "attack:bb", status: "sent" },
+            { source_key: "attack:d", status: "pending" },
+        ]);
+    });
+
+    it("loses its pushes also on a server without an adapter", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        await server.act(march("job:1", target.baseId, 3600));
+        const without = startServer({ adapter: null });
+        await without.services.accountDeletions.schedule(target.accountId);
+        now = later(DUE_SECONDS);
+
+        expect(await without.services.accountDeletions.deleteDue()).toMatchObject({
+            deletedAccounts: 1,
+        });
+        expect(await intents()).toEqual([]);
+    });
+
+    it("never deadlocks with a logout that changes one of its pushes", async () => {
+        const inside = Promise.withResolvers<void>();
+        const gate = Promise.withResolvers<void>();
+        let baseId = "";
+        const server = startServer({
+            sources: {
+                ...SOURCES,
+                "account.sessions-revoked": async ({ payload }) => {
+                    if (payload.reason === "logout") {
+                        inside.resolve();
+                        await gate.promise;
+                    }
+                    return [{ cancel: `job:${baseId}` }];
+                },
+            },
+        });
+        const target = await player(server.api);
+        baseId = target.baseId;
+        await server.services.accountDeletions.schedule(target.accountId);
+        // Signed in again while the deletion waits.
+        const { accessToken } = await server.services.sessions.start(target.accountId);
+        await server.act(march(`job:${baseId}`, baseId, 3600));
+        now = later(DUE_SECONDS);
+
+        // The logout holds its session, and changes the push once the deletion holds that.
+        const leaving = server.api.inject({
+            method: "POST",
+            url: "/auth/logout",
+            headers: { authorization: `Bearer ${accessToken}` },
+        });
+        void leaving.then(() => {});
+        await inside.promise;
+        const deleting = server.services.accountDeletions.deleteDue();
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        gate.resolve();
+
+        expect((await leaving).statusCode).toBe(204);
+        expect(await deleting).toMatchObject({ deletedAccounts: 1, failedAccountDeletions: 0 });
+    });
+
+    it("takes its pushes and those its events ask for in one order", async () => {
+        const server = startServer({
+            sources: { ...SOURCES, "account.sessions-revoked": () => [{ cancel: "job:a" }] },
+        });
+        const target = await player(server.api);
+        const other = await player(server.api);
+        await server.services.accountDeletions.schedule(target.accountId);
+        await server.services.sessions.start(target.accountId);
+        const changes = [
+            march("job:a", other.baseId, 60),
+            march("job:b", other.baseId, 60),
+            march("job:c", target.baseId, 60),
+        ];
+        await server.act(...changes);
+        now = later(DUE_SECONDS);
+        const holder = connectForTest(databaseUrl, { poolSize: 1 });
+
+        // The action holds "job:a" and waits for "job:b"; the deletion holds "job:c" by then.
+        const [acting, deleting] = await holder.transaction(async (transaction) => {
+            await transaction.execute(
+                "select * from notification_intents where source_key = 'job:b' for update"
+            );
+            const action = server.act(...changes);
+            await expectSessions(database, "wait_event_type = 'Lock'", 1);
+            const deletion = server.services.accountDeletions.deleteDue();
+            await expectSessions(database, "wait_event_type = 'Lock'", 2);
+            return [action, deletion];
+        });
+
+        expect(await acting).toBe("done");
+        expect(await deleting).toMatchObject({ deletedAccounts: 1, failedAccountDeletions: 0 });
+    });
 });
 
 describe("two dispatchers", () => {
