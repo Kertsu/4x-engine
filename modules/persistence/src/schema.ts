@@ -547,10 +547,17 @@ export const unmatchedReceiptVoids = pgTable(
     (table) => [primaryKey({ columns: [table.provider, table.transactionId] })]
 );
 
-/** How far each store's refunds were read; its test environment has a row of its own. */
+/**
+ * How far each store's refunds were read, and how many of its answers were used, which also changes
+ * when the first stays; its test environment has a row of its own.
+ */
 export const receiptVoidCursors = pgTable("receipt_void_cursors", {
     provider: text("provider").primaryKey(),
     through: timestamp("through", { withTimezone: true, mode: "date" }).notNull(),
+    answers: integer("answers").notNull().default(0),
+    /** Where the last answer used ended, and what it left for later: see `VoidCursor`. */
+    readThrough: timestamp("read_through", { withTimezone: true, mode: "date" }),
+    leftTransactionIds: text("left_transaction_ids").array().notNull().default([]),
 });
 
 /**

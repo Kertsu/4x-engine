@@ -68,6 +68,22 @@ it("verifies a purchased SKU using a signed service-account assertion and a read
     }
 });
 
+it.each([
+    ["an ordinary purchase", undefined, "production"],
+    ["a license tester's purchase", 0, "sandbox"],
+    ["a promo code", 1, "production"],
+    ["a video ad", 2, "production"],
+    ["a type the engine doesn't know", "new", "production"],
+])("tells the environment of %s", async (_name, purchaseType, environment) => {
+    const play = await startGooglePlayStub(({ url }) =>
+        url.pathname === "/token" ? { body: token } : { body: { ...purchase, purchaseType } }
+    );
+    onTestFinished(() => play.close());
+    const provider = new GooglePlayReceiptProvider(play.config, clock);
+
+    await expect(provider.verify(receipt, accountId)).resolves.toMatchObject({ environment });
+});
+
 it("reads all void pages from the inclusive startTime, including earlier voids surfaced late", async () => {
     const play = await startGooglePlayStub(({ url }) => {
         if (url.pathname === "/token") {
