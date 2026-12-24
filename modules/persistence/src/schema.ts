@@ -1467,6 +1467,12 @@ export const eventProgress = pgTable(
             .notNull()
             .references(() => bases.id),
         windowId: text("window_id").notNull(),
+        /**
+         * The base's home world, so a world's ranking reads its own rows alone. No foreign key: it
+         * would lock a row that all players share. A trigger, written by hand in the migration
+         * `rankings_per_world`, fills it in for a server from before this column.
+         */
+        worldId: uuid("world_id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         /** When `points` last rose; null for points saved before it was kept. */
         reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
@@ -1483,6 +1489,8 @@ export const eventProgress = pgTable(
             .where(sql`${t.delivered} = false`),
         // Finds a window's rows, and the latest end among them.
         index("event_progress_window_idx").on(t.windowId, t.windowEndsAt),
+        // Finds what a world's bases have in a window, for its live ranking.
+        index("event_progress_world_idx").on(t.windowId, t.worldId),
         index("event_progress_delivered_idx")
             .on(t.windowId)
             .where(sql`${t.delivered}`),
@@ -1542,7 +1550,8 @@ export const questProgress = pgTable(
  * What a base's facts gave an alliance in a window, counted at settle. An alliance's points are
  * the sum over bases. The base's `event_progress` row for the window always exists alongside,
  * and holds a scheduled window's template and times. `windowEndsAt` is the window's end, so a
- * settle finds an alliance's recent windows by index.
+ * settle finds an alliance's recent windows by index. `worldId` is as in `event_progress`, with a
+ * trigger of its own.
  */
 export const eventAlliancePoints = pgTable(
     "event_alliance_points",
@@ -1552,6 +1561,7 @@ export const eventAlliancePoints = pgTable(
             .references(() => bases.id),
         windowId: text("window_id").notNull(),
         allianceId: uuid("alliance_id").notNull(),
+        worldId: uuid("world_id").notNull(),
         windowEndsAt: timestamp("window_ends_at", { withTimezone: true, mode: "date" }).notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
@@ -1559,7 +1569,7 @@ export const eventAlliancePoints = pgTable(
     (t) => [
         primaryKey({ columns: [t.baseId, t.windowId, t.allianceId] }),
         index("event_alliance_points_alliance_idx").on(t.allianceId, t.windowEndsAt),
-        index("event_alliance_points_window_idx").on(t.windowId, t.allianceId),
+        index("event_alliance_points_window_idx").on(t.windowId, t.worldId, t.allianceId),
     ]
 );
 
@@ -1653,12 +1663,18 @@ export const eventResults = pgTable(
  * A finalised window's frozen rankings: one row per base, alliance or world with points. Alliance
  * rows are never deleted, as they pay members who return later; `claimEndsAt` (the window's) lets
  * a settle find by index those it can still pay.
+ *
+ * Each world's bases, and its alliances, are ranked by themselves from 1; the worlds together. In a
+ * window frozen before that, ranks count the entries of every world, as its prizes do, so those of
+ * one world have gaps.
  */
 export const eventRankings = pgTable(
     "event_rankings",
     {
         windowId: text("window_id").notNull(),
         scope: text("scope").$type<EventScope>().notNull(),
+        /** The home world of the base or alliance; for a world, the world itself. */
+        worldId: text("world_id").notNull(),
         rank: integer("rank").notNull(),
         /** A base, alliance or world id. */
         id: text("id").notNull(),
@@ -1667,7 +1683,7 @@ export const eventRankings = pgTable(
         claimEndsAt: timestamp("claim_ends_at", { withTimezone: true, mode: "date" }).notNull(),
     },
     (t) => [
-        primaryKey({ columns: [t.windowId, t.scope, t.rank] }),
+        primaryKey({ columns: [t.windowId, t.scope, t.worldId, t.rank] }),
         uniqueIndex("event_rankings_id_key").on(t.windowId, t.scope, t.id),
         index("event_rankings_alliance_idx")
             .on(t.id, t.claimEndsAt)

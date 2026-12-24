@@ -26,3 +26,17 @@ export async function createAccount(app: FastifyInstance): Promise<TestAccount> 
         headers: { authorization: `Bearer ${accessToken}` },
     };
 }
+
+/** The home world of the account's base, or of the one founded first; reading it settles nothing. */
+export async function homeWorldOf(
+    app: FastifyInstance,
+    { headers }: { headers: object }
+): Promise<string> {
+    const bases = await app.inject({
+        method: "GET",
+        url: "/accounts/me/bases",
+        headers: { ...headers },
+    });
+
+    return bases.json<{ bases: Array<{ world: { id: string } }> }>().bases[0].world.id;
+}

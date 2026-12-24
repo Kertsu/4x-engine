@@ -2,7 +2,7 @@ import type { LockWait } from "../base/base-repository.js";
 import type { EventDefinition } from "./event-definition.js";
 import type { EventResult, RankedStanding, RankingCursor } from "./event-ranking.js";
 import type { EventSchedule, SlotChoice } from "./event-schedule.js";
-import type { AlliancePoints, EventScope, EventWindow } from "./event.js";
+import type { AlliancePoints, EventWindow, TierScope } from "./event.js";
 
 /** Which alliance totals to read; see EventRepository.alliancePoints. */
 export type AlliancePointsQuery = {
@@ -15,10 +15,15 @@ export type AlliancePointsQuery = {
     exceptBaseId: string;
 };
 
-/** Which part of a window's ranking in one scope to read. */
-export type RankingQuery = {
+/**
+ * One of a window's rankings: the bases or the alliances of one home world, or all worlds. Every
+ * world has a first place of its own in the first two.
+ */
+export type RankingKey = { scope: TierScope; worldId: string } | { scope: "world" };
+
+/** Which part of one of a window's rankings to read. */
+export type RankingQuery = RankingKey & {
     windowId: string;
-    scope: EventScope;
     /** The frozen ranking, or the live one of what bases have saved. */
     final: boolean;
     /** Starts after this place. */
@@ -78,9 +83,10 @@ export type EventRepository = {
      * meanwhile is in it once, either way.
      */
     alliancePoints(query: AlliancePointsQuery): Promise<Array<AlliancePoints>>;
+    /** What every base but `exceptBaseId` has saved for the alliance, which is in `worldId`. */
     alliancePointsInWindow(
         windowId: string,
-        allianceId: string,
+        alliance: { id: string; worldId: string },
         exceptBaseId: string
     ): Promise<number>;
     /** Holders of paid tiers for this alliance, including former members. */
@@ -90,6 +96,12 @@ export type EventRepository = {
      * window's end.
      */
     ranking(query: RankingQuery): Promise<RankingPage>;
+    /** The frozen places down to `lastRank` of every world's ranking in the scope, best first. */
+    frozenPlaces(
+        windowId: string,
+        scope: TierScope,
+        lastRank: number
+    ): Promise<Array<RankedStanding>>;
     findResult(windowId: string): Promise<EventResult | null>;
     /** Which of `windowIds` have a result. */
     finalizedWindowIds(windowIds: Array<string>): Promise<Array<string>>;
@@ -114,9 +126,9 @@ export type EventRepository = {
      */
     lockWindows(windowIds: Array<string>): Promise<void>;
     /**
-     * Saves the window's result and freezes its rankings, unless it has a result; returns whether
-     * this call did. Of several transactions freezing one window, exactly one succeeds. `window`
-     * carries its claimEndsAt. Locks no base.
+     * Saves the window's result and freezes the rankings of every world, unless it has a result;
+     * returns whether this call did. Of several transactions freezing one window, exactly one
+     * succeeds. `window` carries its claimEndsAt. Locks no base.
      */
     finalize(window: Required<Omit<EventWindow, "snapshot">>, at: Date): Promise<boolean>;
     /**

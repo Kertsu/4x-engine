@@ -771,6 +771,13 @@
       "when": 1798118728099,
       "tag": "20261224132528_scouts_on_time",
       "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1798123839794,
+      "tag": "20261224145039_rankings_per_world",
+      "breakpoints": true
     }
   ]
 }

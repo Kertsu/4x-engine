@@ -27,7 +27,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "v
 
 import { appConfigFromEnvironment } from "../src/config/environment.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
-import { createAccount } from "./accounts.js";
+import { createAccount, homeWorldOf } from "./accounts.js";
 import { copyFixturePack, copyPack, createPack } from "./content-packs.js";
 import { purchasesPath, startGooglePlayStub } from "./google-play-stub.js";
 import { createApp } from "./test-app.js";
@@ -2459,7 +2459,7 @@ describe("timed events", () => {
         expect((await prune()).json().frozenWindows).toBeGreaterThanOrEqual(1);
         const board = await app.inject({
             method: "GET",
-            url: `/events/${window.id}/leaderboard?scope=alliance`,
+            url: `/events/${window.id}/leaderboard?scope=alliance&worldId=${await homeWorldOf(app, teammate)}`,
             headers: teammate.headers,
         });
         expect(board.json()).toMatchObject({ final: true, entries: [{ id: allianceId }] });
@@ -2545,10 +2545,11 @@ describe("timed events", () => {
                 startsAt: iso(0),
             })
         ).json();
+        const worldId = await homeWorldOf(app, first);
         const board = (scope = "personal", c: { headers: object } = first) =>
             app.inject({
                 method: "GET",
-                url: `/events/${window.id}/leaderboard?scope=${scope}`,
+                url: `/events/${window.id}/leaderboard?scope=${scope}&worldId=${worldId}`,
                 headers: c.headers,
             });
 
@@ -2557,7 +2558,7 @@ describe("timed events", () => {
             (
                 await app.inject({
                     method: "GET",
-                    url: `/events/${crypto.randomUUID()}/leaderboard`,
+                    url: `/events/${crypto.randomUUID()}/leaderboard?worldId=${worldId}`,
                     headers: first.headers,
                 })
             ).statusCode
@@ -2663,11 +2664,12 @@ describe("timed events", () => {
                 startsAt: iso(0),
             })
         ).json();
+        const worldId = await homeWorldOf(app, early);
         const board = async (scope: string) =>
             (
                 await app.inject({
                     method: "GET",
-                    url: `/events/${window.id}/leaderboard?scope=${scope}`,
+                    url: `/events/${window.id}/leaderboard?scope=${scope}&worldId=${worldId}`,
                     headers: early.headers,
                 })
             ).json().entries;
@@ -2690,11 +2692,10 @@ describe("timed events", () => {
         // Worlds tie the same way: the one with the higher id scores first.
         const worlds = [];
         for (let index = 0; index < 2; index++) {
-            const worldId = await openWorld();
+            const id = await openWorld();
             const headers = await signUp();
-            const id: string = (await app.inject({ method: "POST", url: "/bases", headers })).json()
-                .id;
-            worlds.push({ worldId, id, headers });
+            const base = await app.inject({ method: "POST", url: "/bases", headers });
+            worlds.push({ worldId: id, id: base.json().id, headers });
         }
         const [lower, higher] = worlds.toSorted((left, right) =>
             left.worldId < right.worldId ? -1 : 1
@@ -2750,7 +2751,7 @@ describe("timed events", () => {
             (
                 await app.inject({
                     method: "GET",
-                    url: `/events/${windowId}/leaderboard`,
+                    url: `/events/${windowId}/leaderboard?worldId=${await homeWorldOf(app, c)}`,
                     headers: c.headers,
                 })
             ).json()
@@ -2789,10 +2790,10 @@ describe("worlds and matches", () => {
                 startsAt: iso(0),
             })
         ).json();
-        const board = (scope: string) =>
+        const board = (query: string) =>
             app.inject({
                 method: "GET",
-                url: `/events/${window.id}/leaderboard?scope=${scope}`,
+                url: `/events/${window.id}/leaderboard?${query}`,
                 headers: red.headers,
             });
 
@@ -2804,22 +2805,22 @@ describe("worlds and matches", () => {
         clock.advance(1200 + 3600);
         expect((await prune()).statusCode).toBe(200);
 
-        const personal: Array<{ id: string; points: number }> = (await board("personal")).json()
-            .entries;
-        const [redWorld, blueWorld]: Array<string> = [named.json().id, next.id];
-        const worldOf = (baseId: string) => (baseId === red.id ? redWorld : blueWorld);
-        const expected = personal
-            .map((entry, index) => ({
-                id: worldOf(entry.id),
-                points: entry.points,
-                rank: index + 1,
-            }))
-            .filter((entry) => entry.points > 0);
-        expect(personal).toHaveLength(2);
-        expect((await board("world")).json()).toMatchObject({
+        // Each world has a first place, and its one base's points are the world's.
+        const worlds = [];
+        for (const [worldId, base] of [
+            [named.json().id, red],
+            [next.id, blue],
+        ]) {
+            const { entries } = (await board(`worldId=${worldId}`)).json();
+            expect(entries).toEqual([{ id: base.id, points: expect.any(Number), rank: 1 }]);
+            worlds.push({ id: worldId, points: entries[0].points });
+        }
+        expect((await board("scope=world")).json()).toMatchObject({
             scope: "world",
             final: true,
-            entries: expected,
+            entries: worlds
+                .toSorted((left, right) => right.points - left.points)
+                .map((world, index) => ({ ...world, rank: index + 1 })),
         });
     });
     it("pairs worlds over windows behind ADMIN_TOKEN and gives each window's winner its victory points", async () => {
@@ -4050,9 +4051,10 @@ describe("receipts", () => {
         // The immediate window freezes once its end and the freeze delay have passed.
         receiptClock.advance(windowSeconds - 1 + DEFAULT_FREEZE_DELAY_MS / 1000);
         expect((await reconcile()).json().frozenWindows).toBeGreaterThanOrEqual(1);
+        const worldId = await homeWorldOf(receiptApp, payer);
         const board = (windowId: string, scope = "personal") =>
             receiptApp.inject({
-                url: `/events/${windowId}/leaderboard?scope=${scope}`,
+                url: `/events/${windowId}/leaderboard?scope=${scope}&worldId=${worldId}`,
                 headers: payer.headers,
             });
         const final = (await board(frozen)).json();

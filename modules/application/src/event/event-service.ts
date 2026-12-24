@@ -20,6 +20,7 @@ import {
     type WorldBoard,
     type RankedStanding,
     type RankingCursor,
+    type RankingKey,
     maxClaimSeconds,
     MS_PER_DAY,
     requireUpcoming,
@@ -42,6 +43,7 @@ import {
 
 import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
+import { getWorld } from "../world/get-world.js";
 import {
     toBaseEventView,
     toEventScheduleView,
@@ -62,14 +64,15 @@ const LEADERBOARD_PAGE_SIZE = 50;
 export const DEFAULT_EVENT_HISTORY_MS = 30 * MS_PER_DAY;
 
 /**
- * Which page of a leaderboard to read: the one after `after`, or the first. `baseId` is the
- * caller's base whose entry is `me`, as an account may have one in each world.
+ * Which page of a leaderboard to read: the one after `after`, or the first. The key's `worldId` is
+ * any world, not only one the account plays in. `baseId` is the caller's base whose entry is `me`,
+ * as an account may have one in each world.
  */
-export type LeaderboardRequest = { scope: EventScope; after?: RankingCursor; baseId?: string };
+export type LeaderboardRequest = RankingKey & { after?: RankingCursor; baseId?: string };
 
 /**
- * A page of a window's leaderboard in one scope: ranked base, alliance or world ids and points.
- * Provisional (`final: false`) until the window's rankings are frozen.
+ * A page of a window's leaderboard: the ids and points of a world's bases or alliances, or of all
+ * worlds, as ranked. Provisional (`final: false`) until the window's rankings are frozen.
  */
 export type LeaderboardView = {
     eventId: string;
@@ -81,7 +84,7 @@ export type LeaderboardView = {
     next: string | null;
     /**
      * The entry of the caller's base, or of its alliance or world now, wherever it ranks. Null
-     * without one, or without points.
+     * without one, without points, or in the list of a world that isn't the base's home.
      */
     me: RankedStanding | null;
 };
@@ -186,29 +189,37 @@ export class EventService {
      * those at each read.
      *
      * Throws `UNKNOWN_EVENT` for an unknown window, and for one past the event history
-     * (historyEndsAt); `NOT_FOUND` for a `baseId` the account doesn't own.
+     * (historyEndsAt); `UNKNOWN_WORLD` for a world that doesn't exist; `NOT_FOUND` for a `baseId`
+     * the account doesn't own.
      */
     leaderboard(
         accountId: string,
         eventId: string,
-        { scope, after, baseId }: LeaderboardRequest
+        { after, baseId, ...ranking }: LeaderboardRequest
     ): Promise<LeaderboardView> {
         return this.unitOfWork.run(async (repositories) => {
             const { result } = await this.getReadableWindow(repositories, eventId);
+            const key: RankingKey =
+                ranking.scope === "world"
+                    ? ranking
+                    : {
+                          scope: ranking.scope,
+                          worldId: (await getWorld(repositories, ranking.worldId)).id,
+                      };
             const { entries, own } = await repositories.events.ranking({
+                ...key,
                 windowId: eventId,
-                scope,
                 final: result !== null,
                 after,
                 // One more, to know whether another page follows.
                 limit: LEADERBOARD_PAGE_SIZE + 1,
-                ownId: baseId ? await rankedIdOf(repositories, accountId, baseId, scope) : null,
+                ownId: baseId ? await rankedIdOf(repositories, accountId, baseId, key.scope) : null,
             });
             const page = entries.slice(0, LEADERBOARD_PAGE_SIZE);
 
             return {
                 eventId,
-                scope,
+                scope: key.scope,
                 final: result !== null,
                 finalizedAt: result?.finalizedAt.toISOString() ?? null,
                 entries: page.map(({ rank, id, points }) => ({ rank, id, points })),

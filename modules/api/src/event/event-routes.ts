@@ -33,11 +33,29 @@ const RankingCursor = z
         })
     );
 
-const LeaderboardQuery = z.object({
-    scope: z.enum(["personal", "alliance", "world"]).default("personal"),
-    after: RankingCursor.optional(),
-    baseId: z.uuid().optional(),
-});
+/** Bases and alliances are ranked in their own world, so these need one; the worlds together. */
+const LeaderboardQuery = z
+    .object({
+        scope: z.enum(["personal", "alliance", "world"]).default("personal"),
+        worldId: z.uuid().optional(),
+        after: RankingCursor.optional(),
+        baseId: z.uuid().optional(),
+    })
+    .transform(({ scope, worldId, ...page }, context) => {
+        if (scope === "world") {
+            return { ...page, scope };
+        }
+        if (worldId === undefined) {
+            context.addIssue({
+                code: "custom",
+                path: ["worldId"],
+                message: `required for the ${scope} scope: each world has a ranking of its own`,
+            });
+            return z.NEVER;
+        }
+
+        return { ...page, scope, worldId };
+    });
 
 const ClaimTierRequest = z.object({
     tier: z.number().int().nonnegative(),

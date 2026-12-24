@@ -10,7 +10,7 @@ An operator opens the next world now with `POST /admin/worlds` (see [Getting sta
 
 ## Home world
 
-Every base belongs to exactly one world, its home world, from its founding for good: no base is in none, and nothing moves a base to another world. An account has at most one base in each world (`BASE_LIMIT_REACHED`, 409). A player founds a base in the world it picks (`POST /bases { worldId }`, `UNKNOWN_WORLD` 404 for one that doesn't exist), or in the newest one, and `GET /accounts/me/bases` lists the account's bases with their worlds. Everything but the sign-in belongs to the base: resources, items, purchases and VIP, name, alliance, events, quests and sign-in rewards are each base's own, and nothing moves between an account's bases. Its home world decides its [alliance](alliances.md#worlds), the uniqueness of its [name](profiles.md) and the world its event points count for.
+Every base belongs to exactly one world, its home world, from its founding for good: no base is in none, and nothing moves a base to another world. An account has at most one base in each world (`BASE_LIMIT_REACHED`, 409). A player founds a base in the world it picks (`POST /bases { worldId }`, `UNKNOWN_WORLD` 404 for one that doesn't exist), or in the newest one, and `GET /accounts/me/bases` lists the account's bases with their worlds. Everything but the sign-in belongs to the base: resources, items, purchases and VIP, name, alliance, events, quests and sign-in rewards are each base's own, and nothing moves between an account's bases. Its home world decides its [alliance](alliances.md#worlds), the uniqueness of its [name](profiles.md), the [event rankings](events.md#leaderboards-and-freezing) it and its alliance are in, and the world its event points count for.
 
 ## Maps
 
@@ -22,9 +22,13 @@ Any signed-in player can read any world's map at any time with `GET /map?worldId
 
 Every world's spawns and nodes have a state of their own, though they have the same ids and tiles everywhere: a spawn defeated in one world is still up in the others, and a node held or emptied in one is untouched in the rest. A march to a spawn or a node goes to the one on its sender's map, and every arrival row records that map, so its replay, its [pruning](pruning.md) and the map's view read only that world's arrivals.
 
+## Event rankings
+
+Every world ranks its own bases and its own alliances in an event, live and frozen, with a first place and rank rewards of its own, so an old world's players take no prize from a new one's (see [Leaderboards and freezing](events.md#leaderboards-and-freezing)). Any player can read any world's rankings.
+
 ## Event scope
 
-Each fact records the base's home world, alongside its alliance at the moment it lands (see [Timed events](events.md#facts)). A fact also scores, with the `world` coefficients (`scopes.world` on the template or a rule, default 1), for that world. A world's points in a window are the sum over its bases. Worlds have no tiers or rank rewards of their own. `GET /events/:eventId/leaderboard?scope=world` ranks worlds like alliances, and a window's freeze saves the world ranking with the others (see [Leaderboards and freezing](events.md#leaderboards-and-freezing)).
+Each fact records the base's home world, alongside its alliance at the moment it lands (see [Timed events](events.md#facts)). A fact also scores, with the `world` coefficients (`scopes.world` on the template or a rule, default 1), for that world. A world's points in a window are the sum over its bases. Worlds have no tiers or rank rewards of their own. `GET /events/:eventId/leaderboard?scope=world` ranks the worlds against each other, and a window's freeze saves the world ranking with the others (see [Leaderboards and freezing](events.md#leaderboards-and-freezing)).
 
 ## Matches
 

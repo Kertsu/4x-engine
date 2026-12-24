@@ -146,7 +146,7 @@ async function player(server: Server, x = 0) {
             receipt: { transactionId, productId, environment },
         });
 
-    return { accountId, baseId: base.id, buy };
+    return { accountId, baseId: base.id, homeWorldId, buy };
 }
 
 type Player = Awaited<ReturnType<typeof player>>;
@@ -397,9 +397,14 @@ it("leaves points, progress and rankings as they are, in a frozen window and a r
     await buyer.buy("order");
     now = new Date(addSeconds(start, 3600).getTime() + DEFAULT_FREEZE_DELAY_MS + 1000);
     expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ frozenWindows: 1 });
+    const board = (windowId: string) =>
+        server.events.leaderboard(buyer.accountId, windowId, {
+            scope: "personal",
+            worldId: buyer.homeWorldId,
+        });
     const scores = async () => ({
-        frozen: await server.events.leaderboard(buyer.accountId, frozenId, { scope: "personal" }),
-        open: await server.events.leaderboard(buyer.accountId, openId, { scope: "personal" }),
+        frozen: await board(frozenId),
+        open: await board(openId),
         quests: await server.quests.getQuests(buyer.accountId, buyer.baseId),
     });
 

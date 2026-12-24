@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
-import { createAccount } from "./accounts.js";
+import { createAccount, homeWorldOf } from "./accounts.js";
 import { createPack } from "./content-packs.js";
 import { eventFreezer } from "./event-freezer.js";
 import { createApp } from "./test-app.js";
@@ -298,8 +298,12 @@ it("starts nothing new of retired entries, and keeps what bases own, run and ear
 
     // After its claim period its leaderboard is still there; the next window's never was.
     now = at(4300);
+    const worldId = await homeWorldOf(app, player);
     const leaderboard = (eventId: string) =>
-        app.inject({ url: `/events/${eventId}/leaderboard`, headers: player.headers });
+        app.inject({
+            url: `/events/${eventId}/leaderboard?worldId=${worldId}`,
+            headers: player.headers,
+        });
     const first = await leaderboard(events[0].id);
     expect(first.json()).toMatchObject({ final: true, entries: [{ rank: 1, points: 5 }] });
     const next = await leaderboard(`${schedule.json().id}:${at(3660).toISOString()}`);

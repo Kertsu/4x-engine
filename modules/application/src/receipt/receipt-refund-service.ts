@@ -736,7 +736,11 @@ async function allianceScoresByClaimant(
             payer.events.find(({ window }) => window.id === windowId)?.alliancePoints[
                 alliance.id
             ] ?? 0;
-        const others = await events.alliancePointsInWindow(windowId, alliance.id, payer.id);
+        const others = await events.alliancePointsInWindow(
+            windowId,
+            { id: alliance.id, worldId: payer.homeWorldId },
+            payer.id
+        );
         const claimants = await events.allianceTierClaimants(windowId, alliance.id);
         for (const baseId of new Set([payer.id, ...claimants])) {
             const score: EventTierScore = {
