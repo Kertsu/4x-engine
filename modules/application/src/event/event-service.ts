@@ -111,14 +111,16 @@ export class EventService {
     ) {}
 
     /**
-     * Windows that are not closed, soonest start first, with their state now. A schedule's
-     * upcoming windows are listed a day ahead.
+     * Windows that are not closed, soonest start first, with their state now: those for `worldId`,
+     * any world, or of every world without it. A schedule's upcoming windows are listed a day
+     * ahead. Throws `UNKNOWN_WORLD` for a world that doesn't exist.
      */
-    listEvents(): Promise<Array<EventView>> {
+    listEvents(worldId?: string): Promise<Array<EventView>> {
         return this.unitOfWork.run(async (repositories) => {
+            const world = worldId === undefined ? null : await getWorld(repositories, worldId);
             const now = this.clock.now();
 
-            return (await this.openWindows(repositories, now)).map((window) => {
+            return (await this.openWindows(repositories, now, world?.id)).map((window) => {
                 const template = templateOf(this.pack, window)!;
                 return {
                     ...toEventWindowView(window),

@@ -391,6 +391,43 @@ it.each([
         expect(await database.select().from(schema.eventWindowWorlds)).toEqual([]);
     }
 );
+it("lists the windows of one world, or of every world", async () => {
+    const secondWorldId = await openWorld();
+    const ids: Record<string, string> = {};
+    for (const { kind, url, request, windowId } of KINDS) {
+        for (const [name, worldIds] of [
+            ["every", null],
+            ["first", [firstWorldId]],
+            ["second", [secondWorldId]],
+        ] as const) {
+            const { body } = await admin("POST", url, { ...request(iso(60)), worldIds });
+            ids[`${kind} ${name}`] = windowId(body.id, iso(60));
+        }
+    }
+    const laterWorldId = await openWorld();
+    const player = await insertPlayer(firstWorldId);
+    const list = async (query: string) => {
+        const { status, body } = await ask(player, "GET", `/events${query}`);
+        return status === 200
+            ? body.events.map(({ id }: { id: string }) => id).toSorted()
+            : [status, body.error];
+    };
+    const idsOf = (...names: Array<string>) =>
+        KINDS.flatMap(({ kind }) => names.map((name) => ids[`${kind} ${name}`])).toSorted();
+
+    expect(await list(`?worldId=${firstWorldId}`)).toEqual(idsOf("every", "first"));
+    // Of any world, not only the player's.
+    expect(await list(`?worldId=${secondWorldId.toUpperCase()}`)).toEqual(idsOf("every", "second"));
+    expect(await list(`?worldId=${laterWorldId}`)).toEqual(idsOf("every"));
+    expect(await list("")).toEqual(idsOf("every", "first", "second"));
+    expect(await list(`?worldId=${randomUUID()}`)).toEqual([404, "UNKNOWN_WORLD"]);
+    expect(await list("?worldId=first")).toEqual([400, "BAD_REQUEST"]);
+
+    const { events } = (await ask(player, "GET", "/events")).body;
+    expect(events.find(({ id }: { id: string }) => id === ids["window second"])).toMatchObject({
+        worldIds: [secondWorldId],
+    });
+});
 
 /** What a server that knows no `worldIds` saves when the base scores in the hour from `start`. */
 async function savedByOlderServer(player: Player, windowId: string) {

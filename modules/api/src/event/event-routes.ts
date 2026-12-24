@@ -12,6 +12,9 @@ export const EventId = z.union([
 
 const EventParams = BaseParams.extend({ eventId: EventId });
 
+/** Which world's windows to list; left out for those of every world. */
+const EventsQuery = z.object({ worldId: WorldIdSchema.optional() });
+
 const LeaderboardParams = z.object({ eventId: EventId });
 
 /**
@@ -68,7 +71,9 @@ export function registerEventRoutes({ app, services, callers }: RouteContext) {
     app.get("/events", async (request) => {
         await callers.accountIdOf(request);
 
-        return { events: await services.events.listEvents() };
+        const { worldId } = EventsQuery.parse(request.query);
+
+        return { events: await services.events.listEvents(worldId) };
     });
 
     app.get("/events/:eventId/leaderboard", async (request) => {
