@@ -82,10 +82,10 @@ export type BaseRepository = {
     /** The base's map and tile without loading its private state. */
     findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null>;
     /**
-     * Locks these rows and unresolved scout dependencies in ascending id order, without loading
-     * them. With `wait`, gives up on them after its time instead of the ordinary limit. Returns
-     * the moment each locked base has been saved up to (`resourcesAt`), by id: a server whose
-     * clock is ahead may have saved it later than this one's now.
+     * Locks these rows in ascending id order, without loading them. With `wait`, gives up on them
+     * after its time instead of the ordinary limit. Returns the moment each locked base has been
+     * saved up to (`resourcesAt`), by id: a server whose clock is ahead may have saved it later
+     * than this one's now.
      */
     lockByIds(ids: ReadonlyArray<string>, wait?: LockWait): Promise<ReadonlyMap<string, Date>>;
     /**
@@ -171,13 +171,12 @@ export type BaseRepository = {
     /**
      * Bases whose saved state still waits on something that happened before `before`: a march
      * without a result that arrived then, an attack that landed then with no result, or a
-     * reinforcement return or scout landing that hasn't been saved.
+     * reinforcement return that hasn't been saved.
      */
     staleIds(before: Date): Promise<Array<string>>;
     /**
      * Bases with unsaved work that may score in a window ending at `before`: marches or jobs
-     * started before then, outgoing scouts landing before then, or arrivals listing them that are
-     * due before then and still on the list.
+     * started before then, or arrivals listing them that are due before then and still on the list.
      */
     unsettledIds(before: Date): Promise<Array<string>>;
     /** Deletes expired quest periods at or before `before` whose base has saved past the reset. */

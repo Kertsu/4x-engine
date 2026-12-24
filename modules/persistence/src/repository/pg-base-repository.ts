@@ -3,7 +3,6 @@ import {
     BaseErrors,
     CommonErrors,
     ProfileErrors,
-    RetryWork,
     type AnchorRange,
     type Base,
     type BasePosition,
@@ -68,12 +67,6 @@ import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.
 import { PgEventRepository } from "./pg-event-repository.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
 import { PgReportRepository } from "./pg-report-repository.js";
-import {
-    saveScoutResults,
-    scoutAfterCheckpoint,
-    scoutLockIds,
-    scoutsInvolving,
-} from "./pg-scout-repository.js";
 import { shieldColumns, withShieldStates } from "./shield-columns.js";
 
 /** Two bases may not share a tile of one map; see the bases table. */
@@ -314,22 +307,16 @@ export class PgBaseRepository implements BaseRepository {
             return new Map();
         }
 
-        const required = await scoutLockIds(this.db, ids);
         const { bases } = schema;
         const rows = await withLockWait(this.db, wait, () =>
             this.db
                 .select({ id: bases.id, settledTo: bases.resourcesAt })
                 .from(bases)
                 // One parameter however many there are: a statement takes 65,535 at most.
-                .where(sql`${bases.id} = any(${sql.param(required)}::uuid[])`)
+                .where(sql`${bases.id} = any(${sql.param(ids)}::uuid[])`)
                 .orderBy(asc(bases.id))
                 .for("update")
         );
-
-        const locked = new Set(required);
-        if ((await scoutLockIds(this.db, ids)).some((id) => !locked.has(id))) {
-            throw new RetryWork();
-        }
 
         return new Map(rows.map(({ id, settledTo }) => [id, settledTo]));
     }
@@ -415,9 +402,6 @@ export class PgBaseRepository implements BaseRepository {
         }
 
         await this.saveChildren(base, new Set(replaceEventClaimsIn));
-        if (base.scoutResults) {
-            await saveScoutResults(this.db, base.scoutResults);
-        }
     }
 
     /** The one way to a row that `insert` and `update` write, so every save stores the power. */
@@ -442,7 +426,7 @@ export class PgBaseRepository implements BaseRepository {
     async staleIds(before: Date): Promise<Array<string>> {
         const marches = schema.marches;
         const attacks = schema.baseAttacks;
-        const { bases, reinforcements, scouts } = schema;
+        const { bases, reinforcements } = schema;
 
         const rows = await this.db
             .select({ id: marches.baseId })
@@ -471,22 +455,13 @@ export class PgBaseRepository implements BaseRepository {
                             lt(bases.resourcesAt, reinforcements.recalledAt)
                         )
                     )
-            )
-            .union(
-                this.db
-                    .select({ id: bases.id })
-                    .from(scouts)
-                    .innerJoin(bases, scoutsInvolving(bases.id))
-                    .where(
-                        and(lt(scouts.arrivesAt, before), scoutAfterCheckpoint(bases.resourcesAt))
-                    )
             );
 
         return rows.map((row) => row.id);
     }
 
     async unsettledIds(before: Date): Promise<Array<string>> {
-        const { arrivalBases, bases, marches, queueJobs: jobs, scouts } = schema;
+        const { arrivalBases, bases, marches, queueJobs: jobs } = schema;
 
         const rows = await this.db
             .select({ id: bases.id })
@@ -509,18 +484,6 @@ export class PgBaseRepository implements BaseRepository {
                             .select({ id: jobs.baseId })
                             .from(jobs)
                             .where(and(eq(jobs.baseId, bases.id), lt(jobs.startedAt, before)))})`,
-                        exists(
-                            this.db
-                                .select({ id: scouts.id })
-                                .from(scouts)
-                                .where(
-                                    and(
-                                        eq(scouts.senderBaseId, bases.id),
-                                        scoutAfterCheckpoint(bases.resourcesAt),
-                                        lt(scouts.arrivesAt, before)
-                                    )
-                                )
-                        ),
                         // An arrival it lists that is still on the list: catching the base up
                         // applies it.
                         exists(

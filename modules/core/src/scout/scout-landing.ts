@@ -39,7 +39,7 @@ export function landScout(
     };
 }
 
-/** Captures an unrecalled scout's result without changing either base. */
+/** An unrecalled scout's result, without changing either base. */
 export function scoutResultAtArrival(
     pack: ContentPack,
     target: Base,
@@ -62,7 +62,7 @@ export function scoutResultAtArrival(
 }
 
 /** Notifies the target identically for a successful or blocked arrival. */
-export function recordScoutVisit(target: Base, { id, senderBaseId, arrivesAt }: Scout): Base {
+function recordScoutVisit(target: Base, { id, senderBaseId, arrivesAt }: Scout): Base {
     const reports = fileReport(target.reports, {
         id,
         type: "base.scouted",
@@ -73,7 +73,7 @@ export function recordScoutVisit(target: Base, { id, senderBaseId, arrivesAt }: 
     return { ...target, reports };
 }
 
-/** Applies the matching result once to its sender at `arrivesAt`, independently of the target. */
+/** Files the result with its sender, settled to `arrivesAt`, and records the fact if it saw it. */
 export function recordScoutResult(
     pack: ContentPack,
     sender: Base,
@@ -97,4 +97,19 @@ export function recordScoutResult(
               attributes: {},
           })
         : base;
+}
+
+/**
+ * Tells the sender that its scout walks home without having seen the target, because its landing
+ * couldn't be processed (see ArrivalKind.end in application). The target hears nothing.
+ */
+export function reportScoutReturned(sender: Base, { id, targetBaseId, arrivesAt }: Scout): Base {
+    const reports = fileReport(sender.reports, {
+        id,
+        type: "scout.returned",
+        at: arrivesAt,
+        profileBaseIds: [targetBaseId],
+        payload: { scoutId: id, targetBaseId },
+    });
+    return { ...sender, reports };
 }

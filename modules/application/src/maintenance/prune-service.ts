@@ -311,7 +311,6 @@ export class PruneService {
                 earliestNodeArrival: await repositories.nodes.earliest(),
                 earliestPendingAttack: await repositories.attacks.earliestPending(),
                 earliestRallyLaunch: await repositories.rallies.earliestLaunch(),
-                earliestUnsettledScout: await repositories.scouts.earliestUnsettled(),
                 earliestWaitingArrival: await repositories.arrivals.earliestDue(),
                 frozenThrough: await this.frozenThrough(repositories),
             });

@@ -13,6 +13,7 @@ export type DomainEvents = {
     "base.founded": BaseFounded;
     "march.dispatched": MarchDispatched;
     "march.recalled": MarchRecalled;
+    "scout.landed": ScoutLanded;
     "job.scheduled": JobScheduled;
     "alliance.invite-sent": AllianceInviteSent;
     "alliance.invite-ended": AllianceInviteEnded;
@@ -78,6 +79,21 @@ export type MarchRecalled = {
     /** The base that sent it. */
     baseId: string;
     target: MarchDispatched["target"];
+};
+
+/**
+ * A scout reached a base, which has the `base.scouted` report of it now, also when an alliance or a
+ * shield kept it from seeing anything. Published by the landing, which a server's worker or whatever
+ * needs one of the two bases processes (docs/arrivals.md). No event for a scout that sets out, as
+ * its target can't see it coming, nor for one that is recalled or whose landing ended safely.
+ */
+export type ScoutLanded = {
+    scoutId: string;
+    /** The base that sent it. */
+    senderBaseId: string;
+    targetBaseId: string;
+    /** When it was there, however late the landing was processed. */
+    arrivesAt: Date;
 };
 
 /**

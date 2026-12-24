@@ -30,7 +30,6 @@ import {
     type Receipt,
     type ReinforcementDefence,
     type ScheduleSlot,
-    type ScoutResult,
     type SessionRevokeReason,
     type TierScope,
 } from "@4x-engine/core";
@@ -824,6 +823,7 @@ export const transfers = pgTable(
     ]
 );
 
+/** Scouts until some time after they are home: a landing changes nothing here (see `arrivals`). */
 export const scouts = pgTable(
     "scouts",
     {
@@ -835,15 +835,23 @@ export const scouts = pgTable(
             .notNull()
             .references(() => bases.id),
         startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
-        arrivesAt: timestamp("arrives_at", { withTimezone: true }).notNull(),
-        returnsAt: timestamp("returns_at", { withTimezone: true }).notNull(),
+        arrivesAt: timestamp("lands_at", { withTimezone: true }).notNull(),
+        returnsAt: timestamp("home_at", { withTimezone: true }).notNull(),
         recalledAt: timestamp("recalled_at", { withTimezone: true }),
-        result: jsonb("result").$type<ScoutResult>(),
+        /**
+         * The old times are always null. During a deploy, a server from before scouts were on the
+         * list lands, lists and prunes the scouts it finds by these times, so it finds none of the
+         * new ones; and it can't send any, as it leaves the new times out. It also locks every base
+         * that scouts without a result connect, so each has an empty one from the start. Nothing
+         * else reads these three: they can go (#246).
+         */
+        lazyArrivesAt: timestamp("arrives_at", { withTimezone: true }),
+        lazyReturnsAt: timestamp("returns_at", { withTimezone: true }),
+        lazyResult: jsonb("result"),
     },
     (table) => [
-        index("scouts_sender_arrives_at_idx").on(table.senderBaseId, table.arrivesAt),
-        index("scouts_target_arrives_at_idx").on(table.targetBaseId, table.arrivesAt),
-        index("scouts_returns_at_idx").on(table.returnsAt),
+        index("scouts_sender_home_at_idx").on(table.senderBaseId, table.returnsAt),
+        index("scouts_home_at_idx").on(table.returnsAt),
     ]
 );
 

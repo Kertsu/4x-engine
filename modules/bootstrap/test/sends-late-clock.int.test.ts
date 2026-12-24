@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { addMilliseconds, addSeconds } from "@4x-engine/core";
+import { addMilliseconds, addSeconds, scoutArrival } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -278,8 +278,8 @@ it("lands a late clock's scout and transfer for both sides", async () => {
     expect(await target.reports("transfer.received")).toHaveLength(1);
 });
 
-it("settles the sender of a scout that arrived before its target's last save", async () => {
-    // As a late clock sent them before sends counted from what is saved.
+it("lands a scout that arrives before its target's last save", async () => {
+    // No send makes one, as each counts from what is saved. It would hold up everybody it involves.
     const { sender, target, savedTo } = await savedAhead({ allied: false });
     const scout = {
         id: randomUUID(),
@@ -290,7 +290,11 @@ it("settles the sender of a scout that arrived before its target's last save", a
         returnsAt: addSeconds(now, 2),
         recalledAt: null,
     };
-    await transactions.run(({ scouts }) => scouts.insert(scout));
+    await transactions.run(async ({ arrivals, bases, scouts }) => {
+        await bases.lockByIds([sender.id, target.id]);
+        await scouts.insert(scout);
+        await arrivals.add(scoutArrival(scout));
+    });
     expect(scout.arrivesAt < savedTo).toBe(true);
 
     now = addSeconds(now, 60);

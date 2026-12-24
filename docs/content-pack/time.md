@@ -30,7 +30,7 @@ Each server tells the day, week and month by its own clock. So around the start 
 
 The other way round nothing changes: what the server behind did in the period that ends doesn't stop the server ahead from paying the new one. A claim never moves a stored date back. The price is that a server whose clock is far ahead, a day or more, makes the others refuse what it already did until their own clock reaches that period, as store limits do. Keep the servers' clocks in step: a server whose clock is more than a few seconds from the database's [is left out](#a-clock-that-is-far-off).
 
-An attack, a rally, a reinforcement, a transfer or a scout to another base starts at the server's time, or at the last save of either base, or of one connected to them by scouts on their way, when a server ahead made that later. So it always arrives after what is saved, and every server lists it from the moment it is sent. Recalled before a slower clock reaches its start, it is home at once.
+An attack, a rally, a reinforcement, a transfer or a scout to another base starts at the server's time, or at the last save of either base, when a server ahead made that later. So it always arrives after what is saved, and every server lists it from the moment it is sent. Recalled before a slower clock reaches its start, it is home at once.
 
 The base that sends or recalls it is then saved up to that moment too, with all it produces and finishes until then and without the shields that end by then, and passes the moment on when others send to it. So a single save by a clock that is an hour or a day ahead can move many bases ahead, one after another, though none further than that clock, until the other servers' clocks have caught up.
 
