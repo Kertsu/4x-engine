@@ -81,6 +81,7 @@ export * from "./arrival/arrival-catch-up.js";
 export * from "./arrival/arrival-guard.js";
 export * from "./arrival/arrival-involvement.js";
 export * from "./arrival/arrival-kinds.js";
+export * from "./arrival/arrival-retries.js";
 export * from "./arrival/arrival-service.js";
 export * from "./arrival/arrival-view.js";
 export * from "./base/base-commands.js";
