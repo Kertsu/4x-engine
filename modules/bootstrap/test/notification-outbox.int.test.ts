@@ -1541,10 +1541,13 @@ describe("a source whose query fails", () => {
 
         await holder.transaction(async (transaction) => {
             await transaction.execute("lock table alliance_join_requests in access exclusive mode");
-            const action = server.act(march("job:1", target.baseId));
+            // Expected from the start, as it may fail before the query that ends it has answered.
+            const refused = expect(server.act(march("job:1", target.baseId))).rejects.toMatchObject(
+                { code: "SERVER_BUSY" }
+            );
             await expectSessions(database, "wait_event_type = 'Lock'", 1);
             await terminateSessions(database, "wait_event_type = 'Lock'");
-            await expect(action).rejects.toMatchObject({ code: "SERVER_BUSY" });
+            await refused;
         });
         expect(server.sourceFailures).toEqual([]);
     });
