@@ -11,6 +11,7 @@ import {
     recallReinforcement,
     settle,
     startGather,
+    withPower,
     type Base,
     type ContentPack,
     type ContentPackFiles,
@@ -222,6 +223,12 @@ describe("powerOf", () => {
         expect(powerWith(3, 1_000_000_000_001)).toBe(3_000_000_000_003);
         expect(powerWith(Number.MAX_VALUE, 1000)).toBe(MAX_POWER);
     });
+});
+
+it("withPower sets the power now and the time the base is settled to", () => {
+    const old = { power: 7, powerAsOf: at(-60) };
+    const saved = withPower(pack, base({ ...old, units: { guard: 1 }, resourcesAt: at(60) }));
+    expect(saved).toMatchObject({ power: 2, powerAsOf: at(60) });
 });
 
 it.each([-1, -0.001, "5", null, Number.NaN, Infinity])("refuses a power of %s at boot", (value) => {

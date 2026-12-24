@@ -41,6 +41,7 @@ import {
     boolean,
     check,
     doublePrecision,
+    numeric,
     foreignKey,
     index,
     integer,
@@ -378,6 +379,13 @@ export const bases = pgTable(
             withTimezone: true,
             mode: "date",
         }),
+        /**
+         * The base's power as its last save worked it out (see `withPower`). Not a double: sums of
+         * the powers of many bases are exact, whatever order they are added in.
+         */
+        power: numeric("power", { mode: "number" }).notNull().default(0),
+        /** The `resources_at` of that save; null for a base not saved since the column exists. */
+        powerAsOf: timestamp("power_as_of", { withTimezone: true, mode: "date" }),
     },
     // One base per tile of a map; two bases founded at once on the same tile: one fails, retries.
     (t) => [

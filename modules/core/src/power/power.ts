@@ -42,6 +42,11 @@ export function powerOf(pack: ContentPack, base: PowerHolder): number {
     return Number(Math.min(power, MAX_POWER).toFixed(POWER_DECIMALS));
 }
 
+/** The base with the power it has now, as every save stores it. */
+export function withPower(pack: ContentPack, base: Base): Base {
+    return { ...base, power: powerOf(pack, base), powerAsOf: base.resourcesAt };
+}
+
 /**
  * Every healthy unit the base owns, wherever it is: at home, on a march until it has come home (a
  * rally's too, waiting or walking), and sent to an ally until it is back. Those that fell in a

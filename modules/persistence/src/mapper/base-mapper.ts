@@ -79,6 +79,8 @@ export function toBaseRow(base: Base): BaseRow {
             startedAt: perk.startedAt.toISOString(),
             endsAt: perk.endsAt.toISOString(),
         })),
+        power: base.power,
+        powerAsOf: base.powerAsOf,
     };
 }
 
@@ -124,6 +126,8 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
         ),
         dropCounts: row.dropCounts,
         perks: fromStoredPerks(row.perks),
+        power: row.power,
+        powerAsOf: row.powerAsOf,
     };
 }
 
