@@ -7,6 +7,18 @@ import type { Base } from "./base.js";
 import { beginnerProtectionGrants } from "./beginner-protection.js";
 import { currentBuildingLevels } from "./economy.js";
 
+/** The parts of a base that its grants come from. */
+export type GrantHolder = Pick<
+    Base,
+    | "buildings"
+    | "research"
+    | "role"
+    | "vipPoints"
+    | "perks"
+    | "foundedAt"
+    | "beginnerProtectionForfeitedAt"
+>;
+
 /** Sums grant sources. A size cap stays null unless some source sets it. */
 export function sumGrants(sources: Array<GrantSource>): Grants {
     const total: Grants = {
@@ -78,12 +90,12 @@ export function grantsFor(
 
 /**
  * Grants of a base settled to `now` from every source: the permanent ones, the perks active then,
- * its beginner protection and any extra grants. Every check of a shield, and the owner's view, go
- * through here, so a new source that depends on time is added here once.
+ * its beginner protection and any extra grants. Every check of a shield (see isShielded), and the
+ * owner's view, go through here, so a new source that depends on time is added here once.
  */
 export function grantsAt(
     pack: ContentPack,
-    base: Base,
+    base: GrantHolder,
     now: Date,
     extra: Array<GrantSource> = []
 ): Grants {

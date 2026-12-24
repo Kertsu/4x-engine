@@ -83,6 +83,7 @@ export * from "./base/beginner-protection.js";
 export * from "./base/base-repository.js";
 export * from "./base/economy.js";
 export * from "./base/effects.js";
+export * from "./base/finished-levels.js";
 export * from "./base/grants.js";
 export * from "./base/inventory.js";
 export * from "./base/modifiers.js";
