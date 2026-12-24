@@ -18,7 +18,7 @@ import { loadContentPack, type AppConfig } from "../src/app.js";
 import { copyFixturePack } from "./content-packs.js";
 import { behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
-import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
+import { connectForTest, expectSessions, startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -852,6 +852,213 @@ describe("the direct threads of a deleted account's base", () => {
 
         expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
         expect(await threadsLeft()).toEqual([]);
+    });
+});
+
+const mark = (app: FastifyInstance, player: Device, baseId: string, seq: number) =>
+    app.inject({
+        method: "POST",
+        url: `/bases/${baseId}/chat/world/read`,
+        headers: player.headers,
+        payload: { seq },
+    });
+
+/** The bases that have a mark of what they have read in any channel. */
+async function markedBases(): Promise<Array<string>> {
+    const { baseId } = schema.chatReads;
+    return (await database.selectDistinct({ baseId }).from(schema.chatReads)).map(
+        (row) => row.baseId
+    );
+}
+
+/** Two players with a base each, the first with a mark at 1 of 2 messages, and due. */
+async function reader(app: FastifyInstance) {
+    const [player, other] = [await device(app, "player"), await device(app, "other")];
+    const [baseId, otherId] = [await found(app, player), await found(app, other)];
+    for (const [author, authorId] of [
+        [player, baseId],
+        [other, otherId],
+    ] as const) {
+        expect((await post(app, author, authorId, "world")).statusCode).toBe(201);
+    }
+    expect((await mark(app, player, baseId, 1)).statusCode).toBe(200);
+    expect((await mark(app, other, otherId, 2)).statusCode).toBe(200);
+    await askToDelete(app, player.headers);
+    now = DUE;
+    return { player: await device(app, "player"), baseId, otherId };
+}
+
+describe("what a deleted account's bases have read in chat", () => {
+    it("goes with it, and nobody else's does", async () => {
+        const app = await startApp();
+        const { player, baseId, otherId } = await reader(app);
+        expect((await markedBases()).toSorted()).toEqual([baseId, otherId].toSorted());
+
+        // Due, it marks nothing any more, so that marks can't hold up the deletion.
+        const late = await mark(app, player, baseId, 2);
+        expect(late.json()).toMatchObject({ lastSeq: 2, unread: 1 });
+
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(await markedBases()).toEqual([otherId]);
+    });
+
+    it("goes also when a mark is in progress, or waits for the deletion", async () => {
+        const recorder = recordingBus();
+        const behind = START;
+        const [one, other] = [
+            await startApp({ domainEvents: recorder.bus }),
+            // Its clock is behind, so that it still marks when the deletion is due.
+            await startApp({ clock: { now: () => behind } }),
+        ];
+        const { player, baseId, otherId } = await reader(one);
+
+        const holder = await database.$client.connect();
+        onTestFinished(() => holder.release());
+        await holder.query("begin");
+        await holder.query("select 1 from chat_reads where base_id = $1 for update", [baseId]);
+        const early = mark(other, player, baseId, 2);
+        const waiting = (query: string) =>
+            expectSessions(database, `wait_event_type = 'Lock' and query like '${query}'`, 1);
+        await waiting('update "chat_reads"%');
+        const held = recorder.hold();
+        const deleting = deleteDue(one);
+        await waiting('%from "accounts"%for update');
+        await holder.query("rollback");
+        expect((await early).statusCode).toBe(200);
+
+        // The deletion has deleted the marks, and commits only after the next one waits for it.
+        await held.inside;
+        const late = mark(other, player, baseId, 2);
+        await waiting('%from "accounts"%for key share');
+        held.release();
+
+        expect(await deleting).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect((await late).json()).toMatchObject(revokedByDeletion);
+        expect(await markedBases()).toEqual([otherId]);
+    });
+
+    it("goes when two deletions at once disband alliances the other one's base was in", async () => {
+        /** Both stop here, with the marks of their bases deleted, before a channel goes. */
+        let reached = 0;
+        const gate = Promise.withResolvers<void>();
+        const gatedBus = () => {
+            const bus = new DomainEventBus(() => {});
+            bus.listen("alliance.disbanded", async () => {
+                reached += 1;
+                await gate.promise;
+            });
+            return bus;
+        };
+        const apps = [
+            await startApp({ domainEvents: gatedBus() }),
+            await startApp({ domainEvents: gatedBus() }),
+        ];
+        const players = [];
+        for (const subject of ["one", "two"]) {
+            const player = await device(apps[0], subject);
+            const baseId = await found(apps[0], player);
+            const allianceId = await ally(apps[0], { player, baseId });
+            expect((await post(apps[0], player, baseId, "alliance")).statusCode).toBe(201);
+            players.push({ player, baseId, key: `alliance:${allianceId}` });
+        }
+        // Each base has a mark in both channels, as one that was a member of the other before.
+        await database
+            .insert(schema.chatReads)
+            .values(
+                players.flatMap(({ baseId }) =>
+                    players.map(({ key }) => ({ channelKey: key, baseId, readSeq: 1 }))
+                )
+            );
+
+        const passes = [];
+        // Each server's pass takes the other account, since it was due first by then.
+        for (const [index, { player }] of players.entries()) {
+            const date = `timestamptz '${START.toISOString()}' - interval '${index + 1} days'`;
+            await database.execute(`update accounts set deletion_requested_at = ${date},
+                deletes_at = ${date} where id = '${player.accountId}'`);
+            now = DUE;
+            passes.push(deleteDue(apps[index]));
+            const waiting = `wait_event_type = 'Lock' and query like '%"chat_reads"%'`;
+            await expect
+                .poll(async () => {
+                    const { rows } = await database.execute<{ count: number }>(`
+                        select count(*)::int as count from pg_stat_activity
+                        where datname = current_database() and ${waiting}
+                    `);
+                    return reached + rows[0].count;
+                }, WAIT)
+                .toBe(index + 1);
+        }
+        gate.resolve();
+
+        const counts = await Promise.all(passes);
+        expect(counts.map(({ failedAccountDeletions }) => failedAccountDeletions)).toEqual([0, 0]);
+        expect(await markedBases()).toEqual([]);
+        expect(await database.select().from(schema.chatChannels)).toEqual([]);
+    });
+
+    it("locks the marks by channel key, whatever order they were made in", async () => {
+        const app = await startApp();
+        const player = await device(app, "player");
+        const baseId = await found(app, player);
+        const keys = ["alliance:1", "alliance:2", "alliance:3"];
+        for (const key of keys.toReversed()) {
+            await database.execute(`
+                insert into chat_channels (key, kind, last_seq, last_posted_at)
+                    values ('${key}', 'alliance', 1, now());
+                insert into chat_reads values ('${key}', '${baseId}', 1);
+            `);
+        }
+        await askToDelete(app, player.headers);
+        now = DUE;
+
+        // It waits for the second mark, with the first locked and the third still free.
+        const holder = await database.$client.connect();
+        onTestFinished(() => holder.release());
+        await holder.query("begin");
+        await holder.query("select 1 from chat_reads where channel_key = $1 for update", [keys[1]]);
+        const deleting = deleteDue(app);
+        const waiting = `wait_event_type = 'Lock' and query like '%"chat_reads"%'`;
+        await expectSessions(database, waiting, 1);
+        const { rows } = await database.execute<{ key: string }>(
+            "select channel_key as key from chat_reads for update skip locked"
+        );
+        await holder.query("rollback");
+
+        expect(rows).toEqual([{ key: keys[2] }]);
+        expect(await deleting).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(await markedBases()).toEqual([]);
+    });
+
+    it("holds no mark of a channel it deletes while a first mark there is in progress", async () => {
+        const app = await startApp();
+        const [player, other] = [await device(app, "player"), await device(app, "other")];
+        const [baseId, otherId] = [await found(app, player), await found(app, other)];
+        const channelKey = `alliance:${await ally(app, { player, baseId })}`;
+        expect((await post(app, player, baseId, "alliance")).statusCode).toBe(201);
+        // The other base was a member once.
+        await database.insert(schema.chatReads).values({ channelKey, baseId: otherId, readSeq: 1 });
+        await askToDelete(app, player.headers);
+        now = DUE;
+
+        // A first mark locks the channel, then its own row, so the deletion must do the same.
+        const holder = await database.$client.connect();
+        onTestFinished(() => holder.release());
+        await holder.query("begin");
+        await holder.query("select 1 from chat_channels where key = $1 for key share", [
+            channelKey,
+        ]);
+        const deleting = deleteDue(app);
+        const waiting = `wait_event_type = 'Lock' and query like '%"chat_channels"%'`;
+        await expectSessions(database, waiting, 1);
+        const { rows } = await database.execute<{ id: string }>(
+            "select base_id as id from chat_reads for update skip locked"
+        );
+        await holder.query("rollback");
+
+        expect(rows).toEqual([{ id: otherId }]);
+        expect(await deleting).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(await markedBases()).toEqual([]);
     });
 });
 

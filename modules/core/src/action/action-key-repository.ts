@@ -4,7 +4,8 @@ export type ActionKeyRepository = {
     /**
      * Saves the action's key, or returns the action that already has it. While another unit of
      * work is carrying out an action with this key, waits for it to end: its result if it
-     * commits, the key if it doesn't.
+     * commits, the key if it doesn't. Waits about a second at most, and throws `SERVER_BUSY` then,
+     * so that the copies of an action that hangs don't hold the connections others need.
      *
      * `Result` is what an equal request saves. Don't use the result when the hash differs.
      */

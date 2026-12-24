@@ -39,3 +39,11 @@ export const ARRIVAL_POINT_LOCK_CLASS = 3;
  * makes a founding pass over a free block or wait for another founding.
  */
 export const BASE_BLOCK_LOCK_CLASS = 4;
+
+/**
+ * The class of an action key's lock: `pg_advisory_xact_lock(ACTION_KEY_LOCK_CLASS, hashtext(key))`,
+ * with the account and the action's key in `key`. An action holds it from saving its key to its
+ * end, so a copy sees at once that the first is still running. Keys that share a hash share a
+ * lock, which only makes one action wait for the other.
+ */
+export const ACTION_KEY_LOCK_CLASS = 5;

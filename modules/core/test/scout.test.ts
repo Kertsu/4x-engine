@@ -54,6 +54,7 @@ describe("dispatch", () => {
         expect(base.resources).toEqual({ wood: 88 });
         expect(base.units).toEqual(sender.units);
         expect(base.perks).toEqual([permit]);
+        expect(base.beginnerProtectionForfeitedAt).toEqual(now);
         expect(grantsAt(pack, base, now)).toMatchObject({ shield: 1, marches: 0 });
         expect(ranger.resources).toEqual({ wood: 100 });
         expect(scout).toMatchObject({

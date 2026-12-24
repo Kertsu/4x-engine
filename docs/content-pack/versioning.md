@@ -202,6 +202,7 @@ Live content may not depend on retired content. The boot stops with `PACK_RETIRE
 - **Training:** the building a unit trains in.
 - **`requires`:** of building levels and slots, units, research, events, quests and their `reach` steps, store offers, products and chat, and a quest's `after`. An `anyOf` counts only when every option is retired.
 - **Starting:** a retired resource with `starting` above 0, and a retired building with a `startingLevel`, since every new base would get them.
+- **Beginner protection:** the building whose level [ends it](attacking-bases.md#beginner-protection), since no new base could reach that level.
 - **Quest goals:** a count step of a live quest whose `where` keeps only retired ids for an attribute that names them, such as `{ "unitId": "recruit" }` of a retired unit. No base could finish it, and quests `after` it would stay locked for good. A list with one live id is fine.
 
 A retired entry may name other retired entries, so a whole set can be retired together: a retired unit that trains in a retired building, or a retired store offer that sells a retired item.

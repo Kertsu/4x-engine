@@ -1,13 +1,30 @@
 import {
     chatChannelKey,
+    MAX_UNREAD_COUNT,
     type ChatChannel,
     type ChatMessage,
     type ChatReader,
+    type ChatReadState,
     type ChatRepository,
     type ChatThread,
     type ChatThreadCursor,
 } from "@4x-engine/core";
-import { and, asc, between, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import {
+    and,
+    asc,
+    between,
+    desc,
+    eq,
+    gt,
+    inArray,
+    isNotNull,
+    isNull,
+    lt,
+    lte,
+    notExists,
+    or,
+    sql,
+} from "drizzle-orm";
 import { alias, unionAll, type PgColumn } from "drizzle-orm/pg-core";
 
 import type { Executor } from "../config/database.js";
@@ -18,6 +35,7 @@ import {
     chatChannels,
     chatMessages,
     chatPosters,
+    chatReads,
 } from "../schema.js";
 import { waitBriefly } from "./brief-wait.js";
 
@@ -31,19 +49,7 @@ export class PgChatRepository implements ChatRepository {
             .select({ lastSeq: chatChannels.lastSeq })
             .from(chatChannels)
             .where(eq(chatChannels.key, key))}), 0)`.mapWith(Number);
-        // One statement, so a kick that commits meanwhile can't let the reader see later posts.
-        const allowed = reader
-            ? sql<boolean>`exists (${this.db
-                  .select({ id: allianceMemberships.id })
-                  .from(allianceMemberships)
-                  .where(
-                      and(
-                          eq(allianceMemberships.baseId, reader.baseId),
-                          eq(allianceMemberships.allianceId, reader.allianceId),
-                          isNull(allianceMemberships.leftAt)
-                      )
-                  )})`
-            : sql<boolean>`true`;
+        const allowed = this.isMember(reader);
         const [row] = await this.db.select({ lastSeq, allowed }).from(sql`(select 1) as one`);
 
         return row.allowed ? row.lastSeq : null;
@@ -179,6 +185,120 @@ export class PgChatRepository implements ChatRepository {
             .where(eq(chatMessages.authorBaseId, baseId));
     }
 
+    async findReadState(
+        key: string,
+        baseId: string,
+        { keep, reader }: { keep: number; reader?: ChatReader }
+    ): Promise<ChatReadState | null> {
+        // Newest first, so that Postgres reads along the index, and stops at the highest count.
+        const shown = this.db
+            .select({ seq: chatMessages.seq })
+            .from(chatMessages)
+            .where(
+                and(
+                    eq(chatMessages.channelKey, key),
+                    gt(
+                        chatMessages.seq,
+                        sql`greatest(${chatReads.readSeq}, ${chatChannels.lastSeq} - ${keep}::int)`
+                    ),
+                    // "Distinct", so that a message without an author counts too.
+                    sql`${chatMessages.authorBaseId} is distinct from ${baseId}::uuid`,
+                    isNull(chatMessages.removedAt)
+                )
+            )
+            .orderBy(desc(chatMessages.seq))
+            .limit(MAX_UNREAD_COUNT);
+        const [row] = await this.db
+            .select({
+                lastSeq: sql<number>`coalesce(${chatChannels.lastSeq}, 0)`.mapWith(Number),
+                unread: sql<number>`(select count(*) from (${shown}) as shown)`.mapWith(Number),
+                allowed: this.isMember(reader),
+            })
+            .from(sql`(select 1) as one`)
+            .leftJoin(chatChannels, eq(chatChannels.key, key))
+            .leftJoin(chatReads, and(eq(chatReads.channelKey, key), eq(chatReads.baseId, baseId)));
+
+        return row.allowed ? { lastSeq: row.lastSeq, unread: row.unread } : null;
+    }
+
+    async markRead(key: string, baseId: string, seq?: number): Promise<void> {
+        const through =
+            seq === undefined
+                ? sql<number>`${chatChannels.lastSeq}`
+                : sql<number>`least(${chatChannels.lastSeq}, ${seq}::bigint)`;
+        const ownMark = and(eq(chatReads.channelKey, key), eq(chatReads.baseId, baseId));
+
+        // Without a lock on the channel, for every mark but the first: key share locks that keep
+        // coming could keep a disband waiting without end.
+        const moved = await this.db
+            .update(chatReads)
+            .set({ readSeq: through })
+            .from(chatChannels)
+            .where(and(ownMark, eq(chatChannels.key, key), lt(chatReads.readSeq, through)))
+            .returning({ readSeq: chatReads.readSeq });
+        if (moved.length > 0) {
+            return;
+        }
+
+        // The lock waits for a deletion of the channel in progress, and then finds no row. Without
+        // it, the foreign key would fail the insert.
+        const firstMark = this.db
+            .select({
+                channelKey: chatChannels.key,
+                baseId: sql<string>`${baseId}::uuid`.as("base_id"),
+                readSeq: through.as("read_seq"),
+            })
+            .from(chatChannels)
+            .where(
+                and(
+                    eq(chatChannels.key, key),
+                    gt(through, 0),
+                    notExists(
+                        this.db
+                            .select({ one: sql`1` })
+                            .from(chatReads)
+                            .where(ownMark)
+                    )
+                )
+            )
+            .for("key share", { of: chatChannels });
+        await this.db
+            .insert(chatReads)
+            .select(firstMark)
+            .onConflictDoUpdate({
+                target: [chatReads.channelKey, chatReads.baseId],
+                set: { readSeq: sql`excluded.read_seq` },
+                setWhere: sql`${chatReads.readSeq} < excluded.read_seq`,
+            });
+    }
+
+    async deleteMarks({
+        baseIds,
+        channelKeys,
+    }: {
+        baseIds: ReadonlyArray<string>;
+        channelKeys: ReadonlyArray<string>;
+    }): Promise<void> {
+        await this.db
+            .select({ key: chatChannels.key })
+            .from(chatChannels)
+            .where(inArray(chatChannels.key, [...channelKeys]))
+            .orderBy(asc(chatChannels.key))
+            .for("update");
+
+        const marks = or(
+            inArray(chatReads.baseId, [...baseIds]),
+            inArray(chatReads.channelKey, [...channelKeys])
+        );
+        await this.db
+            .select({ readSeq: chatReads.readSeq })
+            .from(chatReads)
+            .where(marks)
+            .orderBy(asc(chatReads.channelKey), asc(chatReads.baseId))
+            .for("update");
+        await this.db.delete(chatReads).where(marks);
+    }
+
     async deleteChannel(key: string): Promise<void> {
         await this.db.delete(chatChannels).where(eq(chatChannels.key, key));
     }
@@ -212,6 +332,25 @@ export class PgChatRepository implements ChatRepository {
                 and(ofBases, isNotNull(lowerAccount.deletedAt), isNotNull(higherAccount.deletedAt))
             );
         await this.db.delete(chatChannels).where(inArray(chatChannels.key, unreadable));
+    }
+
+    /**
+     * Whether `reader` is a member of its alliance now; true without one. Part of the statement
+     * that reads the channel, so a kick that commits meanwhile can't let it see later posts.
+     */
+    private isMember(reader?: ChatReader) {
+        return reader
+            ? sql<boolean>`exists (${this.db
+                  .select({ id: allianceMemberships.id })
+                  .from(allianceMemberships)
+                  .where(
+                      and(
+                          eq(allianceMemberships.baseId, reader.baseId),
+                          eq(allianceMemberships.allianceId, reader.allianceId),
+                          isNull(allianceMemberships.leftAt)
+                      )
+                  )})`
+            : sql<boolean>`true`;
     }
 }
 

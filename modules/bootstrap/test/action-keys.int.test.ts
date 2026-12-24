@@ -2,16 +2,17 @@ import { fileURLToPath } from "node:url";
 
 import { buildApi } from "@4x-engine/api";
 import { createServices, DomainEventBus, type Services } from "@4x-engine/application";
-import { addSeconds } from "@4x-engine/core";
+import { addSeconds, type Repositories } from "@4x-engine/core";
 import { PgUnitOfWork, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { cryptoRandom, loadContentPack, type AppConfig } from "../src/app.js";
 import { createAccount } from "./accounts.js";
+import { untilTaken } from "./action-requests.js";
 import { routesOf } from "./api-routes.js";
 import { unbootedPack } from "./content-packs.js";
-import { behindBaseLock } from "./postgres-locks.js";
+import { behindBaseLock, WAITS_FOR_KEY, waitsForAdvisoryLock } from "./postgres-locks.js";
 import { spawnServer } from "./server-process.js";
 import { createAppAsSent, TEST_AUTH, TEST_API } from "./test-app.js";
 import {
@@ -32,9 +33,8 @@ const DAY_SECONDS = 24 * 60 * 60;
 /** Longer than a test, so that only a lock it lets go of ends a wait. */
 const PATIENT = { lockMs: 50_000, transactionMs: 50_000, queryMs: 50_000 };
 
-/** A session stopped by `pauseActions`, and one that waits for another's key. */
-const PAUSED = "wait_event = 'advisory'";
-const WAITS_FOR_KEY = `wait_event = 'transactionid' and query like 'insert into "action_keys"%'`;
+/** A session stopped by `pauseActions`. */
+const PAUSED = waitsForAdvisoryLock("(classid, objid, objsubid) = (0, 1, 1)");
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let databaseUrl: string;
@@ -251,7 +251,7 @@ describe("an action sent again", () => {
 
         const first = send(app, headers, request, key);
         await expectSessions(database, PAUSED, 1);
-        const second = send(other, headers, request, key);
+        const second = untilTaken(() => send(other, headers, request, key));
         await expectSessions(database, WAITS_FOR_KEY, 1);
         await resume();
 
@@ -507,7 +507,7 @@ describe("two copies of which the first", () => {
 
         const first = send(app, owner.headers, training(owner), key);
         await expectSessions(database, PAUSED, 1);
-        const second = send(other, owner.headers, training(owner), key);
+        const second = untilTaken(() => send(other, owner.headers, training(owner), key));
         await expectSessions(database, WAITS_FOR_KEY, 1);
         expect(await terminateSessions(database, PAUSED)).toBe(1);
         expect((await first).statusCode).toBe(503);
@@ -521,26 +521,195 @@ describe("two copies of which the first", () => {
         expect((await owner.read()).trainingQueue).toHaveLength(1);
     });
 
-    it("takes too long: the second gives up, and gets the result when it tries again", async () => {
+    it("takes too long: the second gives up after a second, and gets the result later", async () => {
+        // The ordinary limits are longer than the test.
         const app = await startApp();
-        const hasty = await startApp({ databaseLimits: { lockMs: 200 } });
         const owner = await player(app);
         const key = crypto.randomUUID();
         const resume = await pauseActions();
 
         const first = send(app, owner.headers, claim(owner), key);
         await expectSessions(database, PAUSED, 1);
-        const second = await send(hasty, owner.headers, claim(owner), key);
-        expect(second.statusCode).toBe(503);
-        expect(second.json().error).toBe("SERVER_BUSY");
+        await expectBriefWait(() => send(app, owner.headers, claim(owner), key));
         await resume();
 
         expect((await first).statusCode).toBe(200);
-        const third = await send(hasty, owner.headers, claim(owner), key);
+        const third = await send(app, owner.headers, claim(owner), key);
         expect(isRepeat(third)).toBe(true);
         expect(third.json()).toEqual((await first).json());
     });
+
+    it("fails, and the second takes too long: the third gives up after a second too", async () => {
+        const [app, other] = [await startApp(), await startApp()];
+        const owner = await player(app);
+        const key = crypto.randomUUID();
+        const resume = await pauseActions();
+
+        const first = send(app, owner.headers, training(owner), key);
+        await expectSessions(database, PAUSED, 1);
+        const second = untilTaken(() => send(other, owner.headers, training(owner), key));
+        await expectSessions(database, WAITS_FOR_KEY, 1);
+        await terminateSessions(database, PAUSED);
+        expect((await first).statusCode).toBe(503);
+        await expectSessions(database, PAUSED, 1);
+        await expectBriefWait(() => send(app, owner.headers, training(owner), key));
+        await resume();
+
+        expect(isRepeat(await second)).toBe(false);
+        expect((await owner.read()).trainingQueue).toHaveLength(1);
+    });
+
+    it("is another action: the second is refused once the first is done", async () => {
+        const app = await startApp();
+        const owner = await player(app);
+        const key = crypto.randomUUID();
+        const resume = await pauseActions();
+
+        const first = send(app, owner.headers, training(owner), key);
+        await expectSessions(database, PAUSED, 1);
+        const second = untilTaken(() => send(app, owner.headers, crate(owner), key));
+        await expectSessions(database, WAITS_FOR_KEY, 1);
+        await resume();
+
+        expect((await first).statusCode).toBe(201);
+        expect((await second).statusCode).toBe(409);
+        expect((await second).json().error).toBe("IDEMPOTENCY_KEY_REUSED");
+    });
+
+    it("fails: the second waits as long as ever for what comes after the key", async () => {
+        const app = await startApp();
+        const owner = await player(app);
+        const key = crypto.randomUUID();
+        const waitsForBase = `wait_event_type = 'Lock' and query like '%from "bases"%for update'`;
+        const held = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        onTestFinished(() => release.resolve());
+        const holder = unitOfWork.run(async ({ bases }) => {
+            await bases.lockByIds([owner.id]);
+            held.resolve();
+            await release.promise;
+        });
+        await held.promise;
+
+        const first = send(app, owner.headers, training(owner), key);
+        await expectSessions(database, waitsForBase, 1);
+        let sent = 0;
+        const second = untilTaken(() => {
+            sent += 1;
+            return send(app, owner.headers, training(owner), key);
+        });
+        await expectSessions(database, WAITS_FOR_KEY, 1);
+        await terminateSessions(database, waitsForBase);
+        expect((await first).statusCode).toBe(503);
+        await expectSessions(database, waitsForBase, 1);
+        const sentBefore = sent;
+        await expectSessions(
+            database,
+            `${waitsForBase} and now() - query_start > interval '1500 milliseconds'`,
+            1
+        );
+        release.resolve();
+        await holder;
+
+        expect((await second).statusCode).toBe(201);
+        // It didn't give up while it waited for the base.
+        expect(sent).toBe(sentBefore);
+    });
 });
+
+it("gives every copy the first one's answer at once, though each still has work to do", async () => {
+    const { accountId } = await createAccount(await startApp());
+    const action = { accountId, key: crypto.randomUUID(), requestHash: "hash" };
+    const claimed = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const first = unitOfWork.run(async ({ actionKeys }) => {
+        await actionKeys.claim(action, now);
+        claimed.resolve();
+        await finish.promise;
+    });
+    await claimed.promise;
+    // Each copy keeps its transaction open until all have the answer, or one of them failed.
+    let answered = 0;
+    const all = Promise.withResolvers<void>();
+    const copy = () =>
+        unitOfWork.run(async ({ actionKeys }) => {
+            const saved = await actionKeys.claim(action, now);
+            answered += 1;
+            if (answered === 3) {
+                all.resolve();
+            }
+            await all.promise;
+            return saved?.requestHash;
+        });
+    // Sent again until the first one ends: a slow machine may need longer to see all three wait.
+    let ended = false;
+    const untilEnded = (): Promise<string | undefined> =>
+        copy().catch((error: unknown) => {
+            if (!ended) {
+                return untilEnded();
+            }
+            all.resolve();
+            throw error;
+        });
+    const answers = Promise.allSettled([untilEnded(), untilEnded(), untilEnded()]);
+    const justBegun = "now() - query_start < interval '300 milliseconds'";
+    await expectSessions(database, `${WAITS_FOR_KEY} and ${justBegun}`, 3);
+    ended = true;
+    finish.resolve();
+    await first;
+
+    const answer = { status: "fulfilled", value: "hash" };
+    expect(await answers).toEqual([answer, answer, answer]);
+});
+
+it("waits briefly for a key that the first copy wrote in small letters", async () => {
+    const app = await startApp();
+    const owner = await player(app);
+    const key = crypto.randomUUID();
+    const resume = await pauseActions();
+
+    const first = send(app, owner.headers, training(owner), key);
+    await expectSessions(database, PAUSED, 1);
+    await expectBriefWait(() => send(app, owner.headers, training(owner), key.toUpperCase()));
+    await resume();
+
+    expect((await first).statusCode).toBe(201);
+    expect(isRepeat(await send(app, owner.headers, training(owner), key.toUpperCase()))).toBe(true);
+});
+
+it("asks the database once for a key that nobody uses, and twice for one that is saved", async () => {
+    const { accountId } = await createAccount(await startApp());
+    const action = { accountId, key: crypto.randomUUID(), requestHash: "hash" };
+    // The pool gives out the connection that came back last.
+    const client = await database.$client.connect();
+    const queries = vi.spyOn(client, "query");
+    client.release();
+    const queriesOf = async (work: (repositories: Repositories) => Promise<unknown>) => {
+        queries.mockClear();
+        await unitOfWork.run(work);
+        return queries.mock.calls.length;
+    };
+
+    const without = await queriesOf(async () => null);
+    expect(without).toBeGreaterThan(0);
+    expect(await queriesOf(({ actionKeys }) => actionKeys.claim(action, now))).toBe(without + 1);
+    expect(await queriesOf(({ actionKeys }) => actionKeys.claim(action, now))).toBe(without + 2);
+});
+
+/** Sends an action that has to give up after about a second, whatever the ordinary limits. */
+async function expectBriefWait(request: () => PromiseLike<Answer>) {
+    const sentAt = performance.now();
+    const answer = await request();
+    const ms = performance.now() - sentAt;
+
+    expect(answer.statusCode, answer.body).toBe(503);
+    expect(answer.json().error).toBe("SERVER_BUSY");
+    expect(Number(answer.headers["retry-after"])).toBeGreaterThan(0);
+    // Not much sooner, or a copy would miss an answer that comes in time.
+    expect(ms).toBeGreaterThan(900);
+    // With room for a slow machine; the ordinary limits are far longer.
+    expect(ms).toBeLessThan(5000);
+}
 
 describe("a connection lost in the commit gives a 500, and the same key tells", () => {
     it("that it wasn't saved, by running", async () => {
@@ -628,6 +797,7 @@ const ROUTES_WITHOUT_KEY = [
     "POST /accounts/me/deletion",
     "DELETE /accounts/me/deletion",
     "POST /bases/:baseId/receipts",
+    "POST /bases/:baseId/chat/:kind/read",
     "POST /admin/accounts/:accountId/ban",
     "DELETE /admin/accounts/:accountId/ban",
     "POST /admin/accounts/:accountId/deletion",

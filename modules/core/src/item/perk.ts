@@ -39,7 +39,3 @@ export function perkGrants(
 export function isShieldPerk(pack: ContentPack, perk: Perk): boolean {
     return (perkEffectOf(pack, perk.itemId)?.grants.shield ?? 0) > 0;
 }
-
-export function endShieldPerks(pack: ContentPack, base: Base): Base {
-    return { ...base, perks: base.perks.filter((perk) => !isShieldPerk(pack, perk)) };
-}

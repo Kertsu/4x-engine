@@ -677,8 +677,22 @@
     {
       "idx": 96,
       "version": "7",
-      "when": 1798067108501,
-      "tag": "20261223230508_transfers_on_time",
+      "when": 1798069183691,
+      "tag": "20261223233943_add_beginner_protection",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1798070603171,
+      "tag": "20261224000323_add_chat_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1798071733020,
+      "tag": "20261224002213_transfers_on_time",
       "breakpoints": true
     }
   ]

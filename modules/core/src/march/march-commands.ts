@@ -4,12 +4,12 @@ import { replaceMarch, type Base } from "../base/base.js";
 import { baseEffectPercent } from "../base/effects.js";
 import { grantsAt } from "../base/grants.js";
 import { baseModifiers } from "../base/modifiers.js";
+import { endShields } from "../base/shield.js";
 import { requireValidArmy } from "../combat/army.js";
 import { CombatErrors } from "../combat/combat-errors.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { GatherErrors, type NodeArrival } from "../gather/node.js";
-import { endShieldPerks } from "../item/perk.js";
 import { requireSameMap } from "../map/same-map.js";
 import { levelOf } from "../map/spawn.js";
 import { baseCentre, travelSeconds, type Tile } from "../map/tile.js";
@@ -79,7 +79,7 @@ export function spawnDestination(pack: ContentPack, march: { id: string; spawnId
 /**
  * Sends units from a settled base to attack another base, settled to `now`, like startMarch.
  * Travel is measured centre to centre. The caller records `attackOf` on the target. Attacking ends
- * the sender's own shield perks.
+ * the sender's own shields (see endShields).
  *
  * Throws `UNKNOWN_BASE` for the base itself, `DIFFERENT_MAP` for a target on another world's
  * map, `ALLIED_TARGET` when the caller says the two are allied now, `TARGET_SHIELDED` while the
@@ -96,7 +96,7 @@ export function startAttack(
 
     return launch(
         pack,
-        endShieldPerks(pack, base),
+        endShields(pack, base, now),
         destination,
         army,
         now,
@@ -143,8 +143,6 @@ export function requireOtherBase(attackerId: string, targetId: string): void {
         throw MarchErrors.UNKNOWN_BASE("a base can't attack itself");
     }
 }
-
-export { endShieldPerks as endAttackShield };
 
 /** What the defender records when `march` (just sent by `attacker`) is on its way. */
 export function attackOf(pack: ContentPack, attacker: Base, march: March): SoloBaseAttack {

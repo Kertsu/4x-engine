@@ -6,7 +6,7 @@ In `base.json`, set `scoutSpeed` to a positive number of tiles per hour if any s
 
 ## Dispatch and recall
 
-Scouts use their own slots, not march slots. No slots granted means `SCOUTING_NOT_ALLOWED` (403); a full allotment means `SCOUT_LIMIT_REACHED` (409). Dispatch pays the entire cost (`INSUFFICIENT_RESOURCES`, 409) and ends the sender's shield perks, but keeps shields from other sources.
+Scouts use their own slots, not march slots. No slots granted means `SCOUTING_NOT_ALLOWED` (403); a full allotment means `SCOUT_LIMIT_REACHED` (409). Dispatch pays the entire cost (`INSUFFICIENT_RESOURCES`, 409) and ends the sender's shield perks and [beginner protection](attacking-bases.md#beginner-protection), but keeps shields from other sources.
 
 A missing target or the sender itself is `UNKNOWN_BASE` (400), and a target on another [world's map](worlds.md#maps) is `DIFFERENT_MAP` (409), before any other check. An alliance-mate is `ALLIED_TARGET` (409), and a shielded target is `TARGET_SHIELDED` (409). The trip is centre to centre in a straight line. Each leg takes distance divided by the dispatch speed, rounded up to whole seconds, at least one second. The slot stays occupied until `returnsAt`, not just until arrival.
 

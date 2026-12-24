@@ -2,8 +2,8 @@ import type { Base } from "../base/base.js";
 import { baseTravelSpeed } from "../base/effects.js";
 import { grantsAt } from "../base/grants.js";
 import { deductResources } from "../base/inventory.js";
+import { endShields } from "../base/shield.js";
 import { ContentErrors, type ContentPack, type GrantSource } from "../content/content-pack.js";
-import { endShieldPerks } from "../item/perk.js";
 import { requireSameMap } from "../map/same-map.js";
 import { baseCentre, travelSecondsAtRate } from "../map/tile.js";
 import { addMilliseconds, addSeconds, SECONDS_PER_HOUR } from "../shared/time.js";
@@ -69,7 +69,7 @@ export function startScout(
     const arrivesAt = addSeconds(now, leg);
 
     return {
-        base: { ...endShieldPerks(pack, sender), resources },
+        base: { ...endShields(pack, sender, now), resources },
         scout: {
             id,
             senderBaseId: sender.id,
