@@ -1,5 +1,7 @@
 import {
     compareScheduledArrivals,
+    endOf,
+    latestDate,
     type ArrivalPlace,
     type Base,
     type BaseRepository,
@@ -42,18 +44,24 @@ export class CatchUpNeeded extends Error {
  * first arrival: whoever adds or applies one that involves it holds its lock, or adds it at a later
  * time than now (see docs/arrivals.md, "Clocks"). What was noted before the lock is asked again.
  *
+ * Work that locks several bases may act at the latest moment that one of them is saved up to, when
+ * a server whose clock is ahead saved it (see BaseCommandRunner). So from the locks on, a base is
+ * loaded as of that moment if it is later, also one that is only read.
+ *
  * A base loaded without its lock is checked before it is read, so an arrival applied meanwhile is
  * either found on the list or in what is read. Checked after, it could be in neither.
  */
 export class ArrivalGuard {
     /** By base: the first arrival involving it when it was last asked, or null for none. */
     private readonly first = new Map<string, ArrivalPlace | ListedArrival | null>();
+    /** The latest moment that a base locked by `lockByIds` is saved up to. */
+    private lockedTo: Date | null = null;
 
     constructor(
         private readonly kinds: ReadonlyArray<ArrivalKind>,
         /** Those of the unit of work, not guarded: the guard's own reads. */
         private readonly unguarded: Repositories,
-        /** Where a base the work loads stands: the end of now for a request, see endOf. */
+        /** Where a base the work loads stands at least: the end of now for a request, see endOf. */
         private readonly loadedAt: () => ArrivalPlace,
         /** Where a base the work saves stands: the end of the time it is settled to, as a rule. */
         private readonly savedAt: (base: Base) => ArrivalPlace = loadedAt
@@ -91,6 +99,13 @@ export class ArrivalGuard {
         }
     }
 
+    /** Where a base that is loaded now stands. */
+    private loadPlace(): ArrivalPlace {
+        const place = this.loadedAt();
+        const locked = this.lockedTo && endOf(this.lockedTo);
+        return locked && compareScheduledArrivals(locked, place) > 0 ? locked : place;
+    }
+
     /**
      * `repositories` with every base it loads and saves checked (see require). The rest are as
      * they are: locking a base without loading it, or adding a report, needs no check.
@@ -101,7 +116,7 @@ export class ArrivalGuard {
                 switch (key) {
                     case "findById":
                         return async (id: string) => {
-                            await this.require(id, this.loadedAt());
+                            await this.require(id, this.loadPlace());
                             return target.findById(id);
                         };
                     case "findByIdForUpdate":
@@ -109,7 +124,7 @@ export class ArrivalGuard {
                             const base = await target.findByIdForUpdate(id, includeEventWindows);
                             this.first.delete(id);
                             if (base) {
-                                await this.require(id, this.loadedAt());
+                                await this.require(id, this.loadPlace());
                             }
                             return base;
                         };
@@ -118,6 +133,9 @@ export class ArrivalGuard {
                             const settledTo = await target.lockByIds(ids, wait);
                             for (const id of ids) {
                                 this.first.delete(id);
+                            }
+                            for (const at of settledTo.values()) {
+                                this.lockedTo = latestDate(at, this.lockedTo ?? at);
                             }
                             return settledTo;
                         };

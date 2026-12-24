@@ -743,6 +743,13 @@
       "when": 1798098374173,
       "tag": "20261224074614_reinforcements_on_time",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1798099106720,
+      "tag": "20261224075826_attacks_on_time",
+      "breakpoints": true
     }
   ]
 }

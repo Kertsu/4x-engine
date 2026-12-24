@@ -114,12 +114,12 @@ type PrunePass = {
  * Responsible for deleting rows no settle or read can need again, keys of old actions, and
  * sessions past their time (see docs/content-pack/pruning.md). A spawn's rows on one world's map
  * are cut at spawnPruneBefore and a node's at nodePruneBefore, each limited to `margin` before now
- * and to the earliest arrival of any saved march there that has no result yet; an attack goes once
- * both sides have saved past it. Each step (one target on one map, or the attacks) runs alone (see
- * UnitOfWork.tryAlone), so no request is part-way through a read when rows it loads go: one that
- * loaded a march without a result, just before another saved it, finishes first. Requests wait
- * only for one short step, and a step that can't start within about a second is skipped. Safe to
- * run at any time and from several servers.
+ * and to the earliest arrival of any saved march there that has no result yet; a rally's attack
+ * goes once every side has saved past it. Each step (one target on one map, or the attacks) runs
+ * alone (see UnitOfWork.tryAlone), so no request is part-way through a read when rows it loads go:
+ * one that loaded a march without a result, just before another saved it, finishes first. Requests
+ * wait only for one short step, and a step that can't start within about a second is skipped. Safe
+ * to run at any time and from several servers.
  */
 export class PruneService {
     constructor(
@@ -149,7 +149,7 @@ export class PruneService {
             alliances.pruneRoleStints(allianceRewardCutoff(this.pack, this.clock.now()))
         );
 
-        // An attack stays until its defender and every attacker have saved their results.
+        // A rally's attack stays until its defender and every participant have saved their results.
         const baseAttacks = await this.runStep(pass, ({ attacks }) => attacks.prune(horizon));
         const reinforcements = await this.runStep(pass, (repositories) =>
             repositories.reinforcements.prune(horizon)

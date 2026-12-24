@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+    attackLandedAt,
     claimEventTier,
     emptyProgress,
     finalizesAt,
@@ -739,22 +740,19 @@ describe("combat facts", () => {
             ),
             window("all", "hunt", at(0), at(1000))
         );
-        const settled = (winner: "attacker" | "defender") =>
-            settle(hunt, sent, at(1000), {
-                attackResults: new Map([
-                    [
-                        "m1",
-                        {
-                            outcome: "fought",
-                            winner,
-                            rounds: 1,
-                            attackerLosses: {},
-                            defenderLosses: {},
-                            loot: {},
-                        },
-                    ],
-                ]),
-            }).events[0].points;
+        const settled = (winner: "attacker" | "defender") => {
+            const result = {
+                outcome: "fought" as const,
+                winner,
+                rounds: 1,
+                attackerLosses: {},
+                defenderLosses: {},
+                loot: {},
+            };
+            const arrived = settle(hunt, sent, sent.marches[0].arrivesAt);
+            const landed = attackLandedAt(hunt, arrived, "m1", { target: defender, result });
+            return settle(hunt, landed, at(1000)).events[0].points;
+        };
         expect(settled("attacker")).toBe(7);
         expect(settled("defender")).toBe(0);
     });

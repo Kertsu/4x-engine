@@ -442,14 +442,15 @@ it("applies an arrival of a host and a defender while the attacker recalls its m
     try {
         await database.transaction(async (holder) => {
             await holder.execute(`select pg_advisory_xact_lock(${GATE})`);
-            // It has removed the attack, and not yet written its own reinforcement.
+            // It has removed the attack, and not yet written its own reinforcement. It holds the
+            // defender too, so the arrival waits before it has locked anything it needs.
             started.push(attacker.recallMarch(marchId, behind));
             await expectSessions(database, "wait_event = 'advisory'", 1);
             started.push(host.save());
             await expectSessions(
                 database,
                 `wait_event_type = 'Lock' and wait_event <> 'advisory'
-                    and query like '%"base_attacks"%'`,
+                    and query like '%from "bases"%for update'`,
                 1
             );
         });

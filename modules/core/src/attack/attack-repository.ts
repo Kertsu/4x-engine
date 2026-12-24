@@ -1,17 +1,30 @@
 import type { AttackResult, IncomingAttack } from "./incoming-attack.js";
 
+/** An attack that a march makes alone, as it is taken off the target. */
+export type TakenAttack = {
+    attackerBaseId: string;
+    targetBaseId: string;
+    /** Null, unless a server from before attacks were on the list landed it itself. */
+    result: AttackResult | null;
+};
+
 /**
- * Attacks on bases, written once when a march is sent. The result is filled in once, by the
- * defender's first save past the landing. A solo recall removes its row; a recalled rally
- * retains its row until pruning, like a rally that landed.
+ * Attacks on bases, written once when a march is sent. A march's row goes when it lands, is ended
+ * or is recalled: its arrival is on the list for as long. A rally's result is filled in once, by
+ * the defender's first save past the landing, and its row stays until pruning, also when it was
+ * recalled.
  */
 export type AttackRepository = {
     add(defenderBaseId: string, attack: IncomingAttack): Promise<void>;
+    /** Removes a march's attack and returns it, or null if it is gone. Never a rally's. */
+    take(marchId: string): Promise<TakenAttack | null>;
     /**
-     * Removes a solo attack that hasn't landed. Returns false, and removes nothing, once the
-     * defender has saved its landing. Waits for a save of the defender that is storing it.
+     * The target of this march of the base while it attacks alone and hasn't landed; empty for any
+     * other id, which may be whatever a client sent. A march never changes its target.
      */
-    remove(marchId: string): Promise<boolean>;
+    targetIds(attackerBaseId: string, marchId: string): Promise<Array<string>>;
+    /** The allies whose troops are stationed at the attack's target when it lands. */
+    defendingAllyIds(marchId: string): Promise<Array<string>>;
     /**
      * Deletes attacks before `before` whose result the defender and every participant have saved
      * (or no longer keep), including the attack's rally and joins; returns the attack count.

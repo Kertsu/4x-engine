@@ -77,16 +77,17 @@ export class PgRallyRepository implements RallyRepository {
     async basesReplaying({ allianceId, baseIds, after }: MembershipChange): Promise<Array<string>> {
         const changing = sql`any(${sql.param([...baseIds])}::uuid[])`;
         const time = sql`${after.toISOString()}::timestamptz`;
-        // An attack has the id of its march, and a rally that of its leader's. An attacker's come
-        // from its marches, which are indexed by base; a joiner's march has an id that no rally and
-        // no attack has.
+        // A rally, its attack and its leader's march have one id. A leader's come from its marches,
+        // which are indexed by base; a joiner's march has an id of its own.
         const { rows } = await this.db.execute<{ id: string }>(sql`
             with affected as materialized (
                 select march_id as id from ${baseAttacks}
-                where defender_base_id = ${changing} and arrives_at > ${time}
+                where defender_base_id = ${changing} and rally_id is not null
+                    and arrives_at > ${time}
                 union
                 select id from ${marches}
-                where base_id = ${changing} and target_base_id is not null and arrives_at > ${time}
+                where base_id = ${changing} and target_base_id is not null and rally_id = id
+                    and arrives_at > ${time}
                 union
                 select id from ${rallies}
                 where alliance_id = ${allianceId}::uuid and arrives_at > ${time}

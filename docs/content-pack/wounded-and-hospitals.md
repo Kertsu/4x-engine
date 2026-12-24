@@ -7,7 +7,7 @@ Whenever the base loses units in a fight, `woundedPercent` % of each unit's loss
 Every fight counts, and the hospital is the base's own, read when the wounded reach it, with the levels and effects the base has at that moment:
 
 - A march's losses (against a spawn, a base or at a node, whether it attacked or held the node) come home with the survivors at `returnsAt`, and are admitted then.
-- A garrison's losses are admitted when the attack lands.
+- A garrison's losses are admitted when the attack lands, with the host's levels and effects at that moment, however late the landing is processed.
 - A [reinforcement](reinforcements.md)'s losses at its host come home with it and are admitted by the sender's hospital at `returnsAt`, even when it was wiped out.
 - A [rally](rallies.md) has separate losses and return times per owner. Each owner uses their own hospital capacity and wounded rate on return.
 

@@ -84,7 +84,7 @@ export function reinforcementSurvivors(row: Reinforcement): Army {
 
 /**
  * Whether the deployment is at its host for what lands there at `at`. One that arrives at that very
- * instant is, though its arrival may still be on the list: reinforcements come before attacks and
+ * instant is, though its arrival may still be on the list: reinforcements come before rallies and
  * scouts (see ARRIVAL_STAGES), which are still settled lazily.
  */
 function isAtHost({ arrivesAt, arrived, recall }: Reinforcement, at: Date): boolean {

@@ -1,4 +1,5 @@
 import { sameBase, type Allied } from "../alliance/alliance.js";
+import type { IncomingAttack } from "../attack/incoming-attack.js";
 import { getMarch, replaceMarch, type Base, type BuildJob } from "../base/base.js";
 import { advanceProduction } from "../base/economy.js";
 import { withSlotLevel } from "../building/building-slots.js";
@@ -54,7 +55,13 @@ export type SettleInputs = {
     /** What this base's deployments fought at their hosts, by deployment id; see settleWith. */
     reinforcementDefences?: ReadonlyMap<string, Array<ReinforcementDefence>>;
     scoutLandings?: Array<ScoutLanding>;
-    /** Results of this base's marches on other bases, by march id. */
+    /**
+     * The march ids of the attacks that land in this settle. A march's attack lands once, when its
+     * arrival is processed, so a settle leaves every other one alone, however late it is; those
+     * of rallies land in any settle past them.
+     */
+    landing?: ReadonlyArray<string>;
+    /** Results of this base's rally marches on other bases, by march id. */
     attackResults?: ReadonlyMap<string, MarchResult>;
     /** Every arrival, up to `now`, at the nodes this base's marches gather from. */
     nodeArrivals?: Array<NodeArrival>;
@@ -77,9 +84,10 @@ export type SettleInputs = {
  * results; the base's own ordinary marches are always included. Rally arrivals must be
  * supplied with their deployments and membership history in `rallies`.
  *
- * `attackResults` holds the results of this base's marches on other bases, by march id: they
- * depend on the target's state, so the caller works them out (see settleWith). A march on a
- * base without one stays unresolved; one whose return is due must have one.
+ * `attackResults` holds the results of this base's rally marches on other bases, by march id: they
+ * depend on the target's state, so the caller works them out (see settleWith). A march of its own
+ * gets its result when its arrival is processed (see attackLandedAt). A march on a base without
+ * a result stays unresolved; one whose return is due must have one.
  *
  * `reinforcementDefences` are the fights the base's own deployments took part in at their
  * hosts, by deployment id: like attack results, they depend on the host's state, so the caller
@@ -330,19 +338,12 @@ function marchCompletions(
             continue;
         }
 
-        if (hasArrived) {
-            if (march.spawnId !== null) {
-                due.push({
-                    at: march.arrivesAt,
-                    apply: (current) => marchArrives(pack, current, march.id, spawnRows, rallies),
-                });
-            } else if (attackResults.has(march.id)) {
-                const result = attackResults.get(march.id)!;
-                due.push({
-                    at: march.arrivesAt,
-                    apply: (current) => attackLanded(pack, current, march.id, result),
-                });
-            }
+        // A march on a base gets its result from its own arrival instead (see attackLandedAt).
+        if (hasArrived && march.spawnId !== null) {
+            due.push({
+                at: march.arrivesAt,
+                apply: (current) => marchArrives(pack, current, march.id, spawnRows, rallies),
+            });
         }
 
         if (!march.returned && march.returnsAt <= now) {
@@ -411,19 +412,29 @@ function rallyCompletions(
 }
 
 /**
- * Attacks on the base that land by `now`. They land after the base's own changes due at the
- * same moment, in arrival order (ties by march id), so every reader lands them in the same order.
- * The sort in dueCompletions is stable, so that order holds.
+ * Attacks on the base that land by `now`: those of rallies, and a march's when it is one of
+ * `landing`. They land after the base's own changes due at the same moment, in arrival order. At
+ * one moment rallies come first, since any settle to it lands them, and then marches by id. So
+ * every reader lands them in the same order. The sort in dueCompletions is stable, so that order
+ * holds.
  */
 function attackLandings(
     pack: ContentPack,
     base: Base,
     now: Date,
-    { allied = sameBase, rallies }: SettleInputs
+    { allied = sameBase, rallies, landing = [] }: SettleInputs
 ): Array<Completion> {
+    const lands = (attack: IncomingAttack) =>
+        "rallyId" in attack || landing.includes(attack.marchId);
+
     return base.incoming
-        .filter((attack) => !attack.result && attack.arrivesAt <= now)
-        .toSorted(compareArrivals)
+        .filter((attack) => !attack.result && attack.arrivesAt <= now && lands(attack))
+        .toSorted(
+            (left, right) =>
+                compareDates(left.arrivesAt, right.arrivesAt) ||
+                Number("rallyId" in right) - Number("rallyId" in left) ||
+                compareArrivals(left, right)
+        )
         .map((attack) => ({
             at: attack.arrivesAt,
             apply: (current) => attackLands(pack, current, attack.marchId, allied, rallies),

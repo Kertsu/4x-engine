@@ -1,13 +1,18 @@
 import type {
+    HostFights,
     RecalledReinforcement,
     Reinforcement,
     ReinforcementRepository,
 } from "@4x-engine/core";
-import { and, eq, exists, gt, gte, inArray, isNull, lt, not, or } from "drizzle-orm";
+import { and, eq, exists, gt, gte, inArray, isNull, lt, not, or, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
-import { fromReinforcementRow, toStoredDefences } from "../mapper/reinforcement-mapper.js";
-import { bases, reinforcements } from "../schema.js";
+import {
+    fromReinforcementRow,
+    fromStoredDefences,
+    toStoredDefences,
+} from "../mapper/reinforcement-mapper.js";
+import { arrivalBases, baseAttacks, bases, reinforcements } from "../schema.js";
 
 /**
  * The rows a base's settle needs: its own until it has saved their return, and those it hosts
@@ -76,6 +81,55 @@ export class PgReinforcementRepository implements ReinforcementRepository {
                 )
             );
         return rows.map(fromReinforcementRow);
+    }
+
+    async fightsOf(ids: Array<string>): Promise<ReadonlyMap<string, HostFights>> {
+        // One statement, so that both come from one moment.
+        const rows = await this.db
+            .select({
+                id: reinforcements.id,
+                defences: reinforcements.defences,
+                unsavedAt: sql<Array<string>>`array(
+                    select to_json(${baseAttacks.arrivesAt}) #>> '{}' from ${baseAttacks}
+                    where ${baseAttacks.defenderBaseId} = ${reinforcements.hostBaseId}
+                    and ${baseAttacks.rallyId} is not null and ${baseAttacks.result} is null
+                )`,
+            })
+            .from(reinforcements)
+            .where(inArray(reinforcements.id, ids));
+        return new Map(
+            rows.map(({ id, defences, unsavedAt }) => [
+                id,
+                {
+                    defences: fromStoredDefences(defences),
+                    unsavedAt: unsavedAt.map((at) => new Date(at)),
+                },
+            ])
+        );
+    }
+
+    async hostsOf(senderBaseIds: ReadonlyArray<string>): Promise<Array<string>> {
+        const earlierAtHost = this.db
+            .select({ id: arrivalBases.arrivalId })
+            .from(arrivalBases)
+            .where(
+                and(
+                    eq(arrivalBases.baseId, reinforcements.hostBaseId),
+                    lt(arrivalBases.dueAt, reinforcements.recalledAt)
+                )
+            );
+        const rows = await this.db
+            .select({ id: reinforcements.hostBaseId })
+            .from(reinforcements)
+            .where(
+                and(
+                    inArray(reinforcements.senderBaseId, [...senderBaseIds]),
+                    reinforcements.arrived,
+                    not(reinforcements.returned),
+                    or(isNull(reinforcements.recalledAt), exists(earlierAtHost))
+                )
+            );
+        return [...new Set(rows.map(({ id }) => id))];
     }
 
     async arrive(id: string): Promise<void> {
