@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
     foundBase,
+    landReinforcement,
     parseContentPack,
     recallReinforcement,
     reinforcementStatusAt,
@@ -144,13 +145,15 @@ it.each([
 ])(
     "recalls a $status reinforcement and credits its owner once",
     ({ recallAt, returnsAt, status }) => {
-        const { base: sent, reinforcement: row } = startReinforcement(
+        const { base: sent, reinforcement } = startReinforcement(
             pack,
             sender,
             { id: "march", host, allied: true },
             army,
             at(0)
         );
+        const row =
+            status === "stationed" ? landReinforcement(reinforcement, () => true) : reinforcement;
         expect(reinforcementStatusAt(row, at(recallAt))).toBe(status);
         expect(settle(pack, sent, at(recallAt)).units).toEqual({ "unit-a": 20 });
 
@@ -186,3 +189,54 @@ it.each([
         ).toEqual({ "unit-a": 20 });
     }
 );
+
+describe("landing", () => {
+    const { reinforcement: row } = startReinforcement(
+        pack,
+        sender,
+        { id: "march", host, allied: true },
+        army,
+        at(0)
+    );
+
+    it("stations the troops, or turns them back when the two aren't allied at that instant", () => {
+        const asked: Array<unknown> = [];
+        const landed = landReinforcement(row, (...pair) => {
+            asked.push(pair);
+            return true;
+        });
+        expect(landed).toEqual({ ...row, arrived: true });
+        expect(asked).toEqual([[sender.id, host.id, at(60)]]);
+
+        expect(landReinforcement(row, () => false).recall).toEqual({
+            at: at(60),
+            returnsAt: at(120),
+        });
+    });
+
+    it.each([
+        { recalledAt: 59, arrived: false },
+        { recalledAt: 60, arrived: true },
+        { recalledAt: 61, arrived: true },
+    ])(
+        "leaves troops called back after $recalledAt of 60 seconds so",
+        ({ recalledAt, arrived }) => {
+            const { recall } = recallReinforcement(row, at(recalledAt));
+
+            expect(landReinforcement({ ...row, recall }, () => false)).toEqual({
+                ...row,
+                arrived,
+                recall,
+            });
+        }
+    );
+
+    it("turns troops that a clock ahead stationed no earlier than they arrived", () => {
+        const stationed = landReinforcement(row, () => true);
+
+        expect(recallReinforcement(stationed, at(58)).recall).toEqual({
+            at: at(60),
+            returnsAt: at(120),
+        });
+    });
+});

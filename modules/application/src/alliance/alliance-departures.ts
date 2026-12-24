@@ -1,7 +1,8 @@
-import { recallReinforcement, RetryWork, type Alliance, type Repositories } from "@4x-engine/core";
+import { RetryWork, type Alliance, type Repositories } from "@4x-engine/core";
 
 import type { PublishingRepositories } from "../domain-event/domain-event-bus.js";
 import { membershipRallyBaseIds } from "../rally/rally-locks.js";
+import { turnHome } from "../reinforcement/reinforcement-recall.js";
 
 /**
  * Members leaving a locked alliance, as a leave, a kick or a disband removes them: the alliance as
@@ -80,7 +81,7 @@ export async function completeDeparture(
     }
 
     for (const row of active) {
-        await reinforcements.recall(recallReinforcement(row, now));
+        await turnHome(repositories, row, now);
     }
     if (remaining) {
         await alliances.update(remaining, now);

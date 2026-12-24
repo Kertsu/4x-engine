@@ -1,3 +1,4 @@
+import type { Allied } from "../alliance/alliance.js";
 import type { Base } from "../base/base.js";
 import { grantsAt } from "../base/grants.js";
 import { baseModifiers } from "../base/modifiers.js";
@@ -59,6 +60,7 @@ export function startReinforcement(
         modifiers: baseModifiers(pack, sender, now),
         startedAt: now,
         arrivesAt: addSeconds(now, leg),
+        arrived: false,
         recall: null,
         returned: false,
         defences: [],
@@ -70,12 +72,35 @@ export function startReinforcement(
     };
 }
 
-/** Turns the deployment home. Throws `REINFORCEMENT_NOT_RECALLABLE` unless due at the host or there. */
+/**
+ * What becomes of a deployment when its arrival is due: it is stationed if its two bases are
+ * allied at `arrivesAt`, and turns back there otherwise. Nothing else decides it: its room in the
+ * garrison was taken when it was sent, and a grant that shrank since evicts nobody. One that was
+ * called back already stays so.
+ */
+export function landReinforcement(row: Reinforcement, allied: Allied): Reinforcement {
+    if (row.recall) {
+        return { ...row, arrived: row.recall.at >= row.arrivesAt };
+    }
+
+    return allied(row.senderBaseId, row.hostBaseId, row.arrivesAt)
+        ? { ...row, arrived: true }
+        : recallReinforcement(row, row.arrivesAt);
+}
+
+/**
+ * Turns the deployment home. Throws `REINFORCEMENT_NOT_RECALLABLE` unless due at the host or there.
+ *
+ * One whose arrival is saved turns no earlier than `arrivesAt`: a server whose clock is ahead may
+ * have saved it a little before `now`, and both bases stand past it.
+ */
 export function recallReinforcement(row: Reinforcement, now: Date): RecalledReinforcement {
     if (row.recall || now < row.startedAt) {
         throw ReinforcementErrors.REINFORCEMENT_NOT_RECALLABLE();
     }
 
-    const travelledMs = Math.min(now.getTime(), row.arrivesAt.getTime()) - row.startedAt.getTime();
-    return { ...row, recall: { at: now, returnsAt: addMilliseconds(now, travelledMs) } };
+    const at = row.arrived && now < row.arrivesAt ? row.arrivesAt : now;
+    const arrived = row.arrivesAt <= at;
+    const travelledMs = (arrived ? row.arrivesAt : at).getTime() - row.startedAt.getTime();
+    return { ...row, arrived, recall: { at, returnsAt: addMilliseconds(at, travelledMs) } };
 }

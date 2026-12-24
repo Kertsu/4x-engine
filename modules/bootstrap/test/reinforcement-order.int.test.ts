@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-import { addSeconds, type Reinforcement } from "@4x-engine/core";
+import { addSeconds, reinforcementArrival, type Reinforcement } from "@4x-engine/core";
 import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -116,6 +116,7 @@ const fought = (id: string, sender: Player, host: Player, startedAt = start): Re
     modifiers: [],
     startedAt,
     arrivesAt: addSeconds(start, 60),
+    arrived: true,
     recall: { at: addSeconds(start, RECALLED), returnsAt: addSeconds(start, HOME) },
     returned: false,
     defences: [
@@ -320,13 +321,26 @@ const arrive = (...bases: Array<Player>) =>
         )
     );
 
+/** Troops of the first that reach the second now: a real arrival, which writes a row of its own. */
+const reach = (sender: Player, host: Player) =>
+    unitOfWork.run(async ({ arrivals, bases, reinforcements }) => {
+        const between = "88888888-8888-4888-8888-888888888888";
+        const row = { ...fought(between, sender, host), arrivesAt: now, arrived: false };
+        const sent = { ...row, recall: null, defences: [] };
+        await bases.lockByIds([sender.id, host.id]);
+        await reinforcements.insert(sent);
+        await arrivals.add(reinforcementArrival(sent));
+    });
+
 it.each([
-    ["two hosts while the sender", twoHosts],
-    ["two senders while the host", twoSenders],
-])("applies an arrival of %s they share saves", async (_name, found) => {
+    ["an arrival of two hosts while the sender", twoHosts, arrive],
+    ["an arrival of two senders while the host", twoSenders, arrive],
+    ["troops from one host to another while the sender", twoHosts, reach],
+    ["troops from one sender to another while the host", twoSenders, reach],
+])("applies %s they share saves", async (_name, found, add) => {
     const { first, second, shared } = await found();
     now = addSeconds(start, HOME + 2);
-    const arrival = await arrive(first, second);
+    await add(first, second);
     // For a server whose clock is behind, the arrival isn't due yet: the shared base doesn't wait
     // for it.
     const behind = await createApp({
@@ -346,7 +360,7 @@ it.each([
     );
 
     expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
-    expect(kind.applied).toEqual([arrival]);
+    expect(await database.select().from(schema.arrivals)).toEqual([]);
     expect(await returnedCount()).toBe(2);
 });
 

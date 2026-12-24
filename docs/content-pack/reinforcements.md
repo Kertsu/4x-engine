@@ -6,13 +6,31 @@ The host's `garrisonCapacity` sums like `marchSize`. It counts allied troops tra
 
 Either base can recall the deployment. Travelling troops turn back and take as long to return as they have walked; stationed troops walk home for one full leg. When a base leaves an alliance, is kicked, or the alliance disbands, every deployment sent by or to a departing base is recalled in the same change, as if its sender had called it back then. Recall immediately frees the host's capacity and the sender–host pair. The sender's slot and troops are available again at `returnsAt`.
 
-The deployment keeps the original army, send-time modifiers and arrival time; recall adds its own turnaround and return times. Stationing and returning are derived from these times. Nothing ticks.
+The deployment keeps the original army, send-time modifiers and arrival time; recall adds its own turnaround and return times, from which the way home is derived. Nothing ticks.
 
-Sending and manual recall lock the sender and host in id order before settling either base. The send checks the pair, march slots and host capacity under those locks. Membership changes take the same base locks for every deployment they recall.
+Sending and manual recall lock the sender and host in id order before settling either base. The send checks the pair, march slots and host capacity under those locks, and adds the deployment and its arrival on the [list of arrivals](../arrivals.md) in one transaction. Membership changes take the same base locks for every deployment they recall.
+
+## Arriving
+
+Reaching the host is an [arrival](../arrivals.md): it is processed once, at `arrivesAt`, whether anyone reads the bases or not. Both bases are settled to that moment, and one transaction saves them, notes that the troops have arrived (`stationed` from then on) and takes the arrival off the list. However late that runs, it counts from `arrivesAt`, and a request that needs either base processes it first. No report is filed.
+
+The troops are stationed if the two bases are in the same alliance at `arrivesAt`, and turn back there otherwise, one full leg. Nothing else can turn them back: their room in the garrison was taken when they were sent, so they are stationed also when a grant has shrunk since.
+
+- **Called back on the way**, by either side or because their alliance ends, the troops never arrive: that takes the arrival off the list. The end of their alliance also takes off one that is overdue and not processed yet, for example because it keeps failing: the troops count as stationed from `arrivesAt` until then. A recall processes an overdue one first, like any request, and gets `503 ARRIVAL_PENDING` while it keeps failing.
+- **Called back at `arrivesAt` itself**, they arrive first and then walk home for a full leg. A server whose clock is behind can call back troops that another one has stationed already: they turn at `arrivesAt`, not before. If a fight of theirs is saved already, they turn when it ended, and keep its losses.
+- **At the same instant as an attack** they arrive first and fight in it, as all others who arrive then do.
+
+### When an arrival fails
+
+An arrival that keeps failing, or that an operator cancels, [ends safely](../arrivals.md#failures): the troops turn back at `arrivesAt`, without losses, and are home one leg later. They take no part in an attack that lands at that instant, unless its fight was saved before, with another arrival of the same instant. If that saved the attacker or another ally but not the host, the two sides differ until [#244](https://github.com/Kertsu/4x-engine/issues/244): the host's fight is without them. Both bases get a `reinforcement.returned` report dated `arrivesAt` with `{ reinforcementId, senderBaseId, hostBaseId, units }`.
+
+### Deploying and going back
+
+Servers from before reinforcements arrived on time can run beside newer ones: they can't send any (the player gets a 500 and keeps the troops), they answer `503 ARRIVAL_PENDING` for the two bases from `arrivesAt` until a newer server has processed the arrival, and they can call troops back. The migration that brings this in refuses to run while troops are on their way to a host, because nothing would process their arrival; stationed and returning ones can stay. So let no more be sent (a pack with `garrisonCapacity` 0 in `base.json` and no other source of it), wait as long as the longest walk, and deploy. Before going back to such a version, do the same and wait until `GET /admin/arrivals` lists no `reinforcement`. It can't send any either.
 
 ## Defending
 
-When an attack or [rally](rallies.md) lands on the host, every deployment stationed there (arrived by `arrivesAt` and not recalled by then) defends with the host's garrison, after the host's own changes due at that moment. Each `(baseId, unitId)` is its own stack (see [Combat](combat.md)): an ally fights with its survivors and the `defending` and `always` modifiers fixed when it was sent, plus the host's `garrisoning` modifiers read at the landing. Travelling troops, troops recalled at or before the landing, and ally `garrisoning` modifiers take no part. Plunder is taken from the host only, as before.
+When an attack or [rally](rallies.md) lands on the host, every deployment stationed there (arrived by then, also at that very instant, and not recalled by then) defends with the host's garrison, after the host's own changes due at that moment. Each `(baseId, unitId)` is its own stack (see [Combat](combat.md)): an ally fights with its survivors and the `defending` and `always` modifiers fixed when it was sent, plus the host's `garrisoning` modifiers read at the landing. Travelling troops, troops recalled at or before the landing, and ally `garrisoning` modifiers take no part. Plunder is taken from the host only, as before.
 
 Each fight adds that ally's losses to the deployment; the survivors keep defending the next one. A fight that kills every unit ends the deployment: it walks home empty from the landing, one full leg, and can no longer be recalled (`REINFORCEMENT_NOT_RECALLABLE`). Its losses come home with it: at `returnsAt` the survivors rejoin the sender and the sender's own hospital admits the wounded among every unit lost (see [Wounded and hospitals](wounded-and-hospitals.md)); the rest die.
 
@@ -24,6 +42,6 @@ The host's `base.attacked` report adds `allyLosses: { baseId: { unitId: count } 
 
 ### Lazy, deterministic resolution
 
-The host's settle lands each attack and records each ally's fight on the deployment (`defences`); its saves store them. The sender's state depends on those fights, so settling the sender reads them as attackers read their results (see [Attacking bases](attacking-bases.md#lazy-deterministic-resolution)): if the host is saved past the moment needed, its stored fights are used; if not, the host is replayed to that moment without saving. The host's replay needs nothing from its allies, since each deployment carries its army, modifiers and times, fixed at send and recall.
+The host's settle lands each attack and records each ally's fight on the deployment (`defences`); its saves store them. The sender's state depends on those fights, so settling the sender reads them as attackers read their results (see [Attacking bases](attacking-bases.md#lazy-deterministic-resolution)): if the host is saved past the moment needed, its stored fights are used; if not, the host is replayed to that moment without saving. The host's replay needs nothing from its allies, since each deployment carries its army, modifiers and times, fixed at send, arrival and recall. Whichever host is replayed is [caught up](../arrivals.md#catch-up) first, so all troops that have reached it are in what is read.
 
 When a base is replayed only for what it has at a moment (its returns), a deployment's fights matter only through its return: a fight that wipes it out sends it home a full leg later, so only fights a leg or more before that moment are needed. A leg takes time, so that replay of the host is strictly earlier, and so is every nested one: the recursion always goes back in time and ends, even for two bases reinforcing each other while both are attacked. Only the first read, for everything up to now, replays a host to now itself.
