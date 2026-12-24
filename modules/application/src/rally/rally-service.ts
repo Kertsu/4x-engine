@@ -4,9 +4,8 @@ import {
     CommonErrors,
     getMarch,
     joinRally,
+    launchArrival,
     rallyChangeTime,
-    rallyMemberships,
-    rallyParticipantsAt,
     recallRally,
     requireRallyStart,
     startBaseRally,
@@ -22,7 +21,7 @@ import {
 
 import type { ActionRepositories, PlayerActions } from "../action/player-actions.js";
 import type { BaseCommandRunner } from "../base/base-commands.js";
-import { requireOwnedBase, settleBase, settleSourcesOf } from "../base/base-settlement.js";
+import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import type { BaseView } from "../base/base-view.js";
 import { getBaseAttackTarget } from "../march/base-attack-target.js";
 import { publishMarchDispatched } from "../march/march-dispatched.js";
@@ -31,7 +30,8 @@ import { publishRallyRecalled } from "./rally-recalled.js";
 import { toRallyViews, type RallyView } from "./rally-view.js";
 
 /**
- * Rally writes lock the alliance and the bases that replay its roster or landing.
+ * Rally writes lock the alliance and every base in the rally, with its target: its launch, which a
+ * start adds to the scheduled list, lists them, and its landing is worked out for them.
  * Two joiners cannot both reserve the last space.
  * Every operation throws `NOT_FOUND` for an unowned base or unknown rally.
  * Starting and joining publish `march.dispatched` for the march they send, and a leader's recall
@@ -53,11 +53,14 @@ export class RallyService {
             const allianceId = await repositories.alliances.allianceOf(baseId);
             const rallies = allianceId ? await repositories.rallies.outbound(allianceId, now) : [];
 
-            return { rallies: await toRallyViews(repositories, rallies, now) };
+            return { rallies: toRallyViews(rallies, now) };
         });
     }
 
-    /** Starts a rally and records its landing. Throws what the spawn or base rally start throws. */
+    /**
+     * Starts a rally and records its launch and its landing. Throws what the spawn or base rally
+     * start throws.
+     */
     start(
         accountId: string,
         baseId: string,
@@ -82,6 +85,7 @@ export class RallyService {
         now: Date
     ): Promise<Base> {
         const id = randomUUID();
+        const launchId = randomUUID();
         if ("baseId" in target) {
             requireRallyStart(this.pack, allianceId, target.waitSeconds);
             const defender = await getBaseAttackTarget(
@@ -94,20 +98,29 @@ export class RallyService {
             const started = startBaseRally(
                 this.pack,
                 base,
-                { id, waitSeconds: target.waitSeconds, ...defender },
+                { id, launchId, waitSeconds: target.waitSeconds, ...defender },
                 army,
                 allianceId,
                 now
             );
             await repositories.rallies.insert(started.rally);
             await repositories.attacks.add(target.baseId, started.attack);
+            await repositories.arrivals.add(launchArrival(started.rally));
             publishMarchDispatched(repositories.domainEvents, base.id, getMarch(started.base, id));
             return started.base;
         }
 
-        const started = startSpawnRally(this.pack, base, { ...target, id }, army, allianceId, now);
+        const started = startSpawnRally(
+            this.pack,
+            base,
+            { ...target, id, launchId },
+            army,
+            allianceId,
+            now
+        );
         await repositories.rallies.insert(started.rally);
         await repositories.spawns.addArrival(started.arrival);
+        await repositories.arrivals.add(launchArrival(started.rally));
         publishMarchDispatched(repositories.domainEvents, base.id, getMarch(started.base, id));
         return started.base;
     }
@@ -121,11 +134,13 @@ export class RallyService {
             async (base, rally, { now, settledTo, repositories }) => {
                 const allianceId = await repositories.alliances.allianceOf(baseId);
                 const marchId = randomUUID();
-                const gathered = rallyParticipantsAt(rally, [], now);
-                const at = rallyChangeTime(rally, gathered, settledTo, now);
+                const at = rallyChangeTime(rally, settledTo, now);
                 const joined = joinRally(this.pack, base, rally, marchId, army, allianceId, at);
 
                 await repositories.rallies.addJoin(rally.id, joined.join);
+                if (!(await repositories.arrivals.addBase(rally.launchId, baseId))) {
+                    throw new Error(`the launch of rally ${rally.id} is gone`);
+                }
                 publishMarchDispatched(
                     repositories.domainEvents,
                     baseId,
@@ -143,16 +158,22 @@ export class RallyService {
             baseId,
             rallyId,
             async (base, rally, { now, settledTo, repositories }) => {
-                const memberships = await rallyMemberships(settleSourcesOf(repositories), [rally]);
-                const landing = rallyParticipantsAt(rally, memberships, rally.arrivesAt);
-                const at = rallyChangeTime(rally, landing, settledTo, now);
-                recallRally(rally, baseId, memberships, at);
+                const { arrivals, rallies } = repositories;
+                const { launchId, leader, roster } = rally;
+                const at = rallyChangeTime(rally, settledTo, now);
+                recallRally(rally, baseId, at);
 
-                await repositories.rallies.recall(rally.id, baseId, now);
-                if (rally.leader.baseId === baseId) {
+                await rallies.recall(rally.id, baseId, at);
+                if (!roster) {
+                    // Called off before the launch, or without this base.
+                    await (leader.baseId === baseId
+                        ? arrivals.remove(launchId)
+                        : arrivals.removeBase(launchId, baseId));
+                }
+                if (leader.baseId === baseId) {
                     publishRallyRecalled(repositories.domainEvents, rally);
                 }
-                return settleBase(this.pack, repositories, base, now);
+                return settleBase(this.pack, repositories, base, at);
             }
         );
     }

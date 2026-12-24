@@ -1,5 +1,5 @@
 import type { MembershipChange, Rally, RallyDeployment, RallyRepository } from "@4x-engine/core";
-import { and, asc, eq, gt, inArray, isNull, min, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { baseAttacks, marches, rallies, rallyJoins } from "../schema.js";
@@ -9,7 +9,7 @@ type RallyRow = typeof rallies.$inferSelect;
 export class PgRallyRepository implements RallyRepository {
     constructor(private readonly db: Executor) {}
 
-    async insert(rally: Omit<Rally, "joins">): Promise<void> {
+    async insert(rally: Omit<Rally, "joins" | "roster">): Promise<void> {
         const { leader, ...details } = rally;
         await this.db.insert(rallies).values({
             ...details,
@@ -29,6 +29,7 @@ export class PgRallyRepository implements RallyRepository {
             reachesLeaderAt: join.reachesLeaderAt,
             recalledAt: join.recalledAt,
             deployment: snapshotOf(join),
+            launched: false,
         });
     }
 
@@ -58,11 +59,44 @@ export class PgRallyRepository implements RallyRepository {
         }
     }
 
+    async launch(rallyId: string, roster: ReadonlyArray<string>): Promise<void> {
+        await this.db
+            .update(rallies)
+            .set({ launched: roster.length > 0 })
+            .where(eq(rallies.id, rallyId));
+        // The leader has no join of its own.
+        if (roster.length > 1) {
+            await this.db
+                .update(rallyJoins)
+                .set({ launched: true })
+                .where(
+                    and(eq(rallyJoins.rallyId, rallyId), inArray(rallyJoins.baseId, [...roster]))
+                );
+        }
+    }
+
     async findByIds(ids: Array<string>): Promise<Array<Rally>> {
         if (ids.length === 0) {
             return [];
         }
         return this.withJoins(await this.db.select().from(rallies).where(inArray(rallies.id, ids)));
+    }
+
+    async findDecided(ids: Array<string>): Promise<Array<Rally>> {
+        if (ids.length === 0) {
+            return [];
+        }
+        return this.withJoins(
+            await this.db
+                .select()
+                .from(rallies)
+                .where(
+                    and(
+                        inArray(rallies.id, ids),
+                        or(isNotNull(rallies.launched), isNotNull(rallies.recalledAt))
+                    )
+                )
+        );
     }
 
     async outbound(allianceId: string, now: Date): Promise<Array<Rally>> {
@@ -80,37 +114,37 @@ export class PgRallyRepository implements RallyRepository {
         // A rally, its attack and its leader's march have one id. A leader's come from its marches,
         // which are indexed by base; a joiner's march has an id of its own.
         const { rows } = await this.db.execute<{ id: string }>(sql`
-            with affected as materialized (
-                select march_id as id from ${baseAttacks}
-                where defender_base_id = ${changing} and rally_id is not null
-                    and arrives_at > ${time}
-                union
-                select id from ${marches}
-                where base_id = ${changing} and target_base_id is not null and rally_id = id
-                    and arrives_at > ${time}
-                union
-                select id from ${rallies}
+            with landing as materialized (
+                select ${rallies}.id, leader_base_id, defender_base_id from ${rallies}
+                join ${baseAttacks} on march_id = ${rallies}.id
+                where launched and ${rallies}.id in (
+                    select march_id from ${baseAttacks}
+                    where defender_base_id = ${changing} and rally_id is not null
+                        and arrives_at > ${time}
+                    union
+                    select id from ${marches}
+                    where base_id = ${changing} and target_base_id is not null and rally_id = id
+                        and arrives_at > ${time}
+                )
+            )
+            select leader_base_id as id from landing
+            union
+            select defender_base_id from landing
+            union
+            select base_id from ${rallyJoins} join landing on rally_id = landing.id where launched
+            union
+            select changed.id from unnest(${sql.param([...baseIds])}::uuid[]) as changed(id)
+            where exists (
+                select from ${rallies}
                 where alliance_id = ${allianceId}::uuid and arrives_at > ${time}
-                    and launch_at > ${time}
-                    and (leader_base_id = ${changing} or exists (
+                    and launched is not null and launch_at > ${time}
+                    and (leader_base_id = changed.id or exists (
                         select from ${rallyJoins}
-                        where rally_id = ${rallies}.id and base_id = ${changing}
+                        where rally_id = ${rallies}.id and base_id = changed.id
                     ))
             )
-            select attacker_base_id as id from ${baseAttacks} join affected on march_id = affected.id
-            union
-            select defender_base_id from ${baseAttacks} join affected on march_id = affected.id
-            union
-            select leader_base_id from ${rallies} join affected using (id)
-            union
-            select base_id from ${rallyJoins} join affected on rally_id = affected.id
         `);
         return rows.map(({ id }) => id);
-    }
-
-    async earliestLaunch(): Promise<Date | null> {
-        const [row] = await this.db.select({ earliest: min(rallies.launchAt) }).from(rallies);
-        return row.earliest;
     }
 
     private async withJoins(rows: Array<RallyRow>): Promise<Array<Rally>> {
@@ -128,26 +162,48 @@ export class PgRallyRepository implements RallyRepository {
             )
             .orderBy(asc(rallyJoins.startedAt), asc(rallyJoins.marchId));
         const joinsByRally = new Map<string, Array<RallyDeployment>>();
-        for (const { rallyId, deployment, ...join } of joins) {
+        const joinersOut = new Map<string, Array<string>>();
+        for (const { rallyId, deployment, launched, ...join } of joins) {
             const group = joinsByRally.get(rallyId) ?? [];
             group.push({ ...deployment, ...join, loadPercent: deployment.loadPercent ?? 0 });
             joinsByRally.set(rallyId, group);
+            if (launched) {
+                joinersOut.set(rallyId, [...(joinersOut.get(rallyId) ?? []), join.baseId]);
+            }
         }
+        const rosterOf = ({ id, launched, leaderBaseId }: RallyRow) => {
+            if (launched === null) {
+                return null;
+            }
+            return launched ? [leaderBaseId, ...(joinersOut.get(id) ?? [])] : [];
+        };
 
-        return rows.map(({ id, leaderBaseId, leader, startedAt, recalledAt, ...details }) => ({
-            ...details,
-            id,
-            leader: {
-                ...leader,
-                loadPercent: leader.loadPercent ?? 0,
-                baseId: leaderBaseId,
-                marchId: id,
+        return rows.map((row) => {
+            const {
+                id,
+                leaderBaseId,
+                leader,
                 startedAt,
-                reachesLeaderAt: startedAt,
                 recalledAt,
-            },
-            joins: joinsByRally.get(id) ?? [],
-        }));
+                launched: _launched,
+                ...details
+            } = row;
+            return {
+                ...details,
+                id,
+                leader: {
+                    ...leader,
+                    loadPercent: leader.loadPercent ?? 0,
+                    baseId: leaderBaseId,
+                    marchId: id,
+                    startedAt,
+                    reachesLeaderAt: startedAt,
+                    recalledAt,
+                },
+                joins: joinsByRally.get(id) ?? [],
+                roster: rosterOf(row),
+            };
+        });
     }
 }
 

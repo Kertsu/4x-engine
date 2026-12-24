@@ -22,6 +22,7 @@ import {
     type SettleSources,
 } from "../src/index.js";
 import { landAttacks } from "./attack-landings.js";
+import { launched } from "./launched-rally.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
 const load = (file: string) => JSON.parse(readFileSync(new URL(file, dir), "utf8"));
@@ -391,12 +392,12 @@ function rallyOn(targetId: string, leaderId: string, army: Army, seconds: number
     const { rally, attack: landing } = startBaseRally(
         pack,
         leader,
-        { id: `rally of ${leaderId}`, target: get(targetId)!, waitSeconds: 60 },
+        { id: `rally of ${leaderId}`, launchId: "launch", target: get(targetId)!, waitSeconds: 60 },
         army,
         leaderId,
         at(seconds)
     );
-    rallies.set(rally.id, { ...rally, joins: [] });
+    rallies.set(rally.id, launched(rally, stints));
     const target = world.get(targetId)!;
     world.set(targetId, { ...target, incoming: [...target.incoming, landing] });
     return rally.arrivesAt;

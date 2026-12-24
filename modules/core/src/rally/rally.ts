@@ -2,7 +2,8 @@ import { allianceAt, type Membership } from "../alliance/alliance.js";
 import type { Army, CombatModifier } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { baseCentre, travelSeconds, type Tile } from "../map/tile.js";
-import { addMilliseconds, addSeconds } from "../shared/time.js";
+import type { March } from "../march/march.js";
+import { addMilliseconds, addSeconds, latestDate } from "../shared/time.js";
 
 export type RallyDeployment = {
     baseId: string;
@@ -28,6 +29,8 @@ export function rallyTargetCentre(pack: ContentPack, target: RallyTarget): Tile 
 /** The leader's recall is the whole rally's recall; each join can also turn back independently. */
 export type Rally = {
     id: string;
+    /** The id of its launch on the scheduled list (see launchArrival). */
+    launchId: string;
     /** The world whose map the rally walks on: its leader's when it started, for good. */
     worldId: string;
     allianceId: string;
@@ -37,12 +40,17 @@ export type Rally = {
     capacity: number | null;
     leader: RallyDeployment;
     joins: Array<RallyDeployment>;
+    /**
+     * The bases that set out, the leader's among them, as the launch saved them once: nothing
+     * changes them any more, and the landing reads nothing else. Empty when the rally was
+     * cancelled, as its leader had left the alliance. Null until the launch is processed, and for
+     * good when the leader called the rally off before.
+     */
+    roster: ReadonlyArray<string> | null;
 };
 
-export type RallyReplays = {
-    byId: ReadonlyMap<string, Rally>;
-    memberships: Array<Membership>;
-};
+/** The rallies that a settle or a spawn's replay reads, by id. */
+export type RallyReplays = ReadonlyMap<string, Rally>;
 
 export type RallyStatus = {
     rallyId: string;
@@ -53,23 +61,22 @@ export type RallyStatus = {
     participantBaseIds: Array<string>;
 };
 
-/** The public roster while gathering or marching, with no troop details. */
-export function rallyStatusAt(
-    rally: Rally,
-    memberships: Array<Membership>,
-    at: Date
-): RallyStatus | undefined {
+/**
+ * The public roster while gathering or marching, with no troop details. A rally gathers until its
+ * launch is processed, which may be a moment after `launchAt`.
+ */
+export function rallyStatusAt(rally: Rally, at: Date): RallyStatus | undefined {
     if (rally.arrivesAt <= at) {
         return undefined;
     }
-    const participants = rallyParticipantsAt(rally, memberships, at);
+    const participants = rallyParticipantsAt(rally, at);
     if (participants.length === 0) {
         return undefined;
     }
     return {
         rallyId: rally.id,
         leaderBaseId: rally.leader.baseId,
-        phase: at < rally.launchAt ? "gathering" : "marching",
+        phase: rally.roster ? "marching" : "gathering",
         launchAt: rally.launchAt,
         arrivesAt: rally.arrivesAt,
         participantBaseIds: participants.map(({ baseId }) => baseId),
@@ -77,34 +84,49 @@ export function rallyStatusAt(
 }
 
 export function getRallyReplay(replays: RallyReplays, id: string): Rally {
-    const rally = replays.byId.get(id);
+    const rally = replays.get(id);
     if (!rally) {
         throw new Error(`missing rally ${id} for replay`);
     }
     return rally;
 }
 
-/** The live gathering roster, or the fixed launch roster, unless recalled or cancelled by `at`. */
-export function rallyParticipantsAt(
-    rally: Rally,
-    memberships: Array<Membership>,
-    at: Date
-): Array<RallyDeployment> {
-    const { leader, launchAt, allianceId } = rally;
-    const launched = at >= launchAt;
-    const memberAtLaunch = (baseId: string) =>
-        allianceAt(memberships, baseId, launchAt) === allianceId;
-
-    if (!outAt(leader, at) || (launched && !memberAtLaunch(leader.baseId))) {
+/** The roster its launch saved, or the live gathering one before; nobody once recalled by `at`. */
+export function rallyParticipantsAt(rally: Rally, at: Date): Array<RallyDeployment> {
+    const { leader, joins, roster } = rally;
+    if (!outAt(leader, at)) {
         return [];
     }
 
-    return [
-        leader,
-        ...rally.joins.filter(
-            (join) => outAt(join, at) && (!launched || memberAtLaunch(join.baseId))
-        ),
-    ];
+    return roster
+        ? [leader, ...joins].filter(({ baseId }) => roster.includes(baseId))
+        : [leader, ...joins.filter((join) => outAt(join, at))];
+}
+
+/**
+ * Who reaches the target: nobody if the rally was called off or back. Throws while its launch
+ * isn't processed, as nobody knows then: a settle asks for a landing only once it is.
+ */
+export function rallyLandingParticipants(rally: Rally): Array<RallyDeployment> {
+    if (!rally.roster && !rally.leader.recalledAt) {
+        throw new Error(`rally ${rally.id} lands before its launch is processed`);
+    }
+    return rallyParticipantsAt(rally, rally.arrivesAt);
+}
+
+/**
+ * Who sets out at `launchAt`, by `memberships`, which holds the history of everyone in the rally:
+ * whoever hasn't turned back and is still in its alliance then. Nobody without the leader.
+ */
+export function rallyLaunchRoster(
+    { leader, joins, launchAt, allianceId }: Rally,
+    memberships: Array<Membership>
+): Array<string> {
+    const setsOut = (deployment: RallyDeployment) =>
+        outAt(deployment, launchAt) &&
+        allianceAt(memberships, deployment.baseId, launchAt) === allianceId;
+
+    return setsOut(leader) ? [leader, ...joins.filter(setsOut)].map(({ baseId }) => baseId) : [];
 }
 
 /**
@@ -116,50 +138,44 @@ function outAt({ startedAt, recalledAt }: RallyDeployment, at: Date): boolean {
 }
 
 /**
- * `now` for a change of the rally, or its landing if that has been saved for one of its
- * `participants` or its target and is later: a server whose clock is ahead saves it a little
- * early. The bases that weren't saved must end the same way, so from then on the rally has landed
- * for everybody. `settledTo` holds the moment each of its bases has been saved up to.
+ * `now` for a change of the rally, or later if a server whose clock is ahead has gone on with it:
+ * its launch, if that is processed, or its landing, once that has been saved for one of its roster
+ * or its target. The bases that weren't saved must end the same way, so from then on the rally has
+ * launched, or landed, for everybody. `settledTo` holds the moment each of its bases has been
+ * saved up to.
  */
 export function rallyChangeTime(
-    { target, arrivesAt }: Rally,
-    participants: ReadonlyArray<RallyDeployment>,
+    { target, launchAt, arrivesAt, roster }: Rally,
     settledTo: ReadonlyMap<string, Date>,
     now: Date
 ): Date {
-    const landed = [
-        ...participants.map(({ baseId }) => baseId),
-        ...("baseId" in target ? [target.baseId] : []),
-    ].some((baseId) => (settledTo.get(baseId) ?? now) >= arrivesAt);
+    if (!roster) {
+        return now;
+    }
+    const landed = [...roster, ...("baseId" in target ? [target.baseId] : [])].some(
+        (baseId) => (settledTo.get(baseId) ?? now) >= arrivesAt
+    );
 
-    return landed && arrivesAt > now ? arrivesAt : now;
+    return latestDate(now, landed ? arrivesAt : launchAt);
 }
 
 /** The turn and return of one deployment that never reaches the target, if known at `now`. */
 export function rallyTurnaround(
     pack: ContentPack,
     rally: Rally,
-    memberships: Array<Membership>,
     marchId: string,
     now: Date
 ): { at: Date; returnsAt: Date } | null {
-    const { leader, launchAt } = rally;
+    const { leader, launchAt, roster } = rally;
     const deployment = [leader, ...rally.joins].find((entry) => entry.marchId === marchId);
     if (!deployment) {
         throw new Error(`missing deployment ${marchId} for rally ${rally.id}`);
     }
 
-    const gatheringRecall = deployment.recalledAt ?? leader.recalledAt;
-    if (gatheringRecall && gatheringRecall <= now && gatheringRecall < launchAt) {
-        return returnFromGathering(deployment, gatheringRecall);
-    }
-    if (now < launchAt) {
-        return null;
-    }
-
-    const launched = rallyParticipantsAt(rally, memberships, launchAt);
-    if (!launched.includes(deployment)) {
-        return returnFromGathering(deployment, launchAt);
+    if (!roster?.includes(deployment.baseId)) {
+        // Turned back by itself, left behind at the launch, or called off with the whole rally.
+        const turned = deployment.recalledAt ?? (roster ? launchAt : leader.recalledAt);
+        return turned && turned <= now ? returnFromGathering(deployment, turned) : null;
     }
     const at = leader.recalledAt;
     if (!at || at > now) {
@@ -179,6 +195,16 @@ export function rallyTurnaround(
             : addSeconds(at, travelSeconds(pack, turn, deployment.origin));
 
     return { at, returnsAt };
+}
+
+/** The march of a deployment that turned around, as rallyTurnaround says: home at `returnsAt`. */
+export function turnedMarch(march: March, turn: { at: Date; returnsAt: Date }): March {
+    return {
+        ...march,
+        arrivesAt: turn.at,
+        returnsAt: turn.returnsAt,
+        result: { outcome: "recalled" },
+    };
 }
 
 function returnFromGathering(deployment: RallyDeployment, at: Date) {

@@ -10,7 +10,6 @@ import {
     membershipPruneBefore,
     MS_PER_SECOND,
     nodePruneBefore,
-    rallyReplaysFor,
     scheduleIdOf,
     reservationMatchSince,
     spawnPruneBefore,
@@ -25,6 +24,7 @@ import {
 } from "@4x-engine/core";
 
 import { settleBase, settleSourcesOf } from "../base/base-settlement.js";
+import { launchedArrivals } from "../map/launched-arrivals.js";
 
 /**
  * How many rows one step may delete, so a transaction stays short when a big event is cleaned up.
@@ -271,8 +271,10 @@ export class PruneService {
         for (const point of points.filter(({ spawnId }) => spawnIds.has(spawnId))) {
             removedCount += await this.runStep(pass, async (repositories) => {
                 const limit = await this.pruneLimit(repositories, point, pass.horizon);
-                const arrivals = await repositories.spawns.arrivals(limit, [point]);
-                const rallies = await rallyReplaysFor(settleSourcesOf(repositories), arrivals);
+                const { arrivals, rallies } = await launchedArrivals(
+                    repositories,
+                    await repositories.spawns.arrivals(limit, [point])
+                );
                 const cut = spawnPruneBefore(this.pack, point, arrivals, limit, rallies);
 
                 return cut ? repositories.spawns.removeBefore(point, cut) : 0;
@@ -310,7 +312,6 @@ export class PruneService {
                 horizon: pass.horizon,
                 earliestNodeArrival: await repositories.nodes.earliest(),
                 earliestPendingAttack: await repositories.attacks.earliestPending(),
-                earliestRallyLaunch: await repositories.rallies.earliestLaunch(),
                 earliestWaitingArrival: await repositories.arrivals.earliestDue(),
                 frozenThrough: await this.frozenThrough(repositories),
             });

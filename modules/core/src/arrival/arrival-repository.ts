@@ -100,6 +100,13 @@ export type ArrivalRepository = {
     /** Deletes it; returns whether it was there. */
     remove(id: string): Promise<boolean>;
     /**
+     * Adds a base to those it lists, such as one that joins a rally; returns whether it was there.
+     * The caller holds the locks of the base and of every base it lists.
+     */
+    addBase(id: string, baseId: string): Promise<boolean>;
+    /** Takes a base off those it lists, under the same locks. */
+    removeBase(id: string, baseId: string): Promise<void>;
+    /**
      * Whether an arrival that comes before this one (see compareScheduledArrivals) lists one of
      * the bases or is at one of the points of `involvement`: then this one has to wait for it. It
      * looks at no more than the first such arrival of each base and point.

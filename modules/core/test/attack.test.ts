@@ -25,6 +25,7 @@ import {
     useItem,
 } from "../src/index.js";
 import { landAttacks } from "./attack-landings.js";
+import { launched } from "./launched-rally.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
 const load = (f: string) => JSON.parse(readFileSync(new URL(f, dir), "utf8"));
@@ -72,7 +73,11 @@ let history: Array<Membership> = [];
 const src: SettleSources = {
     base: async (id) => world.get(id) ?? null,
     spawnArrivals: async () => [],
-    rallies: async (ids) => ids.flatMap((id) => rallies.get(id) ?? []),
+    rallies: async (ids) =>
+        ids.flatMap((id) => {
+            const rally = rallies.get(id);
+            return rally ? [launched(rally, history)] : [];
+        }),
     attackResult: async (id) => stored.get(id) ?? null,
     memberships: async (ids) => history.filter((m) => ids.includes(m.baseId)),
     eventSchedules: async () => [],
@@ -164,7 +169,7 @@ function rallyOnBase(leaderCount = 1, joinerCount = 1, defenders = 0) {
     const started = startBaseRally(
         pack,
         leader,
-        { id: "rally", target, waitSeconds: 60 },
+        { id: "rally", launchId: "launch", target, waitSeconds: 60 },
         leader.units,
         "alliance",
         at(0)
@@ -290,7 +295,7 @@ describe("base rally settlement", () => {
 
     it("never lands or files a defender report after the leader cancels", async () => {
         const rally = rallyOnBase();
-        rallies.set(rally.id, recallRally(rally, "leader", history, at(25)));
+        rallies.set(rally.id, recallRally(rally, "leader", at(25)));
 
         expect((await read("target", 120)).reports).toEqual([]);
         expect((await read("joiner", 45)).marches[0]).toMatchObject({

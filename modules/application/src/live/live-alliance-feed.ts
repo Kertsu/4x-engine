@@ -122,7 +122,7 @@ export function listenForLiveAlliance(
         if (!rally) {
             return;
         }
-        const [view] = await toRallyViews(context.repositories, [rally], rally.leader.startedAt);
+        const [view] = toRallyViews([rally], rally.leader.startedAt);
         const roster = await context.repositories.alliances.rosterOf(rally.allianceId);
         if (!view || !roster) {
             return;

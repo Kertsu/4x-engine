@@ -778,6 +778,13 @@
       "when": 1798123839794,
       "tag": "20261224145039_rankings_per_world",
       "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1798125234087,
+      "tag": "20261224151354_rally_launches_on_time",
+      "breakpoints": true
     }
   ]
 }

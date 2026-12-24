@@ -27,9 +27,10 @@ import { arrivalOf, type March } from "../march/march.js";
 import { dueQuestResets } from "../quest/quest-delivery.js";
 import {
     getRallyReplay,
-    rallyParticipantsAt,
+    rallyLandingParticipants,
     rallyStatusAt,
     rallyTurnaround,
+    turnedMarch,
     type RallyReplays,
 } from "../rally/rally.js";
 import type { ReinforcementDefence } from "../reinforcement/reinforcement.js";
@@ -48,7 +49,7 @@ import {
 export type SettleInputs = {
     /** Other bases' arrivals at the spawns this base's marches target, up to `now`. */
     spawnArrivals?: Array<SpawnReplayArrival>;
-    /** Deployments and membership history for the spawn timeline and incoming or outgoing rallies. */
+    /** The rallies of the spawn timeline, and the incoming and outgoing ones. */
     rallies?: RallyReplays;
     /** What this base's deployments fought at their hosts, by deployment id; see settleWith. */
     reinforcementDefences?: ReadonlyMap<string, Array<ReinforcementDefence>>;
@@ -79,7 +80,7 @@ export type SettleInputs = {
  * `spawnArrivals` are other bases' arrivals at the spawns this base's marches target, up to
  * `now`. A march's outcome depends on who reached its spawn first, so leaving one out can change
  * results; the base's own ordinary marches are always included. Rally arrivals must be
- * supplied with their deployments and membership history in `rallies`.
+ * supplied with their deployments and saved rosters in `rallies`.
  *
  * `attackResults` holds the results of this base's rally marches on other bases, by march id: they
  * depend on the target's state, so the caller works them out (see settleWith). A march of its own
@@ -152,11 +153,7 @@ export function settle(pack: ContentPack, base: Base, now: Date, inputs: SettleI
             "rallyId" in attack && !attack.result
                 ? {
                       ...attack,
-                      rallyStatus: rallyStatusAt(
-                          getRallyReplay(rallies, attack.rallyId),
-                          rallies.memberships,
-                          now
-                      ),
+                      rallyStatus: rallyStatusAt(getRallyReplay(rallies, attack.rallyId), now),
                   }
                 : attack
         ),
@@ -345,7 +342,7 @@ function rallyCompletions(
 ): Array<Completion> {
     const { spawnRows, rallies, attackResult } = inputs;
     const rally = getRallyReplay(rallies, march.rally!.id);
-    const turn = rallyTurnaround(pack, rally, rallies.memberships, march.id, now);
+    const turn = rallyTurnaround(pack, rally, march.id, now);
     if (!turn && (march.arrivesAt > now || (march.targetBaseId !== null && !attackResult))) {
         return [];
     }
@@ -354,13 +351,7 @@ function rallyCompletions(
         turn
             ? {
                   at: turn.at,
-                  apply: (current) =>
-                      replaceMarch(current, {
-                          ...march,
-                          arrivesAt: turn.at,
-                          returnsAt: turn.returnsAt,
-                          result: { outcome: "recalled" },
-                      }),
+                  apply: (current) => replaceMarch(current, turnedMarch(march, turn)),
               }
             : {
                   at: march.arrivesAt,
@@ -368,11 +359,9 @@ function rallyCompletions(
                       const landed = attackResult
                           ? attackLanded(pack, current, march.id, attackResult)
                           : marchArrives(pack, current, march.id, spawnRows, rallies);
-                      const participantBaseIds = rallyParticipantsAt(
-                          rally,
-                          rallies.memberships,
-                          march.arrivesAt
-                      ).map(({ baseId }) => baseId);
+                      const participantBaseIds = rallyLandingParticipants(rally).map(
+                          ({ baseId }) => baseId
+                      );
                       return replaceMarch(landed, {
                           ...getMarch(landed, march.id),
                           rally: { ...march.rally!, participantBaseIds },

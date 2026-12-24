@@ -111,6 +111,8 @@ it("reads them soon also when a rally landed at each and nobody saved it", async
     const quiet = await queriesOf(() => members[0].call("GET", ""));
 
     state.now = addSeconds(state.now, RALLY_WAIT_SECONDS + HOURS_AWAY * 3600);
+    // They have launched; that they landed is still worked out by whoever reads.
+    expect(await worker().processDue()).toMatchObject({ applied: 3 });
     const read = await queriesOf(() => members[0].call("GET", ""));
 
     // Itself, and each host once to the time of the rally there, with a settle each.

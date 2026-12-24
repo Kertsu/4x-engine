@@ -184,7 +184,14 @@ it("refuses an attack, a rally and a scout on a protected base, until it ends", 
 });
 
 const rallyOn = (target: Base, leader: Base, now: Date) =>
-    startBaseRally(pack, leader, { id: "rally", target, waitSeconds: 60 }, army, "alliance", now);
+    startBaseRally(
+        pack,
+        leader,
+        { id: "rally", launchId: "launch", target, waitSeconds: 60 },
+        army,
+        "alliance",
+        now
+    );
 const scoutOf = (sender: Base, target: Base, now: Date) =>
     startScout(pack, sender, { id: "scout", target, allied: false, scouts: [] }, now);
 const attackFrom = (base: Base, now: Date) =>
@@ -216,7 +223,7 @@ describe("the forfeit", () => {
             startSpawnRally(
                 pack,
                 leader,
-                { id: "rally", spawnId: "spawn", waitSeconds: 60 },
+                { id: "rally", launchId: "launch", spawnId: "spawn", waitSeconds: 60 },
                 army,
                 "alliance",
                 t0

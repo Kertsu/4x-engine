@@ -1,7 +1,7 @@
 import { resolveCombat, type Army, type CombatModifier } from "../combat/combat.js";
 import type { ContentPack, EncounterLevel, SpawnDef } from "../content/content-pack.js";
 import type { MarchResult } from "../march/march-result.js";
-import { rallyParticipantsAt, type RallyReplays } from "../rally/rally.js";
+import { getRallyReplay, rallyLandingParticipants, type RallyReplays } from "../rally/rally.js";
 import { dueArrivals } from "../shared/arrival-order.js";
 import { addSeconds } from "../shared/time.js";
 
@@ -126,11 +126,8 @@ function resolveArrival(
         ];
     }
 
-    const rally = rallies?.byId.get(arrival.rallyId);
-    if (!rally || !rallies) {
-        throw new Error(`missing rally ${arrival.rallyId} for spawn replay`);
-    }
-    const participants = rallyParticipantsAt(rally, rallies.memberships, arrival.arrivesAt);
+    const rally = getRallyReplay(rallies ?? new Map(), arrival.rallyId);
+    const participants = rallyLandingParticipants(rally);
     if (participants.length === 0 || !defenders) {
         return participants.map(({ marchId }) => [marchId, { outcome: "no-target" }]);
     }

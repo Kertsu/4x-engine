@@ -270,6 +270,21 @@ export class PgArrivalRepository implements ArrivalRepository {
         return removed.length > 0;
     }
 
+    async addBase(id: string, baseId: string): Promise<boolean> {
+        const { rows } = await this.db.execute(sql`
+            insert into ${arrivalBases} (arrival_id, base_id, due_at, rank)
+            select id, ${baseId}::uuid, due_at, rank from ${arrivals} where id = ${id}::uuid
+            returning arrival_id
+        `);
+        return rows.length > 0;
+    }
+
+    async removeBase(id: string, baseId: string): Promise<void> {
+        await this.db
+            .delete(arrivalBases)
+            .where(and(eq(arrivalBases.arrivalId, id), eq(arrivalBases.baseId, baseId)));
+    }
+
     async hasEarlier(
         arrival: ScheduledArrival,
         { baseIds, points }: Involvement

@@ -53,11 +53,12 @@ const FILLER_ROWS = {
     marches: `(id, base_id, world_id, target_x, target_y, army, started_at, arrives_at, returns_at,
             returned)
         select other_id, id, world_id, 0, 0, '{}', at, at, at, false`,
-    rallies: `(id, world_id, alliance_id, target, leader_base_id, leader, started_at, launch_at,
-            arrives_at)
-        select other_id, world_id, alliance_id, '{}', id, '{}', at, at, at`,
-    rally_joins: `(rally_id, base_id, march_id, deployment, started_at, reaches_leader_at)
-        select other_id, id, id, '{}', at, at`,
+    rallies: `(id, launch_id, world_id, alliance_id, target, leader_base_id, leader, started_at,
+            launch_at, arrives_at)
+        select other_id, id, world_id, alliance_id, '{}', id, '{}', at, at, at`,
+    rally_joins: `(rally_id, base_id, march_id, deployment, started_at, reaches_leader_at,
+            launched)
+        select other_id, id, id, '{}', at, at, true`,
     spawn_arrivals: `(world_id, spawn_id, march_id, arrives_at, army, modifiers)
         select world_id, 'filler-' || i, id, at, '{}', '[]'`,
     node_arrivals: `(world_id, node_id, march_id, base_id, arrives_at, army, modifiers,
@@ -169,8 +170,8 @@ it("finds what a membership change alters without reading a table in full", asyn
         })
     );
 
-    // The rallies of its enemy, of its own and of its ally.
-    expect(replaying).toHaveLength(3);
+    // Its own rally on its enemy, and that one's on it, but not its ally's, which it only joined.
+    expect(replaying).toHaveLength(2);
     const nodes = plans.flatMap(nodesOf);
     expect(nodes.map((node) => node["Relation Name"])).toEqual(
         expect.arrayContaining(["base_attacks", "marches", "rallies", "rally_joins"])
@@ -354,18 +355,24 @@ async function insertTravel(
         {
             ...gathered,
             id: rally.rallyId,
+            launchId: randomUUID(),
+            launched: true,
             target: { ...spawn, position },
             leaderBaseId: ally.id,
         },
         {
             ...gathered,
             id: ownRallyId,
+            launchId: randomUUID(),
+            launched: true,
             target: { baseId: enemy.id, position },
             leaderBaseId: base.id,
         },
         {
             ...gathered,
             id: enemyRallyId,
+            launchId: randomUUID(),
+            launched: true,
             target: { baseId: base.id, position },
             leaderBaseId: enemy.id,
         },
@@ -377,6 +384,7 @@ async function insertTravel(
         deployment,
         startedAt: trip.startedAt,
         reachesLeaderAt: savedAt,
+        launched: true,
     });
     await database.insert(schema.spawnArrivals).values({
         worldId,

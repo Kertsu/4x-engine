@@ -439,6 +439,21 @@ describe("a push of a rally that hasn't launched", () => {
         expect(shown).toHaveLength(kept.length);
     });
 
+    it("is taken back when its launch is ended, as nobody sets out", async () => {
+        const server = startServer();
+        const [leader, target] = await players(server, 2);
+        await allianceOf(leader);
+        const rally = await startOn(server, leader, target);
+        const { rows } = await database.execute<{ id: string }>("select id from arrivals");
+        now = new Date(rally.launchAt);
+
+        await server.services.arrivals.cancel(rows[0].id);
+
+        expect(await waiting()).toEqual([]);
+        expect(await server.dispatch()).toMatchObject({ sent: 0 });
+        expect(await incomingOf(server, target)).toEqual([]);
+    });
+
     it("is what it was when others join it, turn back or leave", async () => {
         const { server, leader, member, target, rally } = await gathering();
         const push = pushOf(rally, leader, target);
@@ -644,6 +659,18 @@ it("costs no query when it is off by the pack, or without an adapter", async () 
 
 const byKey = (a: { key: string }, b: { key: string }) => (a.key < b.key ? -1 : 1);
 
+/** The rallies that nobody called off, and that launched, or would as the alliance is now. */
+async function stillGoing(): Promise<Set<string>> {
+    const { rows } = await database.execute<{ id: string }>(`
+        select id from rallies where recalled_at is null and coalesce(launched, exists (
+            select from alliance_memberships stint
+            where stint.base_id = leader_base_id and stint.alliance_id = rallies.alliance_id
+                and joined_at < launch_at and (left_at is null or left_at >= launch_at)
+        ))
+    `);
+    return new Set(rows.map(({ id }) => id));
+}
+
 it("keeps exactly the pushes of the rallies still coming, whatever is done", async () => {
     const seed = Date.now() % 1_000_000;
     let state = seed;
@@ -735,23 +762,25 @@ it("keeps exactly the pushes of the rallies still coming, whatever is done", asy
     };
 
     /**
-     * Whether a rally still comes, as its target's view says once it has launched: read with the
-     * clock there, past every change so far. Reading changes nothing.
+     * The pushes of the rallies that still come. Its target's view shows each that has launched; a
+     * view at a later time would launch the others too early.
      */
     const coming = async () => {
-        const today = now;
-        const settled = later(APART_SECONDS);
-        const pushes: Array<ReturnType<typeof pushOf>> = [];
-        for (const { rally, leader, target } of rallies) {
-            const launchAt = new Date(rally.launchAt);
-            now = launchAt > settled ? launchAt : settled;
+        for (const target of targets) {
             const shown = await incomingOf(server, target);
-            now = today;
-            if (shown.some(({ rallyId, phase }) => rallyId === rally.id && phase === "marching")) {
-                pushes.push(pushOf(rally, leader, target));
-            }
+            const going = await stillGoing();
+            const marching = rallies
+                .filter(({ rally }) => new Date(rally.launchAt) <= now && going.has(rally.id))
+                .filter((entry) => entry.target === target);
+            expect(
+                shown.filter(({ phase }) => phase === "marching").map(({ rallyId }) => rallyId),
+                `seed ${seed}`
+            ).toEqual(expect.arrayContaining(marching.map(({ rally }) => rally.id)));
         }
-        return pushes;
+        const going = await stillGoing();
+        return rallies
+            .filter(({ rally }) => going.has(rally.id))
+            .map(({ rally, leader, target }) => pushOf(rally, leader, target));
     };
     const check = async () => {
         const left = (await coming()).filter(({ key }) => !pushed.has(key));

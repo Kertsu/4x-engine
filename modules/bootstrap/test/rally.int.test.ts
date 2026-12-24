@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { joinRally, startBaseRally, startSpawnRally, type ContentPack } from "@4x-engine/core";
+import {
+    joinRally,
+    launchArrival,
+    startBaseRally,
+    startSpawnRally,
+    type ContentPack,
+} from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -180,22 +186,23 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
     const joinId = randomUUID();
     const spawnId = "spawn-1";
     const army = { "unit-a": 3 };
-    const rally = await transactions.run(async ({ bases, rallies, spawns }) => {
+    const rally = await transactions.run(async ({ arrivals, bases, rallies, spawns }) => {
         const leaderBase = (await bases.findByIdForUpdate(leader.id))!;
         const started = startSpawnRally(
             pack,
             leaderBase,
-            { id: rallyId, spawnId, waitSeconds },
+            { id: rallyId, launchId: randomUUID(), spawnId, waitSeconds },
             army,
             allianceId,
             clock.now()
         );
         await rallies.insert(started.rally);
         await spawns.addArrival(started.arrival);
+        await arrivals.add(launchArrival(started.rally));
         await bases.update(started.base);
         return started.rally;
     });
-    await transactions.run(async ({ bases, rallies, spawns }) => {
+    await transactions.run(async ({ arrivals, bases, rallies, spawns }) => {
         const point = { worldId: rally.worldId, spawnId };
         expect(await spawns.arrivals(rally.arrivesAt, [point])).toEqual([
             { ...point, marchId: rallyId, rallyId, arrivesAt: rally.arrivesAt },
@@ -204,10 +211,13 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
         const joinerBase = (await bases.findByIdForUpdate(joiner.id))!;
         const joined = joinRally(pack, joinerBase, stored, joinId, army, allianceId, clock.now());
         await rallies.addJoin(rallyId, joined.join);
+        expect(await arrivals.addBase(rally.launchId, joiner.id)).toBe(true);
         await bases.update(joined.base);
     });
 
     timestamp = rally.arrivesAt.getTime();
+    // Reading a base in the rally launches it, which the map alone doesn't wait for.
+    expect(await reports(joiner)).toEqual([]);
     expect(await mapSpawn(joiner, spawnId)).toMatchObject({ up: false });
     const rival = await player();
     advance(600);
@@ -545,26 +555,31 @@ it("replays a joiner's building modifiers from join, not launch", async () => {
     });
 });
 
-it("locks a gathering rally's defender when its leader leaves", async () => {
-    const leader = await player();
-    const joiner = await player();
-    const defender = await player();
-    await allies(leader, joiner);
-    const army = { "unit-a": 2 };
-    const started = await requestRally(leader, "", { baseId: defender.id, army, waitSeconds });
-    expect(started.statusCode).toBe(201);
-    const [{ arrivesAt }] = started.json().marches;
+it("locks nobody else in a gathering rally when its leader or a joiner leaves", async () => {
+    const [leader, joiner, defender] = [await player(), await player(), await player()];
+    const founder = await player();
+    const allianceId = await allies(founder, leader);
+    await admit(joiner, allianceId, founder);
+    const { rallyId, arrivesAt } = await rallyOn({ baseId: defender.id }, leader, joiner);
 
-    const [left] = await behindBaseLock(database.db, defender.id, () => [
-        app.inject({
-            method: "POST",
-            url: `${leader.url}/alliance/leave`,
-            headers: leader.headers,
-        }),
-    ]);
-    expect(left.statusCode).toBe(200);
-    timestamp = Date.parse(arrivesAt);
+    // It is the launch that judges them, and it locks everybody itself.
+    await transactions.run(async ({ bases }) => {
+        await bases.lockByIds([leader.id, defender.id]);
+        expect((await postAlliance(joiner, "/leave", {})).statusCode).toBe(200);
+    });
+    await transactions.run(async ({ bases }) => {
+        await bases.lockByIds([joiner.id, defender.id]);
+        expect((await postAlliance(leader, "/leave", {})).statusCode).toBe(200);
+    });
+
+    timestamp = arrivesAt;
     expect(await reports(defender)).toEqual([]);
+    for (const { rally, result } of [
+        (await getBase(leader)).marches[0],
+        (await getBase(joiner)).marches[0],
+    ].map((march) => ({ rally: march.rallyId, result: march.result }))) {
+        expect({ rally, result }).toEqual({ rally: rallyId, result: { outcome: "recalled" } });
+    }
 });
 
 type RallyTimes = { startedAt: string; arrivesAt: string };
@@ -883,6 +898,7 @@ async function rallyWithoutLeader() {
     await admit(leader, await allies(founder, joiner), founder);
     const { launchAt, arrivesAt } = await rallyOn({ baseId: target.id }, leader, joiner);
     timestamp = launchAt + 1;
+    expect((await saveBase(leader)).statusCode).toBe(200);
     expect((await postAlliance(leader, "/leave", {})).statusCode).toBe(200);
     timestamp = arrivesAt - 1;
     return { leader, joiner, target, arrivesAt };
@@ -922,18 +938,21 @@ it("holds a rally back while its target joins the alliance its leader moved to",
     }
 });
 
-it("locks the bases of a gathering rally while one that joined it leaves the alliance", async () => {
+it("locks nobody else in a rally on its way when one that joined it leaves", async () => {
     const [leader, joiner, target] = [await player(), await player(), await player()];
-    const allianceId = await allies(leader, joiner);
-    await rallyOn({ baseId: target.id }, leader, joiner);
+    await allies(leader, joiner);
+    const { launchAt, arrivesAt } = await rallyOn({ baseId: target.id }, leader, joiner);
+    timestamp = launchAt;
+    expect((await saveBase(leader)).statusCode).toBe(200);
+    timestamp = arrivesAt - 1;
 
-    for (const { id } of [leader, target]) {
-        const [left] = await behindBaseLock(database.db, id, () => [
-            postAlliance(joiner, "/leave", {}),
-        ]);
-        expect(left.statusCode, left.body).toBe(200);
-        await admit(joiner, allianceId, leader);
-    }
+    await transactions.run(async ({ bases }) => {
+        await bases.lockByIds([leader.id, target.id]);
+        expect((await postAlliance(joiner, "/leave", {})).statusCode).toBe(200);
+    });
+
+    timestamp = arrivesAt;
+    expect((await resultOf(joiner)).outcome).toBe("fought");
 });
 
 it("locks the bases of a rally while its leader founds an alliance", async () => {
@@ -990,7 +1009,7 @@ it("holds an attack back while its target joins the attacker's alliance", async 
 });
 
 it.each(["approval", "leave"])(
-    "locks the bases of a rally sent while its target's %s waits for its locks",
+    "locks the bases of a rally launched while its target's %s waits for its locks",
     async (change) => {
         const [founder, member, attacker] = [await player(), await player(), await player()];
         const allianceId = await allies(founder, await player());
@@ -1018,13 +1037,19 @@ it.each(["approval", "leave"])(
                 const { rally, attack } = startBaseRally(
                     pack,
                     (await bases.findById(attacker.id))!,
-                    { id: randomUUID(), target: (await bases.findById(member.id))!, waitSeconds },
+                    {
+                        id: randomUUID(),
+                        launchId: randomUUID(),
+                        target: (await bases.findById(member.id))!,
+                        waitSeconds,
+                    },
                     { "unit-a": 1 },
                     attackers,
                     clock.now()
                 );
                 await rallies.insert(rally);
                 await attacks.add(member.id, attack);
+                await rallies.launch(rally.id, [attacker.id]);
             });
             // So it starts over, and waits for the attacker.
             await expectSessions(database.db, `${rows[0].pid} = any(pg_blocking_pids(pid))`, 1);

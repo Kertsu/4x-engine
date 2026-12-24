@@ -820,11 +820,12 @@ describe("beside a server of the version before", () => {
         const socket = await connectLive(server, leader);
         expect(socket.hello.alliance).toMatchObject({ feedCursor: { rallies: 1 } });
 
-        // Such a server knows nothing of `rallies_started`.
+        // Such a server knows nothing of `rallies_started`. One from before a launch was an arrival
+        // can start none any more, so this one gives the launch an id.
         await theOldWay(allianceId, [
-            `insert into rallies (id, world_id, alliance_id, target, leader_base_id, leader,
+            `insert into rallies (id, launch_id, world_id, alliance_id, target, leader_base_id, leader,
                     started_at, launch_at, arrives_at)
-                select $2, world_id, alliance_id, target, leader_base_id, leader,
+                select $2, $2, world_id, alliance_id, target, leader_base_id, leader,
                     started_at, launch_at, arrives_at
                 from rallies where alliance_id = $1`,
             [allianceId, crypto.randomUUID()],
