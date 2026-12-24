@@ -99,7 +99,7 @@ Set both variables to enable [Google Play receipts and refunds](content-pack/rec
 | `GOOGLE_PLAY_PACKAGE_NAME`        | Android application ID as listed in Play Console.     |
 | `GOOGLE_PLAY_SERVICE_ACCOUNT_KEY` | Path to a service-account JSON key, not its contents. |
 
-Enable the Google Play Developer API and [grant the service account access](https://developers.google.com/android-publisher/getting_started#service-account) in Play Console. Keep the key file out of source control. If both variables are set but the key is unreadable or invalid, boot fails. If either is unset or empty, submissions for `google-play` return `UNKNOWN_RECEIPT_PROVIDER` and maintenance does not poll Play.
+Enable the Google Play Developer API and [grant the service account access](https://developers.google.com/android-publisher/getting_started#service-account) in Play Console. Keep the key file out of source control. If both variables are set but the key is unreadable or invalid, the boot fails and says what is wrong with it. If either is unset or empty, submissions for `google-play` return `UNKNOWN_RECEIPT_PROVIDER` and maintenance does not poll Play.
 
 Set the bundle id to enable [App Store receipts](content-pack/receipts.md#app-store):
 
