@@ -32,9 +32,10 @@ export type NotificationAdapter = {
     /**
      * Sends `message` to every target. Resolves once the service has taken it for each target it
      * didn't refuse for good. Rejects when a later try may work, for any target: the dispatcher
-     * then sends it again later, to every target. Its error must hold no token. `signal` is aborted
-     * when the send has taken too long: the dispatcher counts it as failed then, whatever the
-     * adapter does, and what it does later changes nothing. One that goes on may be sent twice.
+     * then sends it again later, to every target. An adapter may leave out a target that the service
+     * wants fewer messages for, when another one took it. Its error must hold no token. `signal` is
+     * aborted when the send has taken too long: the dispatcher counts it as failed then, whatever
+     * the adapter does, and what it does later changes nothing. One that goes on may be sent twice.
      */
     send(
         message: NotificationMessage,

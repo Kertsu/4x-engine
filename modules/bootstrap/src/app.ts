@@ -65,6 +65,8 @@ import {
     DEFAULT_LIVE_CONNECTIONS_PER_SESSION,
     DEFAULT_LIVE_PING_INTERVAL_MS,
 } from "./live/live-defaults.js";
+import { fcmLog } from "./notification/fcm-log.js";
+import { FcmNotificationAdapter } from "./notification/fcm-notification-adapter.js";
 import { cryptoRandom } from "./random/crypto-random.js";
 import { AppStoreReceiptProvider } from "./receipt/app-store-receipt-provider.js";
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
@@ -136,6 +138,7 @@ function budgetOf(
  * push notifications), and one for every other loop. The rest is left for requests; the check of the
  * active pack has one of its own.
  *
+ * Throws for a key of a store or of FCM that can't be used, before it reaches for the database.
  * Throws `MIGRATION_SKIPPED` when the database missed a migration, the codes of `loadPack` for a
  * broken pack, those of `activatePack` for one that this database refuses, and an error for an
  * unknown kind in `ANALYTICS_DISABLED_KINDS`. Throws `CLOCK_WRONG` when the server's clock is too
@@ -161,6 +164,14 @@ export async function createApp(
     if (config.appStore) {
         receiptProviders.set("app-store", new AppStoreReceiptProvider(config.appStore, clock));
     }
+    const notificationAdapter =
+        config.notificationAdapter ??
+        (config.fcm &&
+            new FcmNotificationAdapter(
+                config.fcm,
+                clock,
+                fcmLog(() => app?.log, clock)
+            ));
     const identityProviders = new Map<string, IdentityProvider>([
         ["guest", new GuestIdentityProvider()],
     ]);
@@ -273,7 +284,7 @@ export async function createApp(
         // catches a base up.
         arrivals: { kinds: arrivalKinds, domainEvents, isTemporary: isTemporaryDatabaseError },
         liveRelay: relay || undefined,
-        notificationAdapter: config.notificationAdapter,
+        notificationAdapter,
         notificationSavesOn: anyWork,
         notificationSources: config.notificationSources,
         onNotificationSourceFailure: (error: unknown, type: string) =>
@@ -451,13 +462,13 @@ export async function createApp(
         });
     }
     // Its claims and saves use the prompt lane; its sends hold no connection.
-    const dispatcher = config.notificationAdapter
+    const dispatcher = notificationAdapter
         ? new NotificationDispatcher(
               pack.content,
               hash,
               clock,
               refusing(prompt),
-              config.notificationAdapter,
+              notificationAdapter,
               (config.refreshTokenTtlDays ?? DEFAULT_REFRESH_TOKEN_TTL_DAYS) * MS_PER_DAY,
               { savesOn: prompt }
           )

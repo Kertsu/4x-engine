@@ -25,6 +25,8 @@ beforeEach(() => {
     vi.stubEnv("APP_STORE_ISSUER_ID", undefined);
     vi.stubEnv("APP_STORE_KEY_ID", undefined);
     vi.stubEnv("APP_STORE_PRIVATE_KEY", undefined);
+    vi.stubEnv("FCM_SERVICE_ACCOUNT_KEY", undefined);
+    vi.stubEnv("FCM_PROJECT_ID", undefined);
     vi.stubEnv("NODE_ENV", undefined);
 });
 
@@ -111,6 +113,26 @@ it("looks for pushes to send every 2 seconds unless NOTIFICATIONS_POLL_SECONDS s
     expect(appConfigFromEnvironment().notificationPollMs).toBe(250);
     vi.stubEnv("NOTIFICATIONS_POLL_SECONDS", "0");
     expect(appConfigFromEnvironment().notificationPollMs).toBeUndefined();
+});
+
+it("sends pushes through FCM with a key, to the key's project unless another is set", () => {
+    expect(appConfigFromEnvironment().fcm).toBeUndefined();
+    vi.stubEnv("FCM_SERVICE_ACCOUNT_KEY", "");
+    expect(appConfigFromEnvironment().fcm).toBeUndefined();
+
+    vi.stubEnv("FCM_SERVICE_ACCOUNT_KEY", "/keys/fcm.json");
+    vi.stubEnv("FCM_PROJECT_ID", "");
+    expect(appConfigFromEnvironment().fcm).toEqual({ serviceAccountKeyPath: "/keys/fcm.json" });
+
+    vi.stubEnv("FCM_PROJECT_ID", "my-game-1a2b3");
+    expect(appConfigFromEnvironment().fcm).toMatchObject({ projectId: "my-game-1a2b3" });
+});
+
+it("refuses an FCM_PROJECT_ID that has no key", () => {
+    vi.stubEnv("FCM_PROJECT_ID", "my-game");
+    expect(() => appConfigFromEnvironment()).toThrow(
+        "FCM_PROJECT_ID needs FCM_SERVICE_ACCOUNT_KEY, the key to send with"
+    );
 });
 
 it("turns the event freeze loop off with EVENT_FREEZE_POLL_SECONDS=0", () => {

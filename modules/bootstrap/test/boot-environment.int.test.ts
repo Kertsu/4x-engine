@@ -60,3 +60,16 @@ it("refuses to boot with an App Store key it can't read, before it touches the d
     expect(server.output()).not.toContain("Qzvxmarker");
     expect(server.output()).not.toContain("ECONNREFUSED");
 });
+
+it("refuses to boot with an FCM key it can't read, before it touches the database", async () => {
+    const server = spawnServer(NO_DATABASE, {
+        FCM_SERVICE_ACCOUNT_KEY: "/Qzvxmarker/service-account.json",
+    });
+
+    expect(await server.exited).toBe(1);
+    expect(server.output()).toContain(
+        "FCM_SERVICE_ACCOUNT_KEY must point to a valid service-account JSON key: the file is missing or can't be read"
+    );
+    expect(server.output()).not.toContain("Qzvxmarker");
+    expect(server.output()).not.toContain("ECONNREFUSED");
+});
