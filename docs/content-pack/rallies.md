@@ -24,7 +24,7 @@ A launch that keeps failing, or that an operator cancels, [ends safely](../arriv
 
 ### Locks and clocks
 
-Rally writes lock the alliance first, then the affected bases in id order: the leader, the joiners who haven't turned back, and the defender for a base rally. A membership change locks the bases of a rally on its way only when that has launched and the changing base is its leader or its target. Before that, the changing base's own lock is enough, as the launch takes it too. A joiner who leaves locks nobody else. Writes take effect at the clock time after locking. Concurrent joins cannot both claim the last space.
+Rally writes lock the alliance first, then the affected bases in id order: the leader, the joiners who haven't turned back, and the defender for a base rally. A membership change locks nobody in a rally but the changing base, as the launch and the landing on a base take that lock too, and judge once who is in which alliance. Writes take effect at the clock time after locking. Concurrent joins cannot both claim the last space.
 
 With several servers, a rally or a join may start a little later than another server's clock says it is. It counts there from the moment it is saved, as it stands at its start: in the list and in the defender's view, for the capacity and for a recall. Troops recalled before their start are home at once.
 

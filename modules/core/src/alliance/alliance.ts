@@ -124,21 +124,22 @@ export function alliedBy(history: Array<Membership>): Allied {
 /**
  * When a membership change made at `now` takes effect: not before any of `lastChanges`, when the
  * changing bases joined (for a departure) or left (for a join), nor before the moment that one of
- * `replayingIds` has been saved up to (`settledTo`), the bases that work out a rally or a fight
- * with it. A server whose clock is ahead may have dated either past this one's clock. A change
- * dated before the last one would put a base in two alliances at once, or out of one before it
- * joined; one dated before a saved fight would give the bases that aren't saved yet another result.
+ * `baseIds` has been saved up to (`settledTo`): the changing bases, and those whose troops the
+ * change sends home. A server whose clock is ahead may have dated either past this one's clock. A
+ * change dated before the last one would put a base in two alliances at once, or out of one before
+ * it joined; one dated before a launch or a fight that is saved would contradict who was allied
+ * then.
  */
 export function membershipChangeTime(
     now: Date,
     lastChanges: ReadonlyArray<Date>,
     settledTo: ReadonlyMap<string, Date>,
-    replayingIds: ReadonlyArray<string>
+    baseIds: ReadonlyArray<string>
 ): Date {
     return latestDate(
         now,
         ...lastChanges,
-        ...replayingIds.map((baseId) => settledTo.get(baseId) ?? now)
+        ...baseIds.map((baseId) => settledTo.get(baseId) ?? now)
     );
 }
 

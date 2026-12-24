@@ -164,26 +164,6 @@ it("loads a base without reading a table in full", async () => {
     expect(new Set(readInFull)).toEqual(new Set(READ_IN_FULL));
 }, 120_000);
 
-it("finds what a membership change alters without reading a table in full", async () => {
-    const { database, plans, base } = await recordPlans();
-
-    const replaying = await new PgUnitOfWork(database).run(async ({ alliances, rallies }) =>
-        rallies.basesReplaying({
-            allianceId: await alliances.allianceOf(base.id),
-            baseIds: [base.id],
-            after: savedAt,
-        })
-    );
-
-    // Its own rally on its enemy, and that one's on it, but not its ally's, which it only joined.
-    expect(replaying).toHaveLength(2);
-    const nodes = plans.flatMap(nodesOf);
-    expect(nodes.map((node) => node["Relation Name"])).toEqual(
-        expect.arrayContaining(["base_attacks", "marches", "rallies", "rally_joins"])
-    );
-    expect(nodes.filter(readsInFull)).toEqual([]);
-}, 120_000);
-
 it("finds who is in a march's attack without reading a table in full", async () => {
     const { database, plans, base } = await recordPlans();
     const stationed = (await database.select().from(schema.reinforcements)).find(

@@ -668,8 +668,8 @@ describe("paging", () => {
                 createdAt: index === PAGE_SIZE - 1 ? "2025-01-01T00:00:00Z" : undefined,
             }))
         );
-        const leader = await foundPlayer();
         now = new Date("2025-06-01T00:00:00Z");
+        const leader = await foundPlayer();
         const { id } = await leader.post("", { name: "Brief", tag: "BRF" });
         now = START;
         const first = await leader.page();

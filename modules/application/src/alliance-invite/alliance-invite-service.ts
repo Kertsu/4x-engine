@@ -188,7 +188,7 @@ export class AllianceInviteService {
             if (!alliance) {
                 throw AllianceInviteErrors.UNKNOWN_INVITE("no such alliance");
             }
-            const admission = await lockForAdmission(repositories, this.clock, alliance, ownedId);
+            const admission = await lockForAdmission(repositories, this.clock, ownedId);
 
             await requireNoAlliance(alliances, ownedId);
             const invite = await allianceInvites.find(alliance.id, ownedId);

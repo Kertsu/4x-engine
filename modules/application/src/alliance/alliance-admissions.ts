@@ -21,7 +21,6 @@ import {
 
 import { settleBase } from "../base/base-settlement.js";
 import type { PublishingRepositories } from "../domain-event/domain-event-bus.js";
-import { lockedReplaying } from "../rally/rally-locks.js";
 
 /** A base that comes into a locked alliance, once whoever may decide it has let it in. */
 export type Admission = {
@@ -50,24 +49,17 @@ export async function requireNoAlliance(
 }
 
 /**
- * Locks what an admission needs in one `lockByIds`, before `admitBase`: the base that joins, the
- * bases that replay a rally which its join can alter, whichever alliance that belongs to, and
- * `alsoLock`. The caller holds the alliance's lock; null is for one that is being founded. The join
- * counts from the end of the base's last stint at the earliest (see membershipChangeTime).
- *
- * Throws `RetryWork` when another such rally was sent while the locks were taken.
+ * Locks what an admission needs in one `lockByIds`, before `admitBase`: the base that joins, or
+ * founds an alliance, and `alsoLock`. The caller holds the lock of an alliance that exists. The
+ * join counts from the end of the base's last stint at the earliest (see membershipChangeTime).
  */
 export async function lockForAdmission(
-    { alliances, rallies, bases }: Pick<Repositories, "alliances" | "rallies" | "bases">,
+    { alliances, bases }: Pick<Repositories, "alliances" | "bases">,
     clock: Clock,
-    alliance: Alliance | null,
     baseId: string,
     alsoLock: ReadonlyArray<string> = []
 ): Promise<AdmissionTime> {
-    const change = { allianceId: alliance?.id ?? null, baseIds: [baseId], after: clock.now() };
-    const plannedIds = await rallies.basesReplaying(change);
-    const settledTo = await bases.lockByIds([baseId, ...alsoLock, ...plannedIds]);
-    const replayingIds = await lockedReplaying(rallies, change, settledTo);
+    const settledTo = await bases.lockByIds([baseId, ...alsoLock]);
     // Whatever ends a stint of the base locks it, so none ends from here on.
     const history = await alliances.memberships([baseId]);
     const endedAt = history.flatMap(({ leftAt }) => (leftAt ? [leftAt] : []));
@@ -75,7 +67,7 @@ export async function lockForAdmission(
 
     return {
         now,
-        joinedAt: membershipChangeTime(now, endedAt, settledTo, replayingIds),
+        joinedAt: membershipChangeTime(now, endedAt, settledTo, [baseId]),
         history,
     };
 }

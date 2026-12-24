@@ -108,12 +108,7 @@ export class AllianceService {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const owned = await this.ownedBase(repositories, accountId, baseId);
             const ownedId = owned.id;
-            const { joinedAt, history } = await lockForAdmission(
-                repositories,
-                this.clock,
-                null,
-                ownedId
-            );
+            const { joinedAt, history } = await lockForAdmission(repositories, this.clock, ownedId);
             await requireNoAlliance(repositories.alliances, ownedId);
             requireCooldownOver(this.pack, history, ownedId, joinedAt);
 
@@ -153,7 +148,7 @@ export class AllianceService {
             if (!alliance) {
                 throw AllianceErrors.UNKNOWN_ALLIANCE();
             }
-            const admission = await lockForAdmission(repositories, this.clock, alliance, ownedId);
+            const admission = await lockForAdmission(repositories, this.clock, ownedId);
             await requireNoAlliance(alliances, ownedId);
             requireOpen(alliance);
 
@@ -272,13 +267,9 @@ export class AllianceService {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await lockAllianceOf(repositories, ownedId);
-            const admission = await lockForAdmission(
-                repositories,
-                this.clock,
-                alliance,
-                requesterBaseId,
-                [ownedId]
-            );
+            const admission = await lockForAdmission(repositories, this.clock, requesterBaseId, [
+                ownedId,
+            ]);
             const request = await repositories.alliances.findRequest(requesterBaseId);
             requireRequestTo(this.pack, alliance, ownedId, request);
 
@@ -558,7 +549,7 @@ export class AllianceService {
         const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
         const alliance = await lockAllianceOf(repositories, ownedId);
         const remaining = change(alliance);
-        const departure = await planDeparture(repositories, alliance, remaining, this.clock.now());
+        const departure = await planDeparture(repositories, alliance, remaining);
         const settledTo = await repositories.bases.lockByIds([ownedId, ...departure.lockIds]);
 
         await completeDeparture(this.pack, repositories, departure, settledTo, this.clock.now());
