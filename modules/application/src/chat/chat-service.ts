@@ -29,12 +29,7 @@ import {
 import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
-import {
-    findChannelSummary,
-    findOwnChannel,
-    type OwnChatKind,
-    type ReadableChannel,
-} from "./channel-access.js";
+import { findChannelSummary, findOwnChannel, type ReadableChannel } from "./channel-access.js";
 import {
     toChatMessageView,
     toChatThreadCursor,
@@ -193,7 +188,8 @@ export class ChatService {
      * Marks the messages through `seq`, or through the newest if that is lower, as read by the
      * base, and returns where it stands now. A mark never goes back, so this may be sent twice, or
      * out of order. Locks no base, no alliance, and the channel only for a base's first mark, for
-     * key share. It holds off the deletion of the base's account, which deletes its marks.
+     * key share. It holds off the deletion of the base's account, which deletes its marks. In a
+     * direct thread without a message it marks nothing.
      *
      * A base that is kicked before the answer is read marks nothing. Throws `SESSION_REVOKED`
      * (`deletion`) when the account was deleted meanwhile.
@@ -201,14 +197,14 @@ export class ChatService {
     markRead(
         accountId: string,
         baseId: string,
-        kind: OwnChatKind,
+        address: ChatAddress,
         seq: number
     ): Promise<ChatChannelSummary> {
         return this.unitOfWork.run(async (repositories) => {
             const { accounts, bases, chat } = repositories;
             const base = requireOwnedBase(await bases.findIdentity(baseId), accountId);
-            const settings = getChatSettings(this.pack, kind);
-            const readable = await this.readableChannel(repositories, base, { kind });
+            const settings = getChatSettings(this.pack, address.kind);
+            const readable = await this.readableChannel(repositories, base, address);
 
             if (await accounts.holdOffDeletion(accountId, this.clock.now())) {
                 await chat.markRead(chatChannelKey(readable.channel), base.id, seq);

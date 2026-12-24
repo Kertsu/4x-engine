@@ -32,12 +32,12 @@ const ReadChatRequest = z.object({ seq: z.int().min(0) });
 const PostChatMessageRequest = z.object({ text: z.string() });
 
 export function registerChatRoutes({ app, services, callers }: RouteContext) {
-    /** The two routes of a channel, at `path`: `parse` reads whose it is and which from the path. */
+    /** The routes of a channel, under `path`: `parse` reads whose it is and which from the path. */
     const registerChannel = (
         path: string,
         parse: (params: unknown) => { baseId: string; address: ChatAddress }
     ) => {
-        app.get(path, async (request, reply) => {
+        app.get(`${path}/messages`, async (request, reply) => {
             const { baseId, address } = parse(request.params);
             const { after } = ListChatMessagesRequest.parse(request.query);
             const accountId = await callers.accountIdOf(request);
@@ -47,7 +47,7 @@ export function registerChatRoutes({ app, services, callers }: RouteContext) {
                 .send(await services.chat.listMessages(accountId, baseId, address, after));
         });
 
-        app.post(path, async (request, reply) => {
+        app.post(`${path}/messages`, async (request, reply) => {
             const { baseId, address } = parse(request.params);
             const { text } = PostChatMessageRequest.parse(request.body);
             const accountId = await callers.accountIdOf(request);
@@ -56,13 +56,21 @@ export function registerChatRoutes({ app, services, callers }: RouteContext) {
                 .status(StatusCodes.CREATED)
                 .send(await services.chat.postMessage(accountId, baseId, address, text));
         });
+
+        app.post(`${path}/read`, async (request, reply) => {
+            const { baseId, address } = parse(request.params);
+            const { seq } = ReadChatRequest.parse(request.body);
+            const accountId = await callers.accountIdOf(request);
+
+            return reply.send(await services.chat.markRead(accountId, baseId, address, seq));
+        });
     };
 
-    registerChannel("/bases/:baseId/chat/:kind/messages", (params) => {
+    registerChannel("/bases/:baseId/chat/:kind", (params) => {
         const { baseId, kind } = ChatParams.parse(params);
         return { baseId, address: { kind } };
     });
-    registerChannel("/bases/:baseId/chat/direct/:otherBaseId/messages", (params) => {
+    registerChannel("/bases/:baseId/chat/direct/:otherBaseId", (params) => {
         const { baseId, otherBaseId } = DirectChatParams.parse(params);
         return { baseId, address: { kind: "direct", otherBaseId } };
     });
@@ -74,14 +82,6 @@ export function registerChatRoutes({ app, services, callers }: RouteContext) {
         return reply
             .header("Cache-Control", "no-store")
             .send(await services.chat.summary(accountId, baseId));
-    });
-
-    app.post("/bases/:baseId/chat/:kind/read", async (request, reply) => {
-        const { baseId, kind } = ChatParams.parse(request.params);
-        const { seq } = ReadChatRequest.parse(request.body);
-        const accountId = await callers.accountIdOf(request);
-
-        return reply.send(await services.chat.markRead(accountId, baseId, kind, seq));
     });
 
     app.get("/bases/:baseId/chat/direct", async (request, reply) => {

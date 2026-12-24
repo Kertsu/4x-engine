@@ -222,7 +222,7 @@ it("sums up a full channel in few statements, along indexes, whatever is unread"
     // The most there is to read: all of the messages are the base's own.
     expect(await summaryOf(quiet)).toEqual({ unread: 0, statements, read: KEPT - 1 });
     for (const baseId of [busy, quiet]) {
-        await services.chat.markRead(baseId, baseId, "world", KEPT);
+        await services.chat.markRead(baseId, baseId, { kind: "world" }, KEPT);
         expect(await summaryOf(baseId)).toEqual({ unread: 0, statements, read: 0 });
     }
 }, 120_000);
