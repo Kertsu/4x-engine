@@ -3,7 +3,7 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { reinforcementArrivals, type ArrivalKind } from "@4x-engine/application";
+import { attackArrivals, reinforcementArrivals, type ArrivalKind } from "@4x-engine/application";
 import { addMilliseconds, addSeconds, MAX_TRIES, type Army } from "@4x-engine/core";
 import { schema } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
@@ -92,7 +92,7 @@ async function view({ id, headers }: Player) {
 }
 
 /** What the tests read of a report; the rest is compared as a whole. */
-type Payload = { allyLosses?: Record<string, Army>; lost?: Army };
+type Payload = { result?: object; allyLosses?: Record<string, Army>; lost?: Army };
 
 async function reports({ id, headers }: Player) {
     const response = await app.inject({ url: `/bases/${id}/reports`, headers });
@@ -321,6 +321,44 @@ describe("at the same instant as an attack", () => {
         expect((await reports(ally)).map(({ type }) => type)).toEqual(["reinforcement.returned"]);
         state.now = addSeconds(arrivesAt, 60);
         expect((await view(ally)).units).toEqual(TROOPS);
+    });
+
+    it("those whose arrival is ended don't fight for anybody, also when an attacker was saved first", async () => {
+        const [host, ally, raider, friend] = await players([6, 0], [0, 0], [12, 0], [18, 0]);
+        await allianceOf(host, ally);
+        await allianceOf(raider, friend);
+        // It grants a second march.
+        expect((await post(raider, "/role", { roleId: "role-a" })).statusCode).toBe(200);
+        const { id, arrivesAt } = await reinforce(ally, host);
+        const other = await reinforce(raider, friend);
+        const sent = await attack(raider, host, { "unit-a": 5 });
+        expect([sent.arrivesAt, other.arrivesAt]).toEqual([arrivesAt, arrivesAt]);
+        // The raider's own troops come first of the two, and settle it to that instant.
+        const first = "00000000-0000-4000-8000-000000000000";
+        await state.database.execute(`
+            update arrivals set id = '${first}', detail_id = '${first}' where id = '${other.id}';
+            update reinforcements set id = '${first}' where id = '${other.id}'
+        `);
+        const failing: ArrivalKind = {
+            ...reinforcementArrivals,
+            apply: (context) =>
+                context.arrival.id === id
+                    ? Promise.reject(new Error("told to fail"))
+                    : reinforcementArrivals.apply(context),
+        };
+        state.now = arrivesAt;
+        await startWorker(state, [failing, attackArrivals]).processDue();
+        // The attack waits for the troops.
+        expect(await waitingIds(state)).toEqual([id, sent.id].toSorted());
+
+        expect((await cancel(id)).statusCode).toBeLessThan(300);
+
+        const attacked = (await reports(host)).find(({ type }) => type === "base.attacked")!;
+        expect(attacked.payload).not.toHaveProperty("allyLosses");
+        const { marches } = (
+            await app.inject({ url: `/bases/${raider.id}`, headers: raider.headers })
+        ).json();
+        expect(marches[0].result).toEqual(attacked.payload.result);
     });
 });
 

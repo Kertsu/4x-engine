@@ -45,7 +45,7 @@ export type SettleSources = {
     rallies(ids: Array<string>): Promise<Array<Rally>>;
     /** Arrivals at the given nodes, each on its world's map, at or before `upTo`. */
     nodeArrivals(upTo: Date, points: Array<NodePoint>): Promise<Array<NodeArrival>>;
-    /** A landed attack's result, once its defender has saved it; null before that. */
+    /** A landed rally's result, once its defender has saved it; null before that. */
     attackResult(attackId: string): Promise<AttackResult | null>;
     /** What is known of these deployments' fights at their hosts; see fightsOf. */
     hostFights(reinforcementIds: Array<string>): Promise<ReadonlyMap<string, HostFights>>;
@@ -66,16 +66,31 @@ export type SettleSources = {
 };
 
 /**
- * Which of the base's attacks to resolve: `all` that have arrived (to show their results), or
- * only those whose `returns` are due, which is all the base's own state depends on.
+ * Which of the base's rallies on other bases to resolve: `all` that have arrived (to show their
+ * results), or only those whose `returns` are due, which is all the base's own state depends on.
  */
 export type AttackScope = "all" | "returns";
 
 /**
+ * How to settle: which attacks to resolve (default `all`), and which marches' attacks on the base
+ * land in this settle, by march id (see SettleInputs.landing).
+ */
+export type SettleOptions = {
+    scope?: AttackScope;
+    landing?: ReadonlyArray<string>;
+    /** Shares the other bases that are replayed with other settles before any of them is saved. */
+    replayed?: ReplayedBases;
+};
+
+/** The other bases replayed so far, by id and moment. */
+export type ReplayedBases = Map<string, Base | null>;
+
+/**
  * Settles a base to `now` with everything its marches need from other bases: arrivals at
- * the spawns and nodes they target, and the result of each attack on another base.
+ * the spawns and nodes they target, and the result of each rally's attack on another base. That
+ * of a march alone is saved when its arrival is processed, so nothing works it out here.
  *
- * An attack's result is the defender's state when it lands, so it is resolved by settling the
+ * A rally's result is the defender's state when it lands, so it is resolved by settling the
  * defender to the attack's arrivesAt. A base's state there depends only on its own marches'
  * returns before then, and each return comes strictly after its march arrived, so every step of
  * that recursion goes back in time and it ends, even when two bases attack each other. Nothing
@@ -84,7 +99,7 @@ export type AttackScope = "all" | "returns";
  * can no longer be replayed from before that point).
  *
  * The fights the base's own deployments took part in are saved with the deployments. A host is
- * replayed, without saving, only for an attack that has landed there and isn't saved yet, up to
+ * replayed, without saving, only for a rally that has landed there and isn't saved yet, up to
  * that landing (see resolveDefences). A host's replay needs nothing from its allies: their
  * deployments carry everything they fight with, fixed when sent or recalled.
  *
@@ -97,9 +112,10 @@ export function settleWith(
     sources: SettleSources,
     base: Base,
     now: Date,
-    scope: AttackScope = "all"
+    options: SettleOptions = {}
 ): Promise<Base> {
-    return replay(pack, sources, base, now, scope, { scouts: new Map(), bases: new Map() });
+    const { replayed = new Map() } = options;
+    return replay(pack, sources, base, now, options, { scouts: new Map(), bases: replayed });
 }
 
 /** What the replays behind one settle share. */
@@ -110,9 +126,9 @@ type Replays = {
     /**
      * The other bases replayed so far, by id and moment. Bases that garrison each other ask for
      * one moment of one base along many ways, so without this their number would double with each
-     * attack that isn't saved.
+     * rally that isn't saved.
      */
-    bases: Map<string, Base | null>;
+    bases: ReplayedBases;
 };
 
 async function replay(
@@ -120,7 +136,7 @@ async function replay(
     sources: SettleSources,
     base: Base,
     now: Date,
-    scope: AttackScope,
+    { scope = "all", landing }: SettleOptions,
     replays: Replays
 ): Promise<Base> {
     const spawns = unresolvedTargets(base, (march) =>
@@ -139,9 +155,8 @@ async function replay(
     for (const march of base.marches) {
         const dueAt = scope === "all" ? march.arrivesAt : march.returnsAt;
 
-        if (march.targetBaseId !== null && !march.result && dueAt <= now) {
+        if (march.rally && march.targetBaseId !== null && !march.result && dueAt <= now) {
             if (
-                march.rally &&
                 !rallyParticipantsAt(
                     getRallyReplay(rallies, march.rally.id),
                     rallies.memberships,
@@ -150,7 +165,7 @@ async function replay(
             ) {
                 continue;
             }
-            const result = await resolveAttack(pack, sources, march, replays);
+            const result = await resolveAttack(pack, sources, march, march.rally.id, replays);
             attackResults.set(march.id, attackResultFor(result, base.id));
         }
     }
@@ -191,6 +206,7 @@ async function replay(
     const settled = settle(pack, base, now, {
         spawnArrivals,
         rallies,
+        landing,
         attackResults,
         reinforcementDefences,
         scoutLandings,
@@ -206,9 +222,10 @@ async function replay(
 /**
  * Earlier scouts can affect event rewards; same-time scout reports cannot affect this intel.
  *
- * Shipments that reach the target at the same instant land before the scout. Earlier ones are in
- * its saved state, but one of the same instant may still be on the list of arrivals: this settle
- * may be the one it is about to land in. Until scouts are on that list too, they are added here.
+ * Attacks and shipments that reach the target at the same instant land before the scout. Earlier
+ * ones are in its saved state, but one of the same instant may still be on the list of arrivals:
+ * this settle may be the one it is about to land in. Until scouts are on that list too, they are
+ * added here.
  *
  * A scout may have arrived before the other base's last save without a result: a server with a late
  * clock sent it before sends counted from what is saved. It finds that base as it was saved, so
@@ -238,8 +255,12 @@ async function resolveScout(
     }
 
     const arrival = { ...replays, scoutsBefore: arrivesAt };
-    const local = await replay(pack, sources, base, arrivesAt, "returns", arrival);
-    const remote = await replay(pack, sources, other, arrivesAt, "returns", arrival);
+    const landingWithIt = (isSender ? other : base).incoming
+        .filter((attack) => attack.arrivesAt.getTime() === arrivesAt.getTime())
+        .map((attack) => attack.marchId);
+    const options: SettleOptions = { scope: "returns", landing: landingWithIt };
+    const local = await replay(pack, sources, base, arrivesAt, options, arrival);
+    const remote = await replay(pack, sources, other, arrivesAt, options, arrival);
     const [sender, replayed] = isSender ? [local, remote] : [remote, local];
     const landing = await sources.transfersLandingAt(targetBaseId, arrivesAt);
     const target = landing.reduce(
@@ -414,33 +435,41 @@ async function replayedAt(
     const found = await sources.base(baseId);
     const replayed =
         found &&
-        (await replay(pack, sources, found, at, "returns", {
-            scouts: new Map(),
-            bases: replays.bases,
-        }));
+        (await replay(
+            pack,
+            sources,
+            found,
+            at,
+            { scope: "returns" },
+            {
+                scouts: new Map(),
+                bases: replays.bases,
+            }
+        ));
     replays.bases.set(key, replayed);
     return replayed;
 }
 
+/** What a rally's march on a base came to. */
 async function resolveAttack(
     pack: ContentPack,
     sources: SettleSources,
     march: March,
+    rallyId: string,
     replays: Replays
 ): Promise<AttackResult> {
-    const attackId = march.rally?.id ?? march.id;
-    const stored = await sources.attackResult(attackId);
+    const stored = await sources.attackResult(rallyId);
     if (stored) {
         return stored;
     }
 
     const { targetBaseId, arrivesAt } = march;
     const defender = await replayedAt(pack, sources, targetBaseId!, arrivesAt, replays);
-    const landed = defender?.incoming.find((attack) => attack.marchId === attackId)?.result;
+    const landed = defender?.incoming.find((attack) => attack.marchId === rallyId)?.result;
 
     // If the defender saved a settle past the landing while we read it, its row no longer lists
     // the attack, but the result it stored is now there.
-    return landed ?? (await sources.attackResult(attackId)) ?? { outcome: "no-target" };
+    return landed ?? (await sources.attackResult(rallyId)) ?? { outcome: "no-target" };
 }
 
 /**
@@ -449,7 +478,7 @@ async function resolveAttack(
  * `returns`, only those that can change when a deployment comes home by `now`: a fight that wipes
  * it out sends it home one full leg later, so only fights before `now` less a leg matter.
  *
- * They are saved with the deployment. Only when an attack on a host has landed by then and isn't
+ * They are saved with the deployment. Only when a rally on a host has landed by then and isn't
  * saved yet is that host replayed, to the last such landing and no further. In `returns` scope
  * that is strictly before `now`, since a leg takes time, and the replay reads other hosts the same
  * way, so every nested one goes back in time to an earlier landing and ends, even when bases
@@ -500,7 +529,7 @@ async function resolveDefences(
     return resolved;
 }
 
-/** A deployment's defences up to `at`, when an attack on its host lands that isn't saved. */
+/** A deployment's defences up to `at`, when a rally on its host lands that isn't saved. */
 async function defencesAt(
     pack: ContentPack,
     sources: SettleSources,

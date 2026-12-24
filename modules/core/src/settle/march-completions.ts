@@ -81,7 +81,8 @@ export function marchReturns(pack: ContentPack, base: Base, marchId: string): Ba
     const march = getMarch(base, marchId);
     const result = march.result;
     if (!result) {
-        // settleWith resolves every attack a return needs; a plain settle must be given them.
+        // settleWith resolves every rally's attack a return needs; a plain settle must be given
+        // them. A march's own is resolved by its arrival, and no base is settled past that.
         throw new Error(`march ${march.id} returns without a result`);
     }
 

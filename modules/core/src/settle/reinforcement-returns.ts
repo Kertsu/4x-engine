@@ -47,25 +47,25 @@ export function reinforcementDefences(base: Base, since: Date, now: Date): Array
                   .filter((defence) => defence.at > since && defence.at <= now)
                   .map((defence) => ({
                       at: defence.at,
-                      apply: (current: Base) => ({
-                          ...current,
-                          reports: fileReport(current.reports, {
-                              id: `${defence.attackId}:${row.id}`,
-                              type: "garrison.fought",
-                              at: defence.at,
-                              profileBaseIds: [row.hostBaseId, defence.attackerBaseId],
-                              payload: {
-                                  reinforcementId: row.id,
-                                  hostBaseId: row.hostBaseId,
-                                  attackId: defence.attackId,
-                                  attackerBaseId: defence.attackerBaseId,
-                                  winner: defence.winner,
-                                  lost: defence.lost,
-                              },
-                          }),
-                      }),
+                      apply: (current: Base) => garrisonFought(current, row, defence),
                   }))
     );
+}
+
+/** Files the sender's `garrison.fought` report of its deployment's fight, dated at its landing. */
+export function garrisonFought(
+    sender: Base,
+    { id, hostBaseId }: Reinforcement,
+    { attackId, attackerBaseId, at, winner, lost }: ReinforcementDefence
+): Base {
+    const reports = fileReport(sender.reports, {
+        id: `${attackId}:${id}`,
+        type: "garrison.fought",
+        at,
+        profileBaseIds: [hostBaseId, attackerBaseId],
+        payload: { reinforcementId: id, hostBaseId, attackId, attackerBaseId, winner, lost },
+    });
+    return { ...sender, reports };
 }
 
 /**

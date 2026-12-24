@@ -724,14 +724,20 @@ export const baseAttacks = pgTable(
         modifiers: jsonb("modifiers").$type<Array<CombatModifier>>(),
         loadPercent: doublePrecision("load_percent"),
         rallyId: uuid("rally_id").references(() => rallies.id),
+        /**
+         * True for a march's attack, whose landing is on the list of arrivals; null for a rally's,
+         * which isn't yet. A server from before that leaves it out, so during a deploy it can't
+         * send an attack that nobody would land.
+         */
+        scheduled: boolean("scheduled"),
         result: jsonb("result").$type<AttackResult>(),
     },
     (t) => [
         index("base_attacks_defender_base_id_idx").on(t.defenderBaseId),
         check(
             "base_attacks_deployment",
-            sql`(${t.rallyId} is null and ${t.army} is not null and ${t.modifiers} is not null and ${t.loadPercent} is not null)
-                or (${t.rallyId} = ${t.marchId} and ${t.rallyId} is not null and ${t.army} is null and ${t.modifiers} is null and ${t.loadPercent} is null)`
+            sql`(${t.rallyId} is null and ${t.scheduled} is not null and ${t.army} is not null and ${t.modifiers} is not null and ${t.loadPercent} is not null)
+                or (${t.rallyId} = ${t.marchId} and ${t.rallyId} is not null and ${t.scheduled} is null and ${t.army} is null and ${t.modifiers} is null and ${t.loadPercent} is null)`
         ),
     ]
 );

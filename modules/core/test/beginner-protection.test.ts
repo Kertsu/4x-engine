@@ -26,6 +26,7 @@ import {
     type ContentPack,
     type SettleSources,
 } from "../src/index.js";
+import { landAttacks } from "./attack-landings.js";
 
 const DAY = 86_400;
 const untilBuilding = { buildingId: "hall", level: 3 };
@@ -297,7 +298,23 @@ const forfeitedAt = (seconds: number) => ({
     beginnerProtectionForfeitedAt: at(seconds),
 });
 
-/** The march's result as each side works it out, a day later. */
+/** Both as they are saved when everything on the list was processed for a day. */
+async function landed(running: ContentPack, attacker: Base, target: Base): Promise<[Base, Base]> {
+    const world = new Map([attacker, target].map((base) => [base.id, base]));
+    await landAttacks(
+        {
+            pack: running,
+            sources: sources([attacker, target]),
+            ids: () => world.keys(),
+            load: (id) => world.get(id)!,
+            save: (base) => world.set(base.id, base),
+        },
+        at(DAY)
+    );
+    return [world.get(attacker.id)!, world.get(target.id)!];
+}
+
+/** The march's result as each side has it, once it landed. */
 async function resultOf(defender: Base) {
     const attacker = startAttack(
         unprotecting,
@@ -309,13 +326,11 @@ async function resultOf(defender: Base) {
     const march = attacker.marches[0];
     expect(march.arrivesAt).toEqual(at(60));
     const target = { ...defender, incoming: [attackOf(unprotecting, attacker, march)] };
-    const read = sources([attacker, target]);
+    const [attacking, defending] = await landed(pack, attacker, target);
 
-    const attacking = await settleWith(pack, read, attacker, at(DAY));
-    const defending = await settleWith(pack, read, target, at(DAY));
-    const outcome = attacking.marches[0].result?.outcome;
-    expect(defending.incoming[0].result?.outcome).toBe(outcome);
-    return outcome;
+    const { result } = attacking.marches[0];
+    expect(defending.reports).toMatchObject([{ type: "base.attacked", payload: { result } }]);
+    return result?.outcome;
 }
 
 /**
@@ -353,7 +368,7 @@ describe("a march that lands", () => {
             ...beginner,
             incoming: [attackOf(unprotecting, attacker, attacker.marches[0])],
         };
-        const acted = attackFrom(settle(pack, target, at(60)), at(60));
+        const acted = attackFrom(settle(pack, target, at(60), { landing: ["march"] }), at(60));
         expect(acted.incoming[0].result).toEqual({ outcome: "no-target" });
         expect(isShielded(acted, 60)).toBe(false);
     });
@@ -381,6 +396,30 @@ describe("a later pack", () => {
         const lower = packWith({ seconds: DAY, untilBuilding: { ...untilBuilding, level: 2 } });
         expect(isShielded(levels([2, 0]), 1, lower)).toBe(false);
         expect(isShielded(levels([2, 0]), 1)).toBe(true);
+    });
+
+    it("changes neither side of a battle that landed before it", async () => {
+        const order = { id: "march", target: beginner };
+        const attacker = startAttack(unprotecting, veteran, order, army, t0);
+        const target = {
+            ...beginner,
+            incoming: [attackOf(unprotecting, attacker, attacker.marches[0])],
+        };
+        const [attacking, defending] = await landed(unprotecting, attacker, target);
+        const read = sources([attacking, defending]);
+
+        // Each is read again only once the new pack is live, which protects the target then.
+        const home = await settleWith(pack, read, attacking, at(DAY / 2));
+        const robbed = await settleWith(pack, read, defending, at(DAY / 2));
+
+        expect(isShielded(robbed, 60)).toBe(true);
+        const { result, returned } = home.marches[0];
+        expect(result).toMatchObject({ outcome: "fought", loot: { wood: 10 } });
+        expect(returned).toBe(true);
+        expect(robbed.reports).toMatchObject([{ payload: { result, lost: { wood: 10 } } }]);
+        expect(home.resources.wood + robbed.resources.wood).toBe(
+            veteran.resources.wood + beginner.resources.wood
+        );
     });
 
     it("never brings back what was forfeited, also while the pack had no protection", () => {

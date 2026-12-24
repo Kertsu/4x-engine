@@ -1,17 +1,15 @@
-import { settle } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-import { loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
-import { fixturePack } from "./content-packs.js";
+import { attackPack, RALLY_WAIT_SECONDS, removePack } from "./attack-players.js";
 import { createApp } from "./test-app.js";
 import { expectSessions, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const pack = loadContentPack(fixturePack);
+let contentPackDir: string;
 let timestamp = Date.parse("2026-01-01T00:00:00Z");
 const clock = { now: () => new Date(timestamp) };
 let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
@@ -20,11 +18,12 @@ let database: ReturnType<typeof connect>;
 let transactions: PgUnitOfWork;
 
 beforeAll(async () => {
+    contentPackDir = await attackPack();
     postgres = await startPostgres();
     const databaseUrl = await postgres.createDatabase();
     app = await createApp({
         databaseUrl,
-        contentPackDir: fixturePack,
+        contentPackDir,
         authSecret: "test",
         clock,
     });
@@ -36,6 +35,7 @@ afterAll(async () => {
     await database?.close();
     await app?.close();
     await postgres?.stop();
+    await removePack(contentPackDir);
 });
 
 type Marches = { marches: Array<{ id: string; arrivesAt: string }> };
@@ -73,6 +73,17 @@ async function player(units: number) {
             const { id: marchId, arrivesAt } = sent.json<Marches>().marches.at(-1)!;
             return { marchId, arrivesAt: Date.parse(arrivesAt) };
         },
+        /** Starts a rally of an alliance of its own. */
+        rally: async (targetId: string) => {
+            await request("POST", "/alliance", { name: `A ${id.slice(0, 8)}` });
+            const sent = await request("POST", "/rallies", {
+                baseId: targetId,
+                waitSeconds: RALLY_WAIT_SECONDS,
+                army: { "unit-a": units },
+            });
+            expect(sent.statusCode, sent.body).toBe(201);
+            return { rallyId: sent.json<Marches>().marches.at(-1)!.id };
+        },
     };
 }
 
@@ -92,12 +103,13 @@ it("settles a defender without the attack that is recalled while it is saved", a
             `wait_event_type = 'Lock' and query like 'update "marches"%'`,
             1
         );
-        // The defender still reads the attack, which has landed by now.
+        // The attack is still on the list for the defender, and overdue by now. The recall holds
+        // both bases.
         timestamp = arrivesAt;
         saving = (async () => defender.save())();
         await expectSessions(
             database.db,
-            `wait_event_type = 'Lock' and query like 'update "base_attacks"%'`,
+            `wait_event_type = 'Lock' and query like '%from "bases"%for update'`,
             1
         );
     });
@@ -113,19 +125,17 @@ it("settles a defender without the attack that is recalled while it is saved", a
     expect((await attacker.get()).marches[0].result).toEqual({ outcome: "recalled" });
 });
 
-it("saves a base twice in one unit of work with the attack that landed", async () => {
-    const [attacker, defender] = [await player(5), await player(1)];
-    const { marchId, arrivesAt } = await attacker.attack(defender.id);
-    timestamp = arrivesAt;
+it("keeps the first result of a rally when one unit of work saves its target twice", async () => {
+    const [leader, defender] = [await player(5), await player(1)];
+    const { rallyId } = await leader.rally(defender.id);
 
     await transactions.run(async ({ bases, attacks }) => {
         const base = (await bases.findByIdForUpdate(defender.id))!;
-        const landed = { ...settle(pack, base, clock.now()), reports: [] };
-        expect(landed.incoming).toMatchObject([{ marchId, result: { outcome: "fought" } }]);
-        await bases.update(landed);
-        const saved = await attacks.result(marchId);
-        await bases.update({ ...landed, version: landed.version + 1 });
-        expect(await attacks.result(marchId)).toEqual(saved);
+        const endedAs = (outcome: "no-target" | "recalled") =>
+            base.incoming.map((attack) => ({ ...attack, result: { outcome } }));
+        await bases.update({ ...base, incoming: endedAs("no-target") });
+        await bases.update({ ...base, incoming: endedAs("recalled"), version: base.version + 1 });
+        expect(await attacks.result(rallyId)).toEqual({ outcome: "no-target" });
     });
 
     expect(await defender.get()).toMatchObject({ incoming: [] });
@@ -164,7 +174,7 @@ it("refuses a recall that waits for the save of its landing", async () => {
     let saving: ReturnType<typeof defender.save> | undefined;
     let recalling: ReturnType<typeof attacker.recall> | undefined;
     await database.db.transaction(async (holder) => {
-        // It has stored the result, and waits to file the report.
+        // It has taken the attack off the list, and waits to file the report.
         await holder.execute("lock table reports in share mode");
         timestamp = arrivesAt;
         saving = (async () => defender.save())();
@@ -177,7 +187,7 @@ it("refuses a recall that waits for the save of its landing", async () => {
         recalling = (async () => attacker.recall(marchId))();
         await expectSessions(
             database.db,
-            `wait_event_type = 'Lock' and query like 'delete from "base_attacks"%'`,
+            `wait_event_type = 'Lock' and query like '%from "bases"%for update'`,
             1
         );
     });

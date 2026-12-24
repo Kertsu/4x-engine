@@ -251,6 +251,7 @@ export * from "./gather/node.js";
 export * from "./gather/node-repository.js";
 
 export * from "./attack/incoming-attack.js";
+export * from "./attack/attack-arrival.js";
 export * from "./attack/attack-repository.js";
 
 export * from "./report/report.js";

@@ -134,3 +134,24 @@ it("reads them soon also when a rally landed at each and nobody saved it", async
         }
     }
 });
+
+it("lands a march with each host of a rally worked out once for everybody in it", async () => {
+    const members = await circle();
+    for (const [index, member] of members.entries()) {
+        const leader = await attackPlayer(app, state, { at: [20, 6 * index] });
+        await allianceOf(leader);
+        await leader.rally(member, 4);
+    }
+    const raider = await attackPlayer(app, state, { at: [30, 0], units: 1 });
+    state.now = addSeconds(state.now, RALLY_WAIT_SECONDS + HOURS_AWAY * 3600);
+    const { arrivesAt } = await raider.attack(members[0]);
+    state.now = arrivesAt;
+
+    const landing = await queriesOf(async () => {
+        expect(await worker().processDue()).toMatchObject({ applied: 1 });
+        return { statusCode: 200 };
+    });
+
+    // The raider and the three allies, and each of these once more, to the rally there.
+    expect(loads(landing)).toHaveLength(4 + 3);
+});

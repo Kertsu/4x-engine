@@ -12,7 +12,7 @@ import {
     fromStoredDefences,
     toStoredDefences,
 } from "../mapper/reinforcement-mapper.js";
-import { baseAttacks, bases, reinforcements } from "../schema.js";
+import { arrivalBases, baseAttacks, bases, reinforcements } from "../schema.js";
 
 /**
  * The rows a base's settle needs: its own until it has saved their return, and those it hosts
@@ -92,7 +92,7 @@ export class PgReinforcementRepository implements ReinforcementRepository {
                 unsavedAt: sql<Array<string>>`array(
                     select to_json(${baseAttacks.arrivesAt}) #>> '{}' from ${baseAttacks}
                     where ${baseAttacks.defenderBaseId} = ${reinforcements.hostBaseId}
-                    and ${baseAttacks.result} is null
+                    and ${baseAttacks.rallyId} is not null and ${baseAttacks.result} is null
                 )`,
             })
             .from(reinforcements)
@@ -106,6 +106,30 @@ export class PgReinforcementRepository implements ReinforcementRepository {
                 },
             ])
         );
+    }
+
+    async hostsOf(senderBaseIds: ReadonlyArray<string>): Promise<Array<string>> {
+        const earlierAtHost = this.db
+            .select({ id: arrivalBases.arrivalId })
+            .from(arrivalBases)
+            .where(
+                and(
+                    eq(arrivalBases.baseId, reinforcements.hostBaseId),
+                    lt(arrivalBases.dueAt, reinforcements.recalledAt)
+                )
+            );
+        const rows = await this.db
+            .select({ id: reinforcements.hostBaseId })
+            .from(reinforcements)
+            .where(
+                and(
+                    inArray(reinforcements.senderBaseId, [...senderBaseIds]),
+                    reinforcements.arrived,
+                    not(reinforcements.returned),
+                    or(isNull(reinforcements.recalledAt), exists(earlierAtHost))
+                )
+            );
+        return [...new Set(rows.map(({ id }) => id))];
     }
 
     async arrive(id: string): Promise<void> {
