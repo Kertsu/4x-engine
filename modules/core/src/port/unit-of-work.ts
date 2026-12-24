@@ -16,6 +16,7 @@ import type { NodeRepository } from "../gather/node-repository.js";
 import type { IdentityRepository } from "../identity/identity-repository.js";
 import type { LiveTicketRepository } from "../live/live-ticket-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
+import type { NotificationRepository } from "../notification/notification-repository.js";
 import type { PrizeRepository } from "../prize/prize-repository.js";
 import type { RallyRepository } from "../rally/rally-repository.js";
 import type { ReceiptRepository } from "../receipt/receipt-repository.js";
@@ -49,6 +50,7 @@ export type Repositories = {
     allianceBuildHelp: AllianceBuildHelpRepository;
     allianceInvites: AllianceInviteRepository;
     chat: ChatRepository;
+    notifications: NotificationRepository;
     events: EventRepository;
     worlds: WorldRepository;
     matches: MatchRepository;
@@ -84,8 +86,8 @@ export type UnitOfWork = {
     /**
      * Like run, but without the work lock, so it neither waits for `runAlone` and `tryAlone` nor
      * holds them up. Only for short work that nothing done alone changes or reads: the check of
-     * the session on every request, and the read of an identity by a sign-in that may create no
-     * account, which takes no lock.
+     * the session on every request, the read of an identity by a sign-in that may create no
+     * account, which takes no lock, and the dispatcher's claims and saves of push notifications.
      */
     runWithoutWorkLock<T>(work: Work<T>): Promise<T>;
     /**

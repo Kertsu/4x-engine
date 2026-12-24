@@ -33,6 +33,7 @@ import { PgIdentityRepository } from "../repository/pg-identity-repository.js";
 import { PgLiveTicketRepository } from "../repository/pg-live-ticket-repository.js";
 import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
+import { PgNotificationRepository } from "../repository/pg-notification-repository.js";
 import { PgPrizeRepository } from "../repository/pg-prize-repository.js";
 import { PgRallyRepository } from "../repository/pg-rally-repository.js";
 import { PgReceiptRepository } from "../repository/pg-receipt-repository.js";
@@ -186,6 +187,7 @@ function repositoriesOf(
         allianceBuildHelp: new PgAllianceBuildHelpRepository(executor),
         allianceInvites: new PgAllianceInviteRepository(executor),
         chat: new PgChatRepository(executor),
+        notifications: new PgNotificationRepository(executor),
         events: new PgEventRepository(executor, snapshots),
         worlds: new PgWorldRepository(executor),
         matches: new PgMatchRepository(executor),

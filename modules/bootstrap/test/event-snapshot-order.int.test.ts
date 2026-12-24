@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 
+import { DomainEventBus } from "@4x-engine/application";
 import {
     addSeconds,
     EventDefinitionSchema,
@@ -369,6 +370,45 @@ it("lets a defender score first in a window while its attacker's recall is saved
 
     expect((await recalling).statusCode).toBe(200);
     expect((await acting).statusCode).toBe(200);
+    expect(await points()).toEqual([1, 1, 1]);
+});
+
+it("lets a player's action score first in a window while another's before-commit work runs", async () => {
+    const reached = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const domainEvents = new DomainEventBus(() => {});
+    domainEvents.listen("march.dispatched", (_event, { beforeCommit }) =>
+        beforeCommit(async () => {
+            reached.resolve();
+            await gate.promise;
+        })
+    );
+    const app = await boot({ domainEvents });
+    const account = await createAccount(app);
+    const attacker = await found(app, account);
+    const target = await found(app, await createAccount(app));
+    const player = await tokenPlayer(app);
+    await openWindows(app);
+    const post = (url: string, payload: object) =>
+        app.inject({
+            method: "POST",
+            url: `/bases/${attacker}/${url}`,
+            headers: account.headers,
+            payload,
+        });
+    await database.execute(`update bases set units = '{"unit": 1}' where id = '${attacker}'`);
+    const built = await post("builds", { buildingId: "mine" });
+    expect(built.statusCode, built.body).toBe(201);
+    // The upgrade has finished, so sending the march saves its points.
+    now = addSeconds(now, 60);
+
+    const sending = post("marches", { baseId: target, army: { unit: 1 } });
+    await reached.promise;
+    const acting = await player.useToken();
+    gate.resolve();
+
+    expect(acting.statusCode, acting.body).toBe(200);
+    expect((await sending).statusCode).toBe(201);
     expect(await points()).toEqual([1, 1, 1]);
 });
 

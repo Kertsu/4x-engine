@@ -18,8 +18,8 @@ const MAX_PORT = 65_535;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 20 * MS_PER_SECOND;
 
 /**
- * Background work holds at most two connections at a time, one for arrivals and one for the other
- * loops (see createApp), so a request always has another.
+ * Background work holds at most two connections at a time, one in each of its lanes (see
+ * createApp), so a request always has another.
  */
 const MIN_POOL_SIZE = 3;
 
@@ -43,6 +43,9 @@ const DEFAULT_EVENT_FREEZE_POLL_SECONDS = 5;
 
 /** How often a server looks for due arrivals, unless configured. */
 const DEFAULT_ARRIVALS_POLL_SECONDS = 1;
+
+/** How often a server with a notification adapter looks for pushes to send, unless configured. */
+const DEFAULT_NOTIFICATIONS_POLL_SECONDS = 2;
 
 /** The signing key with DEV_AUTH=true when AUTH_SECRET is unset or empty. */
 const DEV_AUTH_SECRET = "dev-secret";
@@ -484,6 +487,9 @@ export function appConfigFromEnvironment(): AppConfig {
             max: MAX_LIMIT_SECONDS,
             unit: "seconds",
         }) ?? DEFAULT_PACK_ACTIVE_CHECK_SECONDS;
+    const notificationsPollSeconds =
+        numberEnv("NOTIFICATIONS_POLL_SECONDS", { max: MAX_LIMIT_SECONDS, unit: "seconds" }) ??
+        DEFAULT_NOTIFICATIONS_POLL_SECONDS;
     const eventHistoryDays = numberEnv("EVENT_HISTORY_DAYS", {
         min: 1,
         max: MAX_HISTORY_DAYS,
@@ -599,6 +605,8 @@ export function appConfigFromEnvironment(): AppConfig {
         eventFreezePollMs: eventFreezePollSeconds * MS_PER_SECOND || undefined,
         // 0 turns the loop off, for a server that must not process arrivals.
         arrivalsPollMs: arrivalsPollSeconds * MS_PER_SECOND || undefined,
+        // 0 turns the loop off, for a server that must not send.
+        notificationPollMs: notificationsPollSeconds * MS_PER_SECOND || undefined,
     };
 }
 

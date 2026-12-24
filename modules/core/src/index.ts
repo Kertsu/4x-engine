@@ -278,3 +278,8 @@ export * from "./chat/chat-errors.js";
 export * from "./chat/chat-message.js";
 export * from "./chat/chat-read.js";
 export * from "./chat/chat-repository.js";
+export * from "./notification/notification.js";
+export * from "./notification/notification-adapter.js";
+export * from "./notification/notification-device.js";
+export * from "./notification/notification-errors.js";
+export * from "./notification/notification-repository.js";
