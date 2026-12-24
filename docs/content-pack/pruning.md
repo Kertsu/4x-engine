@@ -26,7 +26,7 @@ The same pass prunes expired [quest progress](quests.md) once the period end is 
 
 ## Transfers
 
-The pass settles any base still waiting on its side of a [transfer](transfers.md) older than the margin. It removes the shipment only when both bases have saved through its arrival.
+Nothing to prune: a [transfer](transfers.md#landing) that lands, or goes back to its sender, is deleted in the transaction that saves the result, and no settle reads it again.
 
 ## Scouting
 

@@ -69,6 +69,15 @@ export type BaseRepository = {
      */
     lockByIds(ids: ReadonlyArray<string>, wait?: LockWait): Promise<void>;
     /**
+     * Locks the attacks whose results saving these bases will write, all in ascending id order.
+     * Work that saves several bases calls it before `lockReinforcementsOf`, so that it takes both
+     * kinds of rows in the order of a single save. An attacker's recall removes its attack before
+     * it saves its own base, without locking the defender's. Throws `RetryWork` when one of the
+     * attacks was removed since the bases were loaded: they were settled as if it had landed. With
+     * `wait`, gives up on them after its time instead of the ordinary limit.
+     */
+    lockAttacksOn(bases: ReadonlyArray<Pick<Base, "incoming">>, wait?: LockWait): Promise<void>;
+    /**
      * Locks the reinforcements that saving these bases will write, all in ascending id order. Work
      * that saves several bases of one world calls it before its first save: another base may be the
      * other end of theirs, and its save takes them in that order without locking these bases. With
@@ -150,13 +159,13 @@ export type BaseRepository = {
     /**
      * Bases whose saved state still waits on something that happened before `before`: a march
      * without a result that arrived then, an attack that landed then with no result, or a
-     * reinforcement return, transfer landing or scout landing that hasn't been saved.
+     * reinforcement return or scout landing that hasn't been saved.
      */
     staleIds(before: Date): Promise<Array<string>>;
     /**
      * Bases with unsaved work that may score in a window ending at `before`: marches or jobs
-     * started before then, outgoing transfers or scouts landing before then, or arrivals listing
-     * them that are due before then and still on the list.
+     * started before then, outgoing scouts landing before then, or arrivals listing them that are
+     * due before then and still on the list.
      */
     unsettledIds(before: Date): Promise<Array<string>>;
     /** Deletes expired quest periods at or before `before` whose base has saved past the reset. */

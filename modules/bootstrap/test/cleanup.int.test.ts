@@ -30,7 +30,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 
 /** One spawn on one map has rows, and a step for each other table. */
-const STEPS = 1 + 7;
+const STEPS = 1 + 6;
 
 /** A session that waits for the work lock alone, as cleanup and refunds do. */
 const WAITS_ALONE = "wait_event = 'advisory' and query like '%pg_advisory_xact_lock(%'";

@@ -36,7 +36,6 @@ import { recordScoutResult, recordScoutVisit } from "../scout/scout-landing.js";
 import type { ScoutLanding } from "../scout/scout-repository.js";
 import { compareArrivals } from "../shared/arrival-order.js";
 import { compareDates } from "../shared/time.js";
-import type { Transfer } from "../transfer/transfer.js";
 import { attackLands } from "./attack-landing.js";
 import type { Completion } from "./completion.js";
 import { attackLanded, marchArrives, marchReturns, nodeCompletions } from "./march-completions.js";
@@ -45,7 +44,6 @@ import {
     reinforcementReturns,
     withResolvedDefences,
 } from "./reinforcement-returns.js";
-import { transferCompletions } from "./transfer-completions.js";
 
 /** What a settle needs from outside the base; see settle. */
 export type SettleInputs = {
@@ -55,8 +53,6 @@ export type SettleInputs = {
     rallies?: RallyReplays;
     /** What this base's deployments fought at their hosts, by deployment id; see settleWith. */
     reinforcementDefences?: ReadonlyMap<string, Array<ReinforcementDefence>>;
-    /** Shipments sent or received by this base; each side settles on its own timeline. */
-    transfers?: Array<Transfer>;
     scoutLandings?: Array<ScoutLanding>;
     /** Results of this base's marches on other bases, by march id. */
     attackResults?: ReadonlyMap<string, MarchResult>;
@@ -176,7 +172,6 @@ function dueCompletions(
         ...reinforcementDefences(base, base.resourcesAt, now),
         ...reinforcementReturns(pack, base, now),
         ...attackLandings(pack, base, now, inputs),
-        ...transferCompletions(pack, base, now, inputs.transfers ?? []),
         ...eventDeliveries(pack, base, now, inputs.alliancePoints ?? []),
         ...(inputs.scoutLandings ?? []).map(({ scout, result }) => ({
             at: scout.arrivesAt,

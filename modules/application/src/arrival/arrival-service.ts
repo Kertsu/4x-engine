@@ -1011,7 +1011,7 @@ export class ArrivalService {
             }
             settled.set(baseId, await settleBase(this.pack, guarded, base, arrival.dueAt));
         }
-        const context = { arrival, bases: settled, repositories: guarded };
+        const context = { pack: this.pack, arrival, bases: settled, repositories: guarded };
         trace.inKind = kind.kind;
         const changed = await (trace.ending ? kind.end(context) : kind.apply(context));
         trace.inKind = null;
@@ -1023,7 +1023,9 @@ export class ArrivalService {
             }
             settled.set(base.id, base);
         }
-        // A save takes those of its base only, and the sender they share may be saving meanwhile.
+        // A save takes the rows of its base only, and others that write them don't lock that base:
+        // an attacker who recalls its march, or the sender that two hosts share.
+        await guarded.bases.lockAttacksOn([...settled.values()], wait);
         await guarded.bases.lockReinforcementsOf([...settled.values()], wait);
         for (const base of settled.values()) {
             await guarded.bases.update(await snapshotReportProfiles(this.pack, guarded, base));

@@ -71,7 +71,6 @@ import {
     scoutLockIds,
     scoutsInvolving,
 } from "./pg-scout-repository.js";
-import { transferAfterCheckpoint, transfersInvolving } from "./pg-transfer-repository.js";
 
 /** Two bases may not share a tile of one map; see the bases table. */
 const POSITION_CONSTRAINT = "bases_position_key";
@@ -84,6 +83,11 @@ const profileColumns = {
     unlocks: schema.bases.unlocks,
     renamedAt: schema.bases.renamedAt,
 };
+
+/** The attacks that a save of the base stores the result of. */
+function landedAttacks({ incoming }: Pick<Base, "incoming">): Base["incoming"] {
+    return incoming.filter((attack) => attack.result);
+}
 
 /** The key of a block's lock, within BASE_BLOCK_LOCK_CLASS. */
 function blockLockKey(mapWorldId: string, { x, y }: Tile): SQL {
@@ -379,7 +383,7 @@ export class PgBaseRepository implements BaseRepository {
     async staleIds(before: Date): Promise<Array<string>> {
         const marches = schema.marches;
         const attacks = schema.baseAttacks;
-        const { bases, reinforcements, scouts, transfers } = schema;
+        const { bases, reinforcements, scouts } = schema;
 
         const rows = await this.db
             .select({ id: marches.baseId })
@@ -412,18 +416,6 @@ export class PgBaseRepository implements BaseRepository {
             .union(
                 this.db
                     .select({ id: bases.id })
-                    .from(transfers)
-                    .innerJoin(bases, transfersInvolving(bases.id))
-                    .where(
-                        and(
-                            lt(transfers.arrivesAt, before),
-                            transferAfterCheckpoint(bases.resourcesAt)
-                        )
-                    )
-            )
-            .union(
-                this.db
-                    .select({ id: bases.id })
                     .from(scouts)
                     .innerJoin(bases, scoutsInvolving(bases.id))
                     .where(
@@ -435,7 +427,7 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     async unsettledIds(before: Date): Promise<Array<string>> {
-        const { arrivalBases, bases, marches, queueJobs: jobs, scouts, transfers } = schema;
+        const { arrivalBases, bases, marches, queueJobs: jobs, scouts } = schema;
 
         const rows = await this.db
             .select({ id: bases.id })
@@ -458,18 +450,6 @@ export class PgBaseRepository implements BaseRepository {
                             .select({ id: jobs.baseId })
                             .from(jobs)
                             .where(and(eq(jobs.baseId, bases.id), lt(jobs.startedAt, before)))})`,
-                        exists(
-                            this.db
-                                .select({ id: transfers.id })
-                                .from(transfers)
-                                .where(
-                                    and(
-                                        eq(transfers.fromBaseId, bases.id),
-                                        transferAfterCheckpoint(bases.resourcesAt),
-                                        lt(transfers.arrivesAt, before)
-                                    )
-                                )
-                        ),
                         exists(
                             this.db
                                 .select({ id: scouts.id })
@@ -987,7 +967,7 @@ export class PgBaseRepository implements BaseRepository {
 
     /** Stores the result of each attack this base's settle has landed; set once, never changed. */
     private async saveLandedAttacks(base: Base) {
-        for (const attack of base.incoming.filter((incoming) => incoming.result)) {
+        for (const attack of landedAttacks(base)) {
             await this.db
                 .update(schema.baseAttacks)
                 .set({ result: attack.result })
@@ -1049,6 +1029,29 @@ export class PgBaseRepository implements BaseRepository {
                         inArray(reinforcements.id, returnedIds)
                     )
                 );
+        }
+    }
+
+    async lockAttacksOn(
+        savedBases: ReadonlyArray<Pick<Base, "incoming">>,
+        wait?: LockWait
+    ): Promise<void> {
+        const ids = savedBases.flatMap((base) => landedAttacks(base).map(({ marchId }) => marchId));
+        if (ids.length === 0) {
+            return;
+        }
+
+        const { baseAttacks } = schema;
+        const locked = await withLockWait(this.db, wait, () =>
+            this.db
+                .select({ id: baseAttacks.marchId })
+                .from(baseAttacks)
+                .where(inArray(baseAttacks.marchId, ids))
+                .orderBy(asc(baseAttacks.marchId))
+                .for("update")
+        );
+        if (locked.length < ids.length) {
+            throw new RetryWork();
         }
     }
 

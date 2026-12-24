@@ -61,7 +61,6 @@ export type PruneCounts = {
     nodeArrivals: number;
     baseAttacks: number;
     reinforcements: number;
-    transfers: number;
     scouts: number;
     /** Alliance stints older than every retained replay and cooldown. */
     memberships: number;
@@ -148,9 +147,6 @@ export class PruneService {
         const reinforcements = await this.runStep(pass, (repositories) =>
             repositories.reinforcements.prune(horizon)
         );
-        const transfers = await this.runStep(pass, (repositories) =>
-            repositories.transfers.prune(horizon)
-        );
         const scouts = await this.runStep(pass, (repositories) =>
             repositories.scouts.prune(horizon)
         );
@@ -180,7 +176,6 @@ export class PruneService {
             nodeArrivals,
             baseAttacks,
             reinforcements,
-            transfers,
             scouts,
             memberships,
             roleStints,

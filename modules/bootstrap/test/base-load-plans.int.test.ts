@@ -67,7 +67,7 @@ const FILLER_ROWS = {
         select other_id, id, id, at, '{}', '[]', 0`,
     reinforcements: `(id, sender_base_id, host_base_id, army, modifiers, started_at, arrives_at)
         select other_id, id, id, '{}', '[]', at, at`,
-    transfers: `(id, from_base_id, to_base_id, sent, delivered, sent_at, arrives_at)
+    transfers: `(id, from_base_id, to_base_id, sent, delivered, sent_at, lands_at)
         select other_id, id, id, '{}', '{}', at, at`,
     scouts: `(id, sender_base_id, target_base_id, started_at, arrives_at, returns_at)
         select other_id, id, id, at, at, at`,
@@ -190,7 +190,8 @@ async function insertFillerRows(database: Connection["db"]) {
 
 /**
  * A base whose load runs every query there is: it attacks and is attacked, rallies, gathers,
- * scouts and is scouted, reinforces and is reinforced, gets a transfer, and is in an alliance that
+ * scouts and is scouted, by one that has just landed too, which looks for transfers of the same
+ * instant, reinforces and is reinforced, gets a transfer, and is in an alliance that
  * has points in a running and in a finished event.
  */
 async function insertBusyBase(database: Connection["db"]) {
@@ -342,6 +343,14 @@ async function insertTravel(
     await database.insert(schema.scouts).values([
         { ...trip, returnsAt, id: randomUUID(), senderBaseId: base.id, targetBaseId: enemy.id },
         { ...trip, returnsAt, id: randomUUID(), senderBaseId: enemy.id, targetBaseId: base.id },
+        {
+            ...trip,
+            arrivesAt: now,
+            returnsAt,
+            id: randomUUID(),
+            senderBaseId: enemy.id,
+            targetBaseId: base.id,
+        },
     ]);
     await database.insert(schema.transfers).values({
         id: randomUUID(),

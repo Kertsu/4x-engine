@@ -8,7 +8,7 @@ A reusable backend for mobile 4X / base-builder games. The engine knows how a 4X
 - **Packs are validated at startup.** Every pack file is checked against a Zod schema when the server boots. A broken pack stops the boot, and no player ever sees it.
 - **New behaviour is a named feature.** If the data can't express something, the engine gains a small generic feature (`heal`, `stun`, `aura`) that packs switch on. It never gains `if (unit === "knight")`.
 - **The server is authoritative.** Time, resources, combat and purchases are decided on the server. The client sends intents and displays results.
-- **Timers are lazy.** A timer stores `startedAt` and `endsAt`, and its state is computed when it is read. Production works the same way: `stored + rate × elapsed`, capped. Nothing ticks every second.
+- **Timers are lazy, shared moments are on time.** What only affects one base is a timer: it stores `startedAt` and `endsAt`, and its state is computed when it is read. Production works the same way: `stored + rate × elapsed`, capped. Nothing ticks every second. What several players share is processed once, when it happens, and its result is saved: transfers today, and one kind after the other marches, attacks, reinforcements, scouts and rallies, which are still worked out when read (see [on-time arrivals](docs/arrivals.md)).
 
 ## Docs
 

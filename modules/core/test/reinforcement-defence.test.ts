@@ -47,7 +47,7 @@ let stored: Map<string, AttackResult>;
 const sources: SettleSources = {
     base: async (id) => get(id),
     spawnArrivals: async () => [],
-    transferArrivals: async () => [],
+    transfersLandingAt: async () => [],
     scouts: { arrivals: async () => [], result: async () => null },
     rallies: async () => [],
     nodeArrivals: async () => [],

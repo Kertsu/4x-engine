@@ -154,6 +154,7 @@ function memoryList(rows: Map<string, ListedArrival>, sleep: (ms: number) => Pro
                         arrivals: arrivalsOf(held),
                         bases: {
                             lockByIds: async () => {},
+                            lockAttacksOn: async () => {},
                             lockReinforcementsOf: async () => {},
                         },
                         events: { limitSnapshotWait: () => {} },

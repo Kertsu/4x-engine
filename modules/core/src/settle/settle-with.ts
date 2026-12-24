@@ -31,6 +31,7 @@ import { scoutResultAtArrival, type ScoutResult } from "../scout/scout-landing.j
 import type { ScoutRepository } from "../scout/scout-repository.js";
 import type { Scout } from "../scout/scout.js";
 import { addMilliseconds, addSeconds } from "../shared/time.js";
+import { landTransfer } from "../transfer/transfer-landing.js";
 import type { Transfer } from "../transfer/transfer.js";
 import { settle } from "./settle.js";
 
@@ -45,8 +46,11 @@ export type SettleSources = {
     nodeArrivals(upTo: Date, points: Array<NodePoint>): Promise<Array<NodeArrival>>;
     /** A landed attack's result, once its defender has saved it; null before that. */
     attackResult(attackId: string): Promise<AttackResult | null>;
-    /** Shipments involving the base with arrival in (`after`, `upTo`], without reading its counterpart. */
-    transferArrivals(baseId: string, after: Date, upTo: Date): Promise<Array<Transfer>>;
+    /**
+     * Shipments to the base that arrive at exactly `at` and are still on the list of arrivals: a
+     * scout landing then sees them, as they come first (see resolveScout).
+     */
+    transfersLandingAt(baseId: string, at: Date): Promise<Array<Transfer>>;
     scouts: Pick<ScoutRepository, "arrivals" | "result">;
     /** Every alliance stint, past or current, of the given bases. */
     memberships(baseIds: Array<string>): Promise<Array<Membership>>;
@@ -163,11 +167,6 @@ async function replay(
     // In this order: a window finalised between the two reads then still counts its frozen totals.
     const savedWindows = await savedWindowsFor(pack, sources, base, schedules, now);
     const alliancePoints = await alliancePointsFor(pack, sources, base, savedWindows);
-    const transfers =
-        base.resourcesAt < now
-            ? await sources.transferArrivals(base.id, base.resourcesAt, now)
-            : [];
-
     const scoutRows =
         base.resourcesAt < now ? await sources.scouts.arrivals(base.id, base.resourcesAt, now) : [];
     const scoutLandings = [];
@@ -189,7 +188,6 @@ async function replay(
         rallies,
         attackResults,
         reinforcementDefences,
-        transfers,
         scoutLandings,
         nodeArrivals,
         allied,
@@ -200,7 +198,13 @@ async function replay(
     return scoutResults.size > 0 ? { ...settled, scoutResults } : settled;
 }
 
-/** Earlier scouts can affect event rewards; same-time scout reports cannot affect this intel. */
+/**
+ * Earlier scouts can affect event rewards; same-time scout reports cannot affect this intel.
+ *
+ * Shipments that reach the target at the same instant land before the scout. Earlier ones are in
+ * its saved state, but one of the same instant may still be on the list of arrivals: this settle
+ * may be the one it is about to land in. Until scouts are on that list too, they are added here.
+ */
 async function resolveScout(
     pack: ContentPack,
     sources: SettleSources,
@@ -227,7 +231,12 @@ async function resolveScout(
     const arrival = { resolved, before: arrivesAt };
     const local = await replay(pack, sources, base, arrivesAt, "returns", arrival);
     const remote = await replay(pack, sources, other, arrivesAt, "returns", arrival);
-    const [sender, target] = isSender ? [local, remote] : [remote, local];
+    const [sender, replayed] = isSender ? [local, remote] : [remote, local];
+    const landing = await sources.transfersLandingAt(targetBaseId, arrivesAt);
+    const target = landing.reduce(
+        (current, transfer) => landTransfer(pack, current, transfer),
+        replayed
+    );
     const result = scoutResultAtArrival(pack, target, scout, {
         allied: alliedBy([...sender.memberships, ...target.memberships]),
         senderScoutDetail: grantsAt(pack, sender, arrivesAt).scoutDetail,
