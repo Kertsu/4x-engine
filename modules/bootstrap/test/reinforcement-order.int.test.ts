@@ -273,6 +273,49 @@ it("takes the rows by id, whatever their order in the table", async () => {
     expect((await saving)?.statusCode).toBe(200);
 });
 
+it("saves a deployment wiped out at its host without waiting for its sender's base", async () => {
+    const [host, sender] = [await player(), await player()];
+    const row = fought(LOWER_ID, sender, host);
+    await insert({ ...row, recall: null, defences: [] });
+
+    // Its sender's action holds its own base meanwhile, and may come to wait for the host's.
+    await database.transaction(async (holder) => {
+        await holder.execute(`select from bases where id = '${sender.id}' for update`);
+        const saving = unitOfWork.run(async ({ bases }) => {
+            const base = (await bases.findByIdForUpdate(host.id))!;
+            await bases.update({ ...base, reinforcements: [row] });
+        });
+        await expect(saving).resolves.toBeUndefined();
+    });
+
+    expect(await unitOfWork.run((each) => each.reinforcements.findById(row.id))).toEqual(row);
+});
+
+it.each([
+    ["earlier", -10, RECALLED - 10],
+    ["at the same moment", 0, RECALLED],
+    ["later", 10, RECALLED],
+])("saves a fight and its end when a recall %s is stored", async (_when, offset, kept) => {
+    const [host, sender] = [await player(), await player()];
+    const row = fought(LOWER_ID, sender, host);
+    // Its way home is a second shorter, to tell the stored recall from the saved end.
+    const recall = {
+        at: addSeconds(start, RECALLED + offset),
+        returnsAt: addSeconds(start, HOME + offset - 1),
+    };
+    await insert({ ...row, recall, defences: [] });
+
+    await unitOfWork.run(async ({ bases }) => {
+        const base = (await bases.findByIdForUpdate(host.id))!;
+        await bases.update({ ...base, reinforcements: [row] });
+    });
+
+    const saved = (await unitOfWork.run((each) => each.reinforcements.findById(row.id)))!;
+    expect(saved.defences).toEqual(row.defences);
+    expect(saved.recall).toEqual(offset > 0 ? row.recall : recall);
+    expect(saved.recall!.at).toEqual(addSeconds(start, kept));
+});
+
 /** Two hosts, in the order an arrival saves them, with a deployment each of one shared sender. */
 async function twoHosts() {
     const [first, second] = [await player(), await player()].toSorted((left, right) =>
