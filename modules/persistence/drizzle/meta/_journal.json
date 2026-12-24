@@ -792,6 +792,13 @@
       "when": 1798137783165,
       "tag": "20261224184303_events_for_worlds",
       "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1798152760022,
+      "tag": "20261224225239_add_alliance_min_power",
+      "breakpoints": true
     }
   ]
 }

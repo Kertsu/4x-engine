@@ -2,10 +2,13 @@ import { randomUUID } from "node:crypto";
 
 import {
     AllianceErrors,
+    hasRequirements,
     joinAlliance,
     membershipChangeTime,
     memberJoinedReport,
+    powerOf,
     requireCooldownOver,
+    requireRequirementsMet,
     requireSameWorld,
     type Alliance,
     type AllianceRepository,
@@ -16,6 +19,7 @@ import {
     type Repositories,
 } from "@4x-engine/core";
 
+import { settleBase } from "../base/base-settlement.js";
 import type { PublishingRepositories } from "../domain-event/domain-event-bus.js";
 import { lockedReplaying } from "../rally/rally-locks.js";
 
@@ -28,8 +32,12 @@ export type Admission = {
     rankId?: string | null;
 };
 
-/** When a join counts from, and every stint of the base before it, read under the base's lock. */
-export type AdmissionTime = { joinedAt: Date; history: Array<Membership> };
+/**
+ * Read under the base's lock: this server's `now`, when the join counts from, and every stint of the
+ * base before it. `joinedAt` is later than `now` when a server whose clock is ahead dated what the
+ * join has to come after.
+ */
+export type AdmissionTime = { now: Date; joinedAt: Date; history: Array<Membership> };
 
 /** Throws `ALREADY_IN_ALLIANCE` for a base in one. The caller holds the base's lock. */
 export async function requireNoAlliance(
@@ -63,11 +71,39 @@ export async function lockForAdmission(
     // Whatever ends a stint of the base locks it, so none ends from here on.
     const history = await alliances.memberships([baseId]);
     const endedAt = history.flatMap(({ leftAt }) => (leftAt ? [leftAt] : []));
+    const now = clock.now();
 
     return {
-        joinedAt: membershipChangeTime(clock.now(), endedAt, settledTo, replayingIds),
+        now,
+        joinedAt: membershipChangeTime(now, endedAt, settledTo, replayingIds),
         history,
     };
+}
+
+/**
+ * Checks the alliance's requirements against the base as it is at `at`: settles it, throws when it
+ * doesn't meet them, and saves it otherwise, so the power that others see is the one that was
+ * checked. Does nothing for an alliance that requires nothing. The caller holds the base's lock and
+ * has found no other reason to refuse it.
+ *
+ * Throws `REQUIREMENTS_NOT_MET`.
+ */
+export async function settleAndCheckRequirements(
+    pack: ContentPack,
+    repositories: Repositories,
+    alliance: Alliance,
+    baseId: string,
+    at: Date
+): Promise<void> {
+    if (!hasRequirements(alliance)) {
+        return;
+    }
+
+    const { bases } = repositories;
+    const base = await settleBase(pack, repositories, (await bases.findById(baseId))!, at);
+    requireRequirementsMet(alliance, powerOf(pack, base));
+
+    await bases.update(base);
 }
 
 /**
@@ -79,17 +115,19 @@ export async function lockForAdmission(
  * which returns its last argument, and has checked its own way in.
  *
  * An approval needs no cooldown check: the base can't have left an alliance while its request
- * waited, since joining or founding one drops the request.
+ * waited, since joining or founding one drops the request. Only an open join has to meet the
+ * alliance's requirements, after every other check.
  *
- * Throws `ALREADY_IN_ALLIANCE`, `WRONG_WORLD`, `ALLIANCE_COOLDOWN`, `ALLIANCE_FULL` and
- * `RANK_FULL`.
+ * Throws `ALREADY_IN_ALLIANCE`, `WRONG_WORLD`, `ALLIANCE_COOLDOWN`, `ALLIANCE_FULL`,
+ * `RANK_FULL` and `REQUIREMENTS_NOT_MET`.
  */
 export async function admitBase(
     pack: ContentPack,
-    { alliances, bases, reports, domainEvents }: PublishingRepositories,
+    repositories: PublishingRepositories,
     { alliance, baseId, joinedBy, rankId }: Admission,
-    { joinedAt, history }: AdmissionTime
+    { now, joinedAt, history }: AdmissionTime
 ): Promise<Alliance> {
+    const { alliances, bases, reports, domainEvents } = repositories;
     await requireNoAlliance(alliances, baseId);
     requireSameWorld(alliance, (await bases.findIdentity(baseId))!.homeWorldId);
     if (joinedBy !== "request") {
@@ -97,6 +135,11 @@ export async function admitBase(
     }
 
     const joined = joinAlliance(pack, alliance, baseId, joinedAt, rankId);
+    if (joinedBy === "open") {
+        // Its stint may begin later than now, but the base is settled no further than now: what
+        // reaches it in between is still on the list of arrivals, and settling can't pass that.
+        await settleAndCheckRequirements(pack, repositories, alliance, baseId, now);
+    }
     const dropped = await alliances.update(joined, joinedAt);
     domainEvents.publish("alliance.member-joined", {
         allianceId: alliance.id,

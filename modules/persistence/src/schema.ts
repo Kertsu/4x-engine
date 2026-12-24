@@ -1121,6 +1121,8 @@ export const alliances = pgTable(
         description: text("description").notNull().default(""),
         leaderBaseId: uuid("leader_base_id").notNull(),
         joinPolicy: text("join_policy").$type<JoinPolicy>().notNull().default("request"),
+        /** The least power to join or ask without an invite; null for none. */
+        minPower: bigint("min_power", { mode: "number" }),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
         /**
          * Rises by one with each statement that begins or ends stints of members, in its

@@ -264,6 +264,23 @@ it("recalls a march without beating a spawn that another player has beaten", asy
     expect(await sender.reports("march.fought")).toEqual([]);
 });
 
+it("joins again after a march that is home before the join counts", async () => {
+    const [leader, member, target] = [await player(), await player(), await player(0)];
+    const allianceId = await allianceOf(leader, member);
+    await leader.send("PATCH", "/join-settings", {
+        joinPolicy: "open",
+        requirements: { minPower: 1 },
+    });
+    // It is there and home again before the end of the stint, which the server ahead dates.
+    await member.call("/marches", { baseId: target.id, army });
+    expect((await member.send("POST", "/leave", undefined, ahead)).statusCode).toBe(200);
+
+    const refused = await member.post("/join", { allianceId });
+
+    // No unit of the pack has power.
+    expect(refused.json().error).toBe("REQUIREMENTS_NOT_MET");
+});
+
 it("lands a late clock's scout and transfer for both sides", async () => {
     const { sender, target } = await savedAhead({ allied: true });
     const stranger = await player();
