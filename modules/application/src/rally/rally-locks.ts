@@ -1,32 +1,33 @@
-import type { Rally, RallyRepository } from "@4x-engine/core";
+import {
+    RetryWork,
+    type MembershipChange,
+    type Rally,
+    type RallyRepository,
+} from "@4x-engine/core";
 
-function rallyParticipantIds({ leader, joins }: Rally): Array<string> {
-    return [leader.baseId, ...joins.map(({ baseId }) => baseId)];
-}
-
-export function rallyReplayBaseIds(rally: Rally): Array<string> {
+export function rallyReplayBaseIds({ leader, joins, target }: Rally): Array<string> {
     return [
-        ...rallyParticipantIds(rally),
-        ...("baseId" in rally.target ? [rally.target.baseId] : []),
+        leader.baseId,
+        ...joins.map(({ baseId }) => baseId),
+        ...("baseId" in target ? [target.baseId] : []),
     ];
 }
 
-/** The alliance lock freezes its outbound rosters while planning a membership write. */
-export async function membershipRallyBaseIds(
+/**
+ * The bases that replay `change` (see basesReplaying), all of them `locked`: read again under the
+ * locks that were planned with it. Throws `RetryWork` when one isn't, because a rally or an attack
+ * that involves a changing base was sent while the locks were taken. From then on the locks of the
+ * changing bases, and of the alliance, keep new ones out.
+ */
+export async function lockedReplaying(
     rallies: RallyRepository,
-    allianceId: string,
-    changedBaseIds: Array<string>,
-    earliestChange: Date
+    change: MembershipChange,
+    locked: ReadonlyMap<string, Date>
 ): Promise<Array<string>> {
-    const changed = new Set(changedBaseIds);
-    const outbound = await rallies.outbound(allianceId, earliestChange);
-    return outbound.flatMap((rally) => {
-        const rosterCanChange =
-            rally.launchAt > earliestChange &&
-            rallyParticipantIds(rally).some((id) => changed.has(id));
-        const landingAllianceCanChange =
-            "baseId" in rally.target &&
-            (changed.has(rally.target.baseId) || changed.has(rally.leader.baseId));
-        return rosterCanChange || landingAllianceCanChange ? rallyReplayBaseIds(rally) : [];
-    });
+    const replayingIds = await rallies.basesReplaying(change);
+    if (replayingIds.some((id) => !locked.has(id))) {
+        throw new RetryWork();
+    }
+
+    return replayingIds;
 }

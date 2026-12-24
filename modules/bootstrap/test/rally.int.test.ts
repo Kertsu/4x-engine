@@ -11,7 +11,7 @@ import { loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { withoutJoins } from "./alliance-players.js";
 import { copyFixturePack } from "./content-packs.js";
-import { behindAllianceLock, behindBaseLock } from "./postgres-locks.js";
+import { behindAllianceLock, behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
 import { expectSessions, startPostgres, WAIT } from "./test-database.js";
 
@@ -40,8 +40,16 @@ beforeAll(async () => {
             JSON.stringify({
                 ...settings,
                 rallyWaitSeconds: [waitSeconds],
+                allianceCooldownSeconds: undefined,
                 grants: { marches: 1, rallySize: 6 },
             })
+        );
+        // Room for the bases of all tests, all of them as near each other as before.
+        const mapPath = join(directory, "map.json");
+        const map = JSON.parse(await readFile(mapPath, "utf8"));
+        await writeFile(
+            mapPath,
+            JSON.stringify({ ...map, width: 40, height: 40, secondsPerTile: 5 })
         );
         const encountersPath = join(directory, "encounters.json");
         const encounters = JSON.parse(await readFile(encountersPath, "utf8"));
@@ -89,7 +97,7 @@ afterAll(async () => {
 });
 
 async function player() {
-    const { headers } = await createAccount(app);
+    const { accountId, headers } = await createAccount(app);
     const base = (await app.inject({ method: "POST", url: "/bases", headers })).json<{
         id: string;
     }>();
@@ -97,7 +105,7 @@ async function player() {
         const stored = (await bases.findByIdForUpdate(base.id))!;
         await bases.update({ ...stored, units: { "unit-a": 10 } });
     });
-    return { id: base.id, headers, url: `/bases/${base.id}` };
+    return { id: base.id, accountId, headers, url: `/bases/${base.id}` };
 }
 
 type Player = Awaited<ReturnType<typeof player>>;
@@ -569,39 +577,23 @@ const postAlliance = (owner: Player, path: string, payload: object) =>
         payload,
     });
 
-it.each([
-    ["just before the landing", ({ arrivesAt }: RallyTimes) => Date.parse(arrivesAt) - 1],
-    // Its clock is behind that of the server which took the rally.
-    ["before the rally's start", ({ startedAt }: RallyTimes) => Date.parse(startedAt) - 1],
-])("holds a rally back while its target joins, planned %s", async (_name, plannedAt) => {
-    const [leader, joiner, target] = [await player(), await player(), await player()];
-    const allianceId = await allies(leader, joiner);
-    const army = { "unit-a": 2 };
-    const started = await requestRally(leader, "", { baseId: target.id, army, waitSeconds });
-    const [{ rallyId, startedAt, arrivesAt }] = started.json().marches;
-    advance(1);
-    expect((await requestRally(joiner, `/${rallyId}/join`, { army })).statusCode).toBe(201);
-    expect((await postAlliance(target, "/request", { allianceId })).statusCode).toBe(200);
-
-    // The approval waits for a lock until just before the landing, which is its date, and stops
-    // where it drops the request.
-    timestamp = plannedAt({ startedAt, arrivesAt });
+/**
+ * Runs `enter`, which makes `base` a member, up to where it drops the base's request to join, and
+ * then saves `other` after the landing, which has to wait for it.
+ */
+async function saveWhileJoining(
+    { base, other, arrivesAt }: { base: Player; other: Player; arrivesAt: number },
+    enter: () => ReturnType<typeof postAlliance>
+) {
     const held = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const holder = transactions.run(async ({ alliances }) => {
-        await alliances.saveRequest((await alliances.findRequest(target.id))!);
+        await alliances.saveRequest((await alliances.findRequest(base.id))!);
         held.resolve();
         await release.promise;
     });
     await held.promise;
-    const approving = behindBaseLock(
-        database.db,
-        target.id,
-        () => [postAlliance(leader, "/approve", { baseId: target.id })],
-        () => {
-            timestamp = Date.parse(arrivesAt) - 1;
-        }
-    );
+    const joining = (async () => enter())();
     let saved = false;
     let saving: ReturnType<typeof saveBase> | undefined;
     try {
@@ -610,10 +602,10 @@ it.each([
             `wait_event_type = 'Lock' and query like 'delete from "alliance_join_requests"%'`,
             1
         );
-        // After the landing, a participant is settled and saved. Without the approval it would
-        // decide that it fought, and keep the loot.
-        timestamp = Date.parse(arrivesAt) + 1;
-        saving = (async () => saveBase(joiner))().finally(() => {
+        // After the landing, a participant is settled and saved. Without the join it would decide
+        // that it fought, and keep the loot.
+        timestamp = arrivesAt + 1;
+        saving = (async () => saveBase(other))().finally(() => {
             saved = true;
         });
         await expect
@@ -629,8 +621,41 @@ it.each([
         release.resolve();
     }
     await holder;
-    expect((await approving)[0].statusCode).toBe(200);
+    const joined = await joining;
+    expect([200, 201], joined.body).toContain(joined.statusCode);
     expect((await saving)?.statusCode).toBe(200);
+}
+
+it.each([
+    ["just before the landing", ({ arrivesAt }: RallyTimes) => Date.parse(arrivesAt) - 1],
+    // Its clock is behind that of the server which took the rally.
+    ["before the rally's start", ({ startedAt }: RallyTimes) => Date.parse(startedAt) - 1],
+])("holds a rally back while its target joins, planned %s", async (_name, plannedAt) => {
+    const [leader, joiner, target] = [await player(), await player(), await player()];
+    const allianceId = await allies(leader, joiner);
+    const army = { "unit-a": 2 };
+    const started = await requestRally(leader, "", { baseId: target.id, army, waitSeconds });
+    const [{ rallyId, startedAt, arrivesAt }] = started.json().marches;
+    advance(1);
+    expect((await requestRally(joiner, `/${rallyId}/join`, { army })).statusCode).toBe(201);
+    expect((await postAlliance(target, "/request", { allianceId })).statusCode).toBe(200);
+
+    // The approval waits for a lock until just before the landing, which is its date.
+    timestamp = plannedAt({ startedAt, arrivesAt });
+    await saveWhileJoining(
+        { base: target, other: joiner, arrivesAt: Date.parse(arrivesAt) },
+        async () => {
+            const [approved] = await behindBaseLock(
+                database.db,
+                target.id,
+                () => [postAlliance(leader, "/approve", { baseId: target.id })],
+                () => {
+                    timestamp = Date.parse(arrivesAt) - 1;
+                }
+            );
+            return approved;
+        }
+    );
 
     // They are allied at the landing, for every base that took part: nobody fought.
     const missed = { outcome: "no-target" };
@@ -640,4 +665,382 @@ it.each([
     for (const participant of [leader, joiner]) {
         expect((await getBase(participant)).marches[0].result).toEqual(missed);
     }
+});
+
+/** A rally of `leader` on `target` or a spawn, with the joiners' troops in it. */
+async function rallyOn(
+    target: { baseId: string } | { spawnId: string },
+    leader: Player,
+    ...joiners: Array<Player>
+) {
+    const army = { "unit-a": 2 };
+    const started = await requestRally(leader, "", { ...target, army, waitSeconds });
+    expect(started.statusCode, started.body).toBe(201);
+    const [{ rallyId, launchAt, arrivesAt }] = started.json().marches;
+    for (const joiner of joiners) {
+        const joined = await requestRally(joiner, `/${rallyId}/join`, { army });
+        expect(joined.statusCode, joined.body).toBe(201);
+    }
+    return { rallyId, launchAt: Date.parse(launchAt), arrivesAt: Date.parse(arrivesAt) };
+}
+
+/** Its request to join the alliance, approved by `by`. */
+async function admit(owner: Player, allianceId: string, by: Player) {
+    expect((await postAlliance(owner, "/request", { allianceId })).statusCode).toBe(200);
+    const approved = await postAlliance(by, "/approve", { baseId: owner.id });
+    expect(approved.statusCode, approved.body).toBe(200);
+}
+
+const resultOf = async (owner: Player) => (await getBase(owner)).marches[0].result;
+
+type Side = "leader" | "joiner" | "target";
+/** How far the clocks of the two servers in these tests are apart. */
+const BEHIND_MS = 5000;
+
+it.each<Side>(["target", "leader", "joiner"])(
+    "doesn't recall a rally whose landing a server with a clock ahead has saved for its %s",
+    async (saved) => {
+        const sides = { leader: await player(), joiner: await player(), target: await player() };
+        const { leader, joiner, target } = sides;
+        await allies(leader, joiner);
+        const { rallyId, arrivesAt } = await rallyOn({ baseId: target.id }, leader, joiner);
+
+        timestamp = arrivesAt + BEHIND_MS - 1;
+        expect((await saveBase(sides[saved])).statusCode).toBe(200);
+        timestamp = arrivesAt - 1;
+        expect((await requestRally(leader, `/${rallyId}/recall`, {})).json().error).toBe(
+            "MARCH_NOT_RECALLABLE"
+        );
+
+        timestamp = arrivesAt + BEHIND_MS;
+        expect(await reports(target)).toMatchObject([
+            { type: "base.attacked", payload: { rallyId, result: { outcome: "fought" } } },
+        ]);
+        for (const participant of [leader, joiner]) {
+            expect((await resultOf(participant)).outcome).toBe("fought");
+        }
+    }
+);
+
+it("doesn't recall a rally whose win at a spawn is saved for a joiner", async () => {
+    const [leader, joiner] = [await player(), await player()];
+    await allies(leader, joiner);
+    const { rallyId, arrivesAt } = await rallyOn({ spawnId: "spawn-2" }, leader, joiner);
+
+    timestamp = arrivesAt;
+    expect((await saveBase(joiner)).statusCode).toBe(200);
+    timestamp = arrivesAt - 1;
+    expect((await requestRally(leader, `/${rallyId}/recall`, {})).json().error).toBe(
+        "MARCH_NOT_RECALLABLE"
+    );
+
+    timestamp = arrivesAt;
+    for (const participant of [leader, joiner]) {
+        expect((await resultOf(participant)).outcome).toBe("fought");
+    }
+});
+
+it("still recalls a rally before its landing when a clock ahead has saved its bases", async () => {
+    const [leader, joiner, turned] = [await player(), await player(), await player()];
+    const target = await player();
+    const allianceId = await allies(leader, joiner);
+    await admit(turned, allianceId, leader);
+    const { rallyId, arrivesAt } = await rallyOn({ baseId: target.id }, leader, joiner, turned);
+    expect((await requestRally(turned, `/${rallyId}/recall`, {})).statusCode).toBe(200);
+
+    // The landing is over for the one that turned back, but it decides nothing about it.
+    timestamp = arrivesAt + 1;
+    expect((await saveBase(turned)).statusCode).toBe(200);
+    timestamp = arrivesAt - 1;
+    for (const owner of [leader, joiner, target]) {
+        expect((await saveBase(owner)).statusCode).toBe(200);
+    }
+    timestamp = arrivesAt - BEHIND_MS;
+    expect((await requestRally(leader, `/${rallyId}/recall`, {})).statusCode).toBe(200);
+
+    timestamp = arrivesAt + 1;
+    expect(await reports(target)).toEqual([]);
+    for (const participant of [leader, joiner]) {
+        expect(await resultOf(participant)).toEqual({ outcome: "recalled" });
+    }
+});
+
+const deleteAccount = async ({ accountId }: Player) => {
+    const deletesAt = new Date(timestamp - BEHIND_MS).toISOString();
+    await database.db.execute(`
+        update accounts set deletion_requested_at = '${deletesAt}', deletes_at = '${deletesAt}'
+        where id = '${accountId}'
+    `);
+    return prune();
+};
+
+it.each([
+    ["is kicked", (target: Player, by: Player) => postAlliance(by, "/kick", { baseId: target.id })],
+    ["leaves", (target: Player) => postAlliance(target, "/leave", {})],
+    ["is left by a disband", (_target: Player, by: Player) => postAlliance(by, "/disband", {})],
+    ["is deleted", (target: Player) => deleteAccount(target)],
+])("ends a landing alike for every base when its allied target %s", async (_name, change) => {
+    const [leader, joiner, target] = [await player(), await player(), await player()];
+    const allianceId = await allies(leader, joiner);
+    const { arrivesAt } = await rallyOn({ baseId: target.id }, leader, joiner);
+    timestamp = arrivesAt - BEHIND_MS;
+    await admit(target, allianceId, leader);
+
+    // They are allied at the landing, which a server with a clock ahead saves for one of them.
+    timestamp = arrivesAt + 1;
+    expect((await saveBase(joiner)).statusCode).toBe(200);
+    timestamp = arrivesAt - 1;
+    const changed = await change(target, leader);
+    expect(changed.statusCode, changed.body).toBe(200);
+
+    // The leader's result is worked out from the target, which isn't saved yet.
+    timestamp = arrivesAt + BEHIND_MS;
+    for (const participant of [leader, joiner]) {
+        expect(await resultOf(participant)).toEqual({ outcome: "no-target" });
+    }
+});
+
+it("ends a landing alike for every base when its target joins after it was saved", async () => {
+    const [leader, joiner, target] = [await player(), await player(), await player()];
+    const allianceId = await allies(leader, joiner);
+    const { arrivesAt } = await rallyOn({ baseId: target.id }, leader, joiner);
+
+    timestamp = arrivesAt + 1;
+    expect((await saveBase(joiner)).statusCode).toBe(200);
+    timestamp = arrivesAt - 1;
+    await admit(target, allianceId, leader);
+
+    timestamp = arrivesAt + BEHIND_MS;
+    expect(await reports(target)).toMatchObject([
+        { type: "base.attacked", payload: { result: { outcome: "fought" } } },
+    ]);
+    for (const participant of [leader, joiner]) {
+        expect((await resultOf(participant)).outcome).toBe("fought");
+    }
+});
+
+it("takes no join into a rally that has landed by a clock ahead", async () => {
+    const [leader, late, target] = [await player(), await player(), await player()];
+    await allies(leader, late);
+    const { rallyId, launchAt, arrivesAt } = await rallyOn({ baseId: target.id }, leader);
+
+    timestamp = arrivesAt;
+    expect((await saveBase(target)).statusCode).toBe(200);
+    timestamp = launchAt - 60_000;
+    const joined = await requestRally(late, `/${rallyId}/join`, { army: { "unit-a": 2 } });
+    expect(joined.json().error).toBe("RALLY_NOT_GATHERING");
+});
+
+const post = (owner: Player, path: string, payload: object) =>
+    app.inject({ method: "POST", url: owner.url + path, headers: owner.headers, payload });
+
+it("keeps the losses of an ally that is kicked after its host's fight was saved", async () => {
+    const [host, ally, attacker] = [await player(), await player(), await player()];
+    await allies(host, ally);
+    const troops = { "unit-a": 10 };
+    const helped = await post(ally, "/reinforcements", { baseId: host.id, army: troops });
+    expect(helped.statusCode, helped.body).toBe(201);
+    timestamp = Date.parse(helped.json().reinforcing[0].arrivesAt);
+    const sent = await post(attacker, "/marches", { baseId: host.id, army: { "unit-a": 5 } });
+    expect(sent.statusCode, sent.body).toBe(201);
+    const arrivesAt = Date.parse(sent.json().marches[0].arrivesAt);
+
+    timestamp = arrivesAt + 1;
+    expect((await saveBase(host)).statusCode).toBe(200);
+    timestamp = arrivesAt - 1;
+    expect((await postAlliance(host, "/kick", { baseId: ally.id })).statusCode).toBe(200);
+
+    const [{ payload }] = await reports(host);
+    const lost = payload.allyLosses[ally.id]["unit-a"];
+    expect(lost).toBeGreaterThan(0);
+    // Not all of them, or the fight itself would have sent them home.
+    expect(lost).toBeLessThan(10);
+    advance(3600);
+    expect((await getBase(ally)).units).toEqual({ "unit-a": 10 - lost });
+});
+
+type Join = (base: Player, member: Player, allianceId: string) => ReturnType<typeof postAlliance>;
+const approval: Join = (base, member) => postAlliance(member, "/approve", { baseId: base.id });
+const openJoin: Join = async (base, member, allianceId) => {
+    await app.inject({
+        method: "PATCH",
+        url: `${member.url}/alliance/join-settings`,
+        headers: member.headers,
+        payload: { joinPolicy: "open" },
+    });
+    return postAlliance(base, "/join", { allianceId });
+};
+const acceptedInvite: Join = async (base, member, allianceId) => {
+    await postAlliance(member, "/sent-invites", { baseId: base.id });
+    return postAlliance(base, "/invites/accept", { allianceId });
+};
+
+/** A launched rally on `target`, and just before its landing the leader has left its alliance. */
+async function rallyWithoutLeader() {
+    const [leader, joiner, target] = [await player(), await player(), await player()];
+    // It leads the alliance, so that the leader of the rally can leave.
+    const founder = await player();
+    await admit(leader, await allies(founder, joiner), founder);
+    const { launchAt, arrivesAt } = await rallyOn({ baseId: target.id }, leader, joiner);
+    timestamp = launchAt + 1;
+    expect((await postAlliance(leader, "/leave", {})).statusCode).toBe(200);
+    timestamp = arrivesAt - 1;
+    return { leader, joiner, target, arrivesAt };
+}
+
+it.each([
+    ["is approved", approval],
+    ["joins openly", openJoin],
+    ["accepts an invite", acceptedInvite],
+])("holds a rally back while its leader %s into its target's alliance", async (_name, enter) => {
+    const { leader, joiner, target, arrivesAt } = await rallyWithoutLeader();
+    const allianceId = await allies(target, await player());
+    expect((await postAlliance(leader, "/request", { allianceId })).statusCode).toBe(200);
+
+    await saveWhileJoining({ base: leader, other: joiner, arrivesAt }, () =>
+        enter(leader, target, allianceId)
+    );
+
+    for (const participant of [leader, joiner]) {
+        expect(await resultOf(participant)).toEqual({ outcome: "no-target" });
+    }
+});
+
+it("holds a rally back while its target joins the alliance its leader moved to", async () => {
+    const { leader, joiner, target, arrivesAt } = await rallyWithoutLeader();
+    const member = await player();
+    const allianceId = await allies(member, await player());
+    await admit(leader, allianceId, member);
+    expect((await postAlliance(target, "/request", { allianceId })).statusCode).toBe(200);
+
+    await saveWhileJoining({ base: target, other: joiner, arrivesAt }, () =>
+        approval(target, member, allianceId)
+    );
+
+    for (const participant of [leader, joiner]) {
+        expect(await resultOf(participant)).toEqual({ outcome: "no-target" });
+    }
+});
+
+it("locks the bases of a gathering rally while one that joined it leaves the alliance", async () => {
+    const [leader, joiner, target] = [await player(), await player(), await player()];
+    const allianceId = await allies(leader, joiner);
+    await rallyOn({ baseId: target.id }, leader, joiner);
+
+    for (const { id } of [leader, target]) {
+        const [left] = await behindBaseLock(database.db, id, () => [
+            postAlliance(joiner, "/leave", {}),
+        ]);
+        expect(left.statusCode, left.body).toBe(200);
+        await admit(joiner, allianceId, leader);
+    }
+});
+
+it("locks the bases of a rally while its leader founds an alliance", async () => {
+    const { leader, joiner, target } = await rallyWithoutLeader();
+
+    for (const { id } of [joiner, target]) {
+        const [founded] = await behindBaseLock(database.db, id, () => [
+            postAlliance(leader, "", { name: `founded beside ${id}` }),
+        ]);
+        expect(founded.statusCode, founded.body).toBe(201);
+        expect((await postAlliance(leader, "/leave", {})).statusCode).toBe(200);
+    }
+});
+
+it("ends a landing alike for every base when its leader leaves its target's alliance", async () => {
+    const { leader, joiner, target, arrivesAt } = await rallyWithoutLeader();
+    await admit(leader, await allies(target, await player()), target);
+
+    timestamp = arrivesAt + 1;
+    expect((await saveBase(joiner)).statusCode).toBe(200);
+    timestamp = arrivesAt - 1;
+    expect((await postAlliance(leader, "/leave", {})).statusCode).toBe(200);
+
+    timestamp = arrivesAt + BEHIND_MS;
+    expect(await reports(target)).toMatchObject([
+        { type: "base.attacked", payload: { result: { outcome: "no-target" } } },
+    ]);
+    expect(await resultOf(leader)).toEqual({ outcome: "no-target" });
+});
+
+/** An attack without a rally, and when it lands. */
+async function attackOn(target: Player, attacker: Player) {
+    const army = { "unit-a": 5 };
+    const sent = await post(attacker, "/marches", { baseId: target.id, army });
+    expect(sent.statusCode, sent.body).toBe(201);
+    return Date.parse(sent.json().marches.at(-1).arrivesAt);
+}
+
+it("holds an attack back while its target joins the attacker's alliance", async () => {
+    const [attacker, target] = [await player(), await player()];
+    const allianceId = await allies(attacker, await player());
+    const arrivesAt = await attackOn(target, attacker);
+    timestamp = arrivesAt - 1;
+    expect((await postAlliance(target, "/request", { allianceId })).statusCode).toBe(200);
+
+    await saveWhileJoining({ base: target, other: attacker, arrivesAt }, () =>
+        approval(target, attacker, allianceId)
+    );
+
+    expect(await resultOf(attacker)).toEqual({ outcome: "no-target" });
+    expect(await reports(target)).toMatchObject([
+        { type: "base.attacked", payload: { result: { outcome: "no-target" } } },
+    ]);
+});
+
+it.each(["approval", "leave"])(
+    "locks the bases of an attack sent while its target's %s waits for its locks",
+    async (change) => {
+        const [founder, member, attacker] = [await player(), await player(), await player()];
+        const allianceId = await allies(founder, await player());
+        expect((await postAlliance(member, "/request", { allianceId })).statusCode).toBe(200);
+        if (change === "leave") {
+            expect((await approval(member, founder, allianceId)).statusCode).toBe(200);
+        }
+
+        const start = () =>
+            change === "leave"
+                ? postAlliance(member, "/leave", {})
+                : approval(member, founder, allianceId);
+        let changing: ReturnType<typeof postAlliance> | undefined;
+        await database.db.transaction(async (holder) => {
+            await holder.execute(`select from bases where id = '${attacker.id}' for update`);
+            const { rows } = await holder.execute<{ pid: number }>(
+                "select pg_backend_pid() as pid"
+            );
+            // It has planned its locks without the attack, which is added before it gets them.
+            await transactions.run(async ({ bases, attacks }) => {
+                await bases.lockByIds([member.id]);
+                changing = (async () => start())();
+                await expectRowLockWaiters(database.db, "bases", 1);
+                await attacks.add(member.id, {
+                    marchId: randomUUID(),
+                    attackerBaseId: attacker.id,
+                    arrivesAt: new Date(timestamp + 60_000),
+                    army: { "unit-a": 1 },
+                    modifiers: [],
+                    loadPercent: 0,
+                    result: null,
+                });
+            });
+            // So it starts over, and waits for the attacker.
+            await expectSessions(database.db, `${rows[0].pid} = any(pg_blocking_pids(pid))`, 1);
+        });
+        const changed = await changing!;
+        expect(changed.statusCode, changed.body).toBe(200);
+    }
+);
+
+it("approves a base without a lock on the alliance's other rallies", async () => {
+    const [founder, leader, target] = [await player(), await player(), await player()];
+    const asking = await player();
+    const allianceId = await allies(founder, leader);
+    await rallyOn({ baseId: target.id }, leader);
+    expect((await postAlliance(asking, "/request", { allianceId })).statusCode).toBe(200);
+
+    await transactions.run(async ({ bases }) => {
+        await bases.lockByIds([leader.id, target.id]);
+        expect((await approval(asking, founder, allianceId)).statusCode).toBe(200);
+    });
 });

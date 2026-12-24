@@ -96,8 +96,8 @@ export function allianceAt(history: Array<Membership>, baseId: string, at: Date)
 
 /**
  * One base, or two in the same alliance at `at`, from `history` (every stint of both).
- * Membership changes are dated when they are made and never rewrite the past, so every reader gets
- * the same answer for any moment it replays.
+ * Membership changes are dated when they are made, or later (see membershipChangeTime), and never
+ * rewrite the past, so every reader gets the same answer for any moment it replays.
  */
 export function alliedBy(history: Array<Membership>): Allied {
     return (baseId, otherBaseId, at) => {
@@ -109,6 +109,22 @@ export function alliedBy(history: Array<Membership>): Allied {
 
         return alliance !== null && alliance === allianceAt(history, otherBaseId, at);
     };
+}
+
+/**
+ * When a membership change made at `now` takes effect: not before the moment that one of
+ * `replayingIds` has been saved up to (`settledTo`), the bases that work out a rally or a fight
+ * with it. A server whose clock is ahead may have saved a fight there that this one's clock hasn't
+ * reached, and a change dated before it would give the bases that aren't saved yet another result.
+ */
+export function membershipChangeTime(
+    now: Date,
+    settledTo: ReadonlyMap<string, Date>,
+    replayingIds: ReadonlyArray<string>
+): Date {
+    return replayingIds
+        .map((baseId) => settledTo.get(baseId) ?? now)
+        .reduce((latest, savedTo) => (savedTo > latest ? savedTo : latest), now);
 }
 
 /**

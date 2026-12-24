@@ -1,8 +1,8 @@
-import type { Rally, RallyDeployment, RallyRepository } from "@4x-engine/core";
-import { and, asc, eq, gt, inArray, isNull, min } from "drizzle-orm";
+import type { MembershipChange, Rally, RallyDeployment, RallyRepository } from "@4x-engine/core";
+import { and, asc, eq, gt, inArray, isNull, min, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
-import { rallies, rallyJoins } from "../schema.js";
+import { baseAttacks, marches, rallies, rallyJoins } from "../schema.js";
 
 type RallyRow = typeof rallies.$inferSelect;
 
@@ -72,6 +72,39 @@ export class PgRallyRepository implements RallyRepository {
             .where(and(eq(rallies.allianceId, allianceId), gt(rallies.arrivesAt, now)))
             .orderBy(asc(rallies.launchAt), asc(rallies.id));
         return this.withJoins(rows);
+    }
+
+    async basesReplaying({ allianceId, baseIds, after }: MembershipChange): Promise<Array<string>> {
+        const changing = sql`any(${sql.param([...baseIds])}::uuid[])`;
+        const time = sql`${after.toISOString()}::timestamptz`;
+        // An attack has the id of its march, and a rally that of its leader's. An attacker's come
+        // from its marches, which are indexed by base; a joiner's march has an id that no rally and
+        // no attack has.
+        const { rows } = await this.db.execute<{ id: string }>(sql`
+            with affected as materialized (
+                select march_id as id from ${baseAttacks}
+                where defender_base_id = ${changing} and arrives_at > ${time}
+                union
+                select id from ${marches}
+                where base_id = ${changing} and target_base_id is not null and arrives_at > ${time}
+                union
+                select id from ${rallies}
+                where alliance_id = ${allianceId}::uuid and arrives_at > ${time}
+                    and launch_at > ${time}
+                    and (leader_base_id = ${changing} or exists (
+                        select from ${rallyJoins}
+                        where rally_id = ${rallies}.id and base_id = ${changing}
+                    ))
+            )
+            select attacker_base_id as id from ${baseAttacks} join affected on march_id = affected.id
+            union
+            select defender_base_id from ${baseAttacks} join affected on march_id = affected.id
+            union
+            select leader_base_id from ${rallies} join affected using (id)
+            union
+            select base_id from ${rallyJoins} join affected on rally_id = affected.id
+        `);
+        return rows.map(({ id }) => id);
     }
 
     async earliestLaunch(): Promise<Date | null> {

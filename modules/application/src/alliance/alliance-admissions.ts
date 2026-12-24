@@ -3,18 +3,20 @@ import { randomUUID } from "node:crypto";
 import {
     AllianceErrors,
     joinAlliance,
+    membershipChangeTime,
     memberJoinedReport,
     requireCooldownOver,
     requireSameWorld,
     type Alliance,
     type AllianceRepository,
+    type Clock,
     type ContentPack,
     type JoinedBy,
-    type RallyRepository,
+    type Repositories,
 } from "@4x-engine/core";
 
 import type { PublishingRepositories } from "../domain-event/domain-event-bus.js";
-import { membershipRallyBaseIds } from "../rally/rally-locks.js";
+import { lockedReplaying } from "../rally/rally-locks.js";
 
 /** A base that comes into a locked alliance, once whoever may decide it has let it in. */
 export type Admission = {
@@ -36,17 +38,26 @@ export async function requireNoAlliance(
 }
 
 /**
- * The bases an admission needs locked: the one that joins, and those of the outbound rallies that
- * replay it. The caller holds the alliance's lock, and locks these with its own bases, in one
- * `lockByIds`, before `admitBase`.
+ * Locks what an admission needs in one `lockByIds`, before `admitBase`: the base that joins, the
+ * bases that replay a rally or an attack which its join can alter, whichever alliance that belongs
+ * to, and `alsoLock`. The caller holds the alliance's lock; null is for one that is being founded.
+ * Returns when the join counts from (see membershipChangeTime).
+ *
+ * Throws `RetryWork` when another such rally or attack was sent while the locks were taken.
  */
-export async function admissionLockIds(
-    rallies: RallyRepository,
-    alliance: Alliance,
+export async function lockForAdmission(
+    { rallies, bases }: Pick<Repositories, "rallies" | "bases">,
+    clock: Clock,
+    alliance: Alliance | null,
     baseId: string,
-    now: Date
-): Promise<Array<string>> {
-    return [baseId, ...(await membershipRallyBaseIds(rallies, alliance.id, [baseId], now))];
+    alsoLock: ReadonlyArray<string> = []
+): Promise<Date> {
+    const change = { allianceId: alliance?.id ?? null, baseIds: [baseId], after: clock.now() };
+    const plannedIds = await rallies.basesReplaying(change);
+    const settledTo = await bases.lockByIds([baseId, ...alsoLock, ...plannedIds]);
+    const replayingIds = await lockedReplaying(rallies, change, settledTo);
+
+    return membershipChangeTime(clock.now(), settledTo, replayingIds);
 }
 
 /**
@@ -54,8 +65,8 @@ export async function admissionLockIds(
  * it was let in, so whatever has to happen at a join happens here. It checks that the base may be
  * a member, starts its stint, which drops its request to join and the invites it has, publishes
  * `alliance.member-joined`, and files a report to every member, the new one included, in place of
- * the one about that base's join before. The caller holds the locks of `admissionLockIds` and has
- * checked its own way in.
+ * the one about that base's join before. The caller has taken the locks with `lockForAdmission`,
+ * which returns `now`, and has checked its own way in.
  *
  * An approval needs no cooldown check: the base can't have left an alliance while its request
  * waited, since joining or founding one drops the request.
