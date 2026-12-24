@@ -17,7 +17,7 @@ const now = new Date("2026-01-01T00:00:00Z");
 /** Enough that Postgres only reads a table in full when no index fits the query. */
 const BASES = 30_000;
 /** The threads of the base that lists them; every other base has one or two with others too. */
-const THREADS = 5000;
+const THREADS = 10_000;
 /** That base: in the middle of all ids, so it is the lower one in half of its threads. */
 const busy = "80000000-0000-4000-8000-000000000000";
 
@@ -216,18 +216,95 @@ it("sums up a full channel in few statements, along indexes, whatever is unread"
             expect(node["Node Type"], JSON.stringify(node)).toMatch(/^(Bitmap )?Index|^Bitmap/);
         }
         const read = nodes
-            .filter((node) => node["Relation Name"] === "chat_messages")
+            .filter((node) => node["Index Name"] === "chat_messages_channel_key_seq_pk")
             .map((node) => (node["Actual Rows"] ?? 0) + (node["Rows Removed by Filter"] ?? 0));
         return { unread: world?.unread, statements: plans.length, read: Math.max(...read) };
     };
 
-    // The work lock, the base, the world's channel, the alliance, its channel.
-    const statements = 5;
+    // The work lock, the base, the world's channel, the alliance, its channel, the threads.
+    const statements = 6;
     expect(await summaryOf(busy)).toEqual({ unread: 100, statements, read: 100 });
     // The most there is to read: all of the messages are the base's own.
     expect(await summaryOf(quiet)).toEqual({ unread: 0, statements, read: KEPT - 1 });
     for (const baseId of [busy, quiet]) {
         await services.chat.markRead(baseId, baseId, { kind: "world" }, KEPT);
         expect(await summaryOf(baseId)).toEqual({ unread: 0, statements, read: 0 });
+    }
+}, 120_000);
+
+it("sums up thousands of threads by reading as few as it counts, read or unread", async () => {
+    const { databaseUrl, setup, quiet } = await databaseWithThreads();
+    const { services, plans } = await servicesOn(databaseUrl);
+    /** The summary's direct part, for which no step of its statement may read over `most` rows. */
+    const directOf = async (baseId: string, most: number) => {
+        plans.length = 0;
+        const { direct } = await services.chat.summary(baseId, baseId);
+        const nodes = nodesOf(plans.at(-1)!).filter((node) => node["Relation Name"]);
+        expect(nodes).not.toEqual([]);
+        for (const node of nodes) {
+            expect(node["Node Type"], JSON.stringify(node)).toMatch(/^Index/);
+            const read = (node["Actual Rows"] ?? 0) + (node["Rows Removed by Filter"] ?? 0);
+            expect(read * (node["Actual Loops"] ?? 1), JSON.stringify(node)).toBeLessThanOrEqual(
+                most
+            );
+        }
+        return direct;
+    };
+
+    // Of 10,000 threads, those with a base of a lower id have two messages for `busy`.
+    expect(await directOf(busy, 100)).toEqual({ unreadThreads: 100, unread: 100 });
+
+    // All of them have some.
+    await setup.execute(`
+        update chat_messages set author_base_id = case
+                when lower_base_id = '${busy}' then higher_base_id else lower_base_id end
+            from chat_channels where key = channel_key and '${busy}' in (lower_base_id, higher_base_id);
+        analyze chat_messages;
+    `);
+    expect(await directOf(busy, 100)).toEqual({ unreadThreads: 100, unread: 100 });
+
+    // All read, as marks leave them, but for the one that is highest in the index.
+    const { rows } = await setup.execute<{ id: string }>(`
+        select max(author_base_id::text) as id from chat_messages
+        where recipient_base_id = '${busy}'
+    `);
+    await setup.execute(`
+        insert into chat_reads (channel_key, base_id, read_seq)
+            select key, '${busy}', last_seq from chat_channels
+            where '${busy}' in (lower_base_id, higher_base_id)
+                and '${rows[0].id}' not in (lower_base_id::text, higher_base_id::text);
+        update chat_messages set read_by_recipient = true
+            where recipient_base_id = '${busy}' and author_base_id <> '${rows[0].id}';
+        analyze chat_messages;
+        analyze chat_reads;
+    `);
+    expect(await directOf(busy, 2)).toEqual({ unreadThreads: 1, unread: 2 });
+    const address = { kind: "direct", otherBaseId: rows[0].id } as const;
+    plans.length = 0;
+    await services.chat.markRead(busy, busy, address, 2);
+    for (const node of plans.flatMap(nodesOf).filter((step) => step["Relation Name"])) {
+        expect(node["Node Type"], JSON.stringify(node)).not.toBe("Seq Scan");
+    }
+    expect(await directOf(busy, 1)).toEqual({ unreadThreads: 0, unread: 0 });
+    expect((await directOf(quiet, 2))?.unreadThreads).toBeLessThanOrEqual(1);
+}, 120_000);
+
+it("reads as few when Postgres expects few unread messages, as when most were read", async () => {
+    const { databaseUrl, setup } = await databaseWithThreads();
+    const { services, plans } = await servicesOn(databaseUrl);
+    // The statistics are from before the messages came that `busy` hasn't read.
+    await setup.execute(`
+        alter table chat_messages set (autovacuum_enabled = false);
+        update chat_messages set read_by_recipient = true;
+        analyze chat_messages;
+        update chat_messages set read_by_recipient = false where recipient_base_id = '${busy}';
+    `);
+
+    plans.length = 0;
+    const { direct } = await services.chat.summary(busy, busy);
+    expect(direct).toEqual({ unreadThreads: 100, unread: 100 });
+    for (const node of nodesOf(plans.at(-1)!).filter((step) => step["Relation Name"])) {
+        const read = (node["Actual Rows"] ?? 0) + (node["Rows Removed by Filter"] ?? 0);
+        expect(read * (node["Actual Loops"] ?? 1), JSON.stringify(node)).toBeLessThanOrEqual(100);
     }
 }, 120_000);

@@ -1,6 +1,6 @@
 import type { ChatChannel, DirectChannel } from "./chat-channel.js";
 import type { ChatMessage } from "./chat-message.js";
-import type { ChatReadState } from "./chat-read.js";
+import type { ChatReadState, DirectUnread } from "./chat-read.js";
 
 /** A base reading an alliance's channel, which it may while it is a member. */
 export type ChatReader = { baseId: string; allianceId: string };
@@ -72,6 +72,11 @@ export type ChatRepository = {
         options: { keep: number; reader?: ChatReader }
     ): Promise<ChatReadState | null>;
     /**
+     * What the base hasn't read of the newest `keep` messages of its direct threads. Reads no more
+     * threads and messages than the counts go up to, however many threads are read or unread.
+     */
+    findDirectUnread(baseId: string, options: { keep: number }): Promise<DirectUnread>;
+    /**
      * Marks the channel's messages through `seq` as read by the base, or all there are now without
      * it. A mark never goes back, nor past the newest message; a channel without a row, or a `seq`
      * of 0, gets none.
@@ -82,10 +87,11 @@ export type ChatRepository = {
     markRead(key: string, baseId: string, seq?: number): Promise<void>;
     /**
      * Marks the thread's messages through `seq` as read by one of its two bases, as `markRead`
-     * does, and takes them out of the index of the base's unread messages, which `threads` counts
-     * along. That comes last, and leaves out a message that another transaction holds, such as the
-     * deletion of its author's account. So it waits for nothing, and only that index has a message
-     * too many until the base's next mark there: the mark is what counts.
+     * does, and takes them out of the index of the base's unread messages, which `threads` and
+     * `findDirectUnread` count along. That comes last, and leaves out a message that another
+     * transaction holds, such as the deletion of its author's account. So it waits for nothing, and
+     * only that index has a message too many until the base's next mark there: the mark is what
+     * counts.
      */
     markThreadRead(channel: DirectChannel, baseId: string, seq: number): Promise<void>;
     /**

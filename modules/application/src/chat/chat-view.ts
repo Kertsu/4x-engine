@@ -4,6 +4,7 @@ import type {
     ChatMessage,
     ChatThread,
     ContentPack,
+    DirectUnread,
 } from "@4x-engine/core";
 
 import type { ProfileView } from "../profile/profile-view.js";
@@ -41,6 +42,7 @@ export type ChatChannelSummary = { channel: ChatChannel; lastSeq: number; unread
 export type ChatSummary = {
     world: ChatChannelSummary | null;
     alliance: ChatChannelSummary | null;
+    direct: DirectUnread | null;
     mutedUntil: string | null;
 };
 

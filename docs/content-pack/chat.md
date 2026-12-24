@@ -95,13 +95,14 @@ The server keeps how far each base has read each of its channels: one seq, its m
         "lastSeq": 87,
         "unread": 3
     },
+    "direct": { "unreadThreads": 2, "unread": 14 },
     "mutedUntil": null
 }
 ```
 
-A kind is null when the pack doesn't open it, and `alliance` also while the base is in none; without `chat.json` all are. `mutedUntil` is always null until operators can mute a base (#158), and direct threads join with #453. When a `channel` is another than before, such as after a change of alliance, the client drops what it had of the old one.
+A kind is null when the pack doesn't open it, and `alliance` also while the base is in none; without `chat.json` all are. `direct` says in how many direct threads the base has unread messages, and how many those are together, both at most 100; the [list](#the-list-of-direct-threads) says which. `mutedUntil` is always null until operators can mute a base (#158). When a `channel` is another than before, such as after a change of alliance, the client drops what it had of the old one.
 
-A client may ask for it often: it locks and writes nothing. It reads at most the 100 newest unread messages, and none when all are read. Only messages that don't count, such as the base's own, make it read on, up to `keep`. So a client that has shown everything before its own post marks that post as read too.
+A client may ask for it often: it locks and writes nothing. It reads at most the 100 newest unread messages of a channel, and none when all are read. Only messages that don't count, such as the base's own, make it read on, up to `keep`. So a client that has shown everything before its own post marks that post as read too. For the direct threads it reads at most 100 with unread messages and 100 of those messages, also for a base with thousands of threads, all read or all unread.
 
 ### Marks
 

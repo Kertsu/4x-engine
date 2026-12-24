@@ -9,6 +9,7 @@ import {
     type ChatThread,
     type ChatThreadCursor,
     type DirectChannel,
+    type DirectUnread,
 } from "@4x-engine/core";
 import {
     and,
@@ -17,6 +18,7 @@ import {
     desc,
     eq,
     gt,
+    gte,
     inArray,
     isNotNull,
     isNull,
@@ -235,6 +237,73 @@ export class PgChatRepository implements ChatRepository {
         return row.allowed ? { lastSeq: row.lastSeq, unread: row.unread } : null;
     }
 
+    async findDirectUnread(baseId: string, { keep }: { keep: number }): Promise<DirectUnread> {
+        // In the order of the whole index, not of the base's part of it: Postgres would also find
+        // the order of the senders alone in the index of authors, and read other bases' messages.
+        const nextSender = (after: SQL) =>
+            this.db
+                .select({
+                    recipientBaseId: chatMessages.recipientBaseId,
+                    authorBaseId: chatMessages.authorBaseId,
+                    channelKey: chatMessages.channelKey,
+                })
+                .from(chatMessages)
+                .where(and(isNotNull(chatMessages.recipientBaseId), isInUnreadIndex(), after))
+                .orderBy(asc(chatMessages.recipientBaseId), asc(chatMessages.authorBaseId))
+                .limit(1);
+        const lastSeq = this.db
+            .select({ lastSeq: chatChannels.lastSeq })
+            .from(chatChannels)
+            .where(eq(chatChannels.key, sql`senders.channel_key`));
+        const readSeq = this.db
+            .select({ readSeq: chatReads.readSeq })
+            .from(chatReads)
+            .where(
+                and(
+                    eq(chatReads.channelKey, sql`senders.channel_key`),
+                    eq(chatReads.baseId, baseId)
+                )
+            );
+        const unreadIn = (thread: SQL) =>
+            this.unreadFrom(baseId, sql`${thread}.author_base_id`, sql`${thread}.read_through`);
+
+        // `senders` steps from one base with a message in the index to the next, without reading
+        // their other messages, and only as far as `threads` asks: Postgres works out a recursive
+        // query row by row, so it stops with the limit there. An `exists` instead of the lateral
+        // join can become a join that reads all of them first.
+        const { rows } = await this.db.execute<DirectUnread>(sql`
+            with recursive senders as (
+                select * from (${nextSender(gte(chatMessages.recipientBaseId, baseId))}) as first
+                    where recipient_base_id = ${baseId}
+                union all
+                select next.* from senders
+                    cross join lateral (${nextSender(
+                        sql`(${chatMessages.recipientBaseId}, ${chatMessages.authorBaseId})
+                            > (senders.recipient_base_id, senders.author_base_id)`
+                    )}) as next
+                    where next.recipient_base_id = ${baseId}
+            ),
+            marked as materialized (
+                select author_base_id,
+                    greatest((${readSeq}), (${lastSeq}) - ${keep}::int) as read_through
+                from senders
+            ),
+            threads as (
+                select marked.* from marked
+                    cross join lateral (${unreadIn(sql`marked`).limit(1)}) as one
+                limit ${MAX_UNREAD_COUNT}
+            )
+            select (select count(*)::int from threads) as "unreadThreads",
+                (select count(*)::int from (
+                    select 1 from threads
+                        cross join lateral (${unreadIn(sql`threads`).limit(MAX_UNREAD_COUNT)}) as one
+                    limit ${MAX_UNREAD_COUNT}
+                ) as unread) as unread
+        `);
+
+        return rows[0];
+    }
+
     async markRead(key: string, baseId: string, seq?: number): Promise<void> {
         const through =
             seq === undefined
@@ -398,16 +467,20 @@ export class PgChatRepository implements ChatRepository {
 }
 
 /**
- * The direct messages in the index of the base's unread ones, of `authorBaseId`. A message through
+ * The direct messages of `authorBaseId` in the index of the base's unread ones. A message through
  * the base's mark may still be there.
  */
 function isUnread(baseId: string, authorBaseId: string | SQL) {
     return and(
         eq(chatMessages.recipientBaseId, baseId),
         eq(chatMessages.authorBaseId, authorBaseId),
-        not(chatMessages.readByRecipient),
-        isNull(chatMessages.removedAt)
+        isInUnreadIndex()
     );
+}
+
+/** Whether a direct message is in the index of unread ones. */
+function isInUnreadIndex() {
+    return and(not(chatMessages.readByRecipient), isNull(chatMessages.removedAt));
 }
 
 function toChatMessage(row: MessageRow): ChatMessage {
