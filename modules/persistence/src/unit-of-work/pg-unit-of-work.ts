@@ -35,6 +35,7 @@ import { PgLiveTicketRepository } from "../repository/pg-live-ticket-repository.
 import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
 import { PgNotificationRepository } from "../repository/pg-notification-repository.js";
+import { PgPowerLeaderboardRepository } from "../repository/pg-power-leaderboard-repository.js";
 import { PgPrizeRepository } from "../repository/pg-prize-repository.js";
 import { PgRallyRepository } from "../repository/pg-rally-repository.js";
 import { PgReceiptRepository } from "../repository/pg-receipt-repository.js";
@@ -198,6 +199,7 @@ function repositoriesOf(
         chat: new PgChatRepository(executor),
         notifications: new PgNotificationRepository(executor),
         events: new PgEventRepository(executor, snapshots),
+        powerLeaderboard: new PgPowerLeaderboardRepository(executor),
         worlds: new PgWorldRepository(executor),
         matches: new PgMatchRepository(executor),
         seasons: new PgSeasonRepository(executor),

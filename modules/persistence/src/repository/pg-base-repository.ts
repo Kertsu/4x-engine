@@ -68,19 +68,11 @@ import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.
 import { PgEventRepository, scheduleIdIn } from "./pg-event-repository.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
 import { PgReportRepository } from "./pg-report-repository.js";
+import { allianceTagColumn, profileColumns } from "./profile-columns.js";
 import { shieldColumns, withShieldStates } from "./shield-columns.js";
 
 /** Two bases may not share a tile of one map; see the bases table. */
 const POSITION_CONSTRAINT = "bases_position_key";
-
-const profileColumns = {
-    name: schema.bases.name,
-    avatar: schema.bases.avatar,
-    frame: schema.bases.frame,
-    motto: schema.bases.motto,
-    unlocks: schema.bases.unlocks,
-    renamedAt: schema.bases.renamedAt,
-};
 
 /** The key of a block's lock, within BASE_BLOCK_LOCK_CLASS. */
 function blockLockKey(mapWorldId: string, { x, y }: Tile): SQL {
@@ -550,15 +542,7 @@ export class PgBaseRepository implements BaseRepository {
         shieldParts: ShieldParts,
         anchors?: AnchorRange
     ): ReturnType<BaseRepository["mapBases"]> {
-        const { bases, allianceMemberships: memberships, alliances } = schema;
-        // Asked of each base on its own, so only the memberships of this map's bases are read,
-        // one probe of the current membership's index each, however many other worlds there are.
-        // Drizzle leaves a select's columns unqualified, so the subquery names its own.
-        const allianceTag = sql<string | null>`(
-            select alliance.tag from ${memberships} as membership
-            join ${alliances} as alliance on alliance.id = membership.alliance_id
-            where membership.base_id = ${bases}.id and membership.left_at is null
-        )`;
+        const { bases } = schema;
         const isShown = and(
             eq(bases.mapWorldId, mapWorldId),
             anchors && between(bases.x, anchors.minX, anchors.maxX),
@@ -573,7 +557,7 @@ export class PgBaseRepository implements BaseRepository {
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
                 power: bases.power,
-                allianceTag,
+                allianceTag: allianceTagColumn,
                 shield: shieldColumns(shieldParts, isShown),
             })
             .from(bases)

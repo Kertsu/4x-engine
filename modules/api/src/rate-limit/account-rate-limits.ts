@@ -12,7 +12,7 @@ import { MAX_COUNTED_KEYS, WindowCounter } from "./window-counter.js";
 export const DEFAULT_WRITES_BUDGET: Budget = { perSecond: 10, burst: 20 };
 
 /** The budget of reads (GET and HEAD) per account, unless configured. */
-export const DEFAULT_READS_BUDGET: Budget = { perSecond: 20, burst: 40 };
+export const DEFAULT_READS_BUDGET: Budget = { perSecond: 20, burst: 41 };
 
 /** At most one warning per account in this time. */
 const WARNING_INTERVAL_MS = 60_000;

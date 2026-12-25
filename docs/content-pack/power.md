@@ -32,9 +32,41 @@ Every save of a base works its power out anew and stores it on the base's row (`
 - **A server of the version before**, running beside a new one during a deploy, doesn't know the columns. What it saves keeps the power and the time of the last save by a new server, or 0, until a new server saves the base. If its clock was ahead and it saved past a fight on a node, what the holder lost there counts until the clock of a new server that saves the base has reached that fight.
 - **A clock that is behind.** A server whose clock is behind a base's last save can send a march so short a way that it lands before that save. What falls there counts until the next save by a server whose clock has reached the landing, though `power_as_of` is later.
 
+## Leaderboard
+
+`GET /bases/:id/leaderboards/power` ranks the bases of the base's [home world](worlds.md#home-world) by power, and with `?scope=alliance` its alliances, for the base's owner. It works in every pack, also in one that gives no power, and has no rewards.
+
+- `scope=base`, the default: each entry is `{ rank, baseId, power, profile }`, with the base's public profile as it is now.
+- `scope=alliance`: each entry is `{ rank, allianceId, name, tag, power, memberCount }`, with the [sum](#an-alliances-power) of its members' power now. `tag` is null without one.
+
+Most power comes first. Among equal bases it is the one whose power was worked out earlier (`power_as_of`, the moment of its last save, which moves with every save, also one that leaves the power as it is), then the lower id. A base from before power existed has power 0 and no such moment until its next save, so it stands behind every other base with 0, that is, at the very end. Among equal alliances the older one comes first, then the lower id.
+
+It shows what is [stored](#when-it-is-worked-out): reading it locks, settles and saves nothing, also for the caller's own entry, so that may lag behind what the player sees in the base.
+
+Every base whose home is that world is listed, also with power 0. As on the [events' leaderboards](events.md#leaderboards-and-freezing), that includes:
+
+- one that stands on another world's map, while a visitor from another world isn't;
+- one of a [banned](accounts.md#bans) account, and of a [deleted](accounts.md#when-it-is-carried-out) one, under its fallback name. They stay on the map too.
+
+Every alliance of the world is listed too, also with power 0.
+
+### Pages of the leaderboard
+
+A page has 50 entries. `next` is the cursor of the following page, to be sent back as `after`, or null on the last one. `me`, on every page, is the entry of the caller's base, or of its alliance now, wherever it ranks; for alliances it is null when the base is in none.
+
+The cursor names a place in the order, not a rank or a base, and ranks, `me` included, are those at each read. So ranks go on from page to page, and the list goes on also when the base or alliance at the cursor has moved or is gone. An entry that moves between two reads can be seen twice or not at all: one that gains or loses power (or members, for an alliance), and among equals also a base that is only saved. The next read from the start has it in its place.
+
+### What a page costs
+
+A page reads its own rows from an index and counts those before it, and before `me`, in the index too. Only bases with exactly the same power as the cursor's or the caller's are read one by one. In a world of 100,000 bases the first page takes about 5 ms and one after the 60,000th about 10 ms, but one among 30,000 bases with the same power about 90 ms. In a pack that gives no power all bases are equal, and every page takes about half a second there, so a client of such a game shouldn't ask for it. A world that has just opened is slow in the same way while most of its bases still have the power they started with: up to about 0.4 seconds. Right after many bases were saved the counts are slower, up to about 0.3 seconds, until Postgres has vacuumed the table, which it does by itself.
+
+The index, `bases_home_world_power_idx`, has the world, the power, most first, and the id. The time isn't in it, though the order goes by it and equals would then be as fast as the rest, because every save changes it: Postgres could no longer save a base in place, and would add an entry to every index of `bases` each time. As it is, only a save that changes the power does that.
+
+Every read of the alliances sums all of them up, wherever the page is. The sum reads the members' power from that index (hence the id in it), not from their rows: about 90 ms for 5,000 alliances of 20 members each, and up to about 0.35 seconds right after every member was saved. The browser's list costs the same.
+
 ## An alliance's power
 
-An alliance's `power` is the sum of its current members' power, each as that base's last save stored it. The alliance itself (`GET /alliances/:id`, a base's own alliance, and the answer to a change of the alliance) shows it, and so does the [browser](alliances.md#browser), which lists the strongest first. It is always there, and 0 in a pack that gives none.
+An alliance's `power` is the sum of its current members' power, each as that base's last save stored it. The alliance itself (`GET /alliances/:id`, a base's own alliance, and the answer to a change of the alliance) shows it, and so does the [browser](alliances.md#browser), which lists the strongest first, and the [leaderboard](#leaderboard). It is always there, and 0 in a pack that gives none.
 
 It is worked out on every read and stored nowhere, so it follows a save of a member, a join, a leave and a kick at once, and lags only as far as its members do. The database adds the decimals up exactly: 0.1 and 0.2 make 0.3, and an alliance's `power` is what the `profile.power` of its `members` in the same answer add up to. A sum above 9,007,199,254,740,991 is shown as the nearest number a client's JSON can hold.
 

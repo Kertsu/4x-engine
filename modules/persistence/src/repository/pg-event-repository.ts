@@ -42,6 +42,7 @@ import type { Executor } from "../config/database.js";
 import { hashJson } from "../content/json-hash.js";
 import * as schema from "../schema.js";
 import type { PendingSnapshots } from "../unit-of-work/pending-snapshots.js";
+import { ranked, rankingPage } from "./ranking-queries.js";
 
 const {
     bases,
@@ -160,17 +161,6 @@ const liveStandings = {
             and ${inWorlds(eventWorldPoints.worldId, worldIds)}
         group by ${eventWorldPoints.worldId}`,
 };
-
-/**
- * The standings with their ranks, all together or each world's by themselves; see core's
- * RankedStanding for the order.
- */
-const ranked = (standings: SQL, { perWorld }: { perWorld: boolean }) => sql`
-    select world_id, row_number() over (
-        ${perWorld ? sql`partition by world_id` : sql``}
-        order by points desc, reached_at asc nulls last, id collate "C"
-    )::integer as rank, id, points, reached_at
-    from (${standings}) as standings`;
 
 /** The live ranking `key` names. */
 const liveRanking = (window: RankingQuery["window"], key: RankingKey) =>
@@ -638,17 +628,8 @@ export class PgEventRepository implements EventRepository {
         ...key
     }: RankingQuery): Promise<RankingPage> {
         const entries = final ? frozenRanking(window.id, key) : liveRanking(window, key);
-        const isAfter = after
-            ? sql`points < ${after.points} or points = ${after.points} and (
-                coalesce(reached_at, 'infinity'), id collate "C"
-            ) > (
-                coalesce(${after.reachedAt?.toISOString() ?? null}::timestamptz, 'infinity'),
-                ${after.id}::text
-            )`
-            : sql`true`;
 
-        // One query, so the caller's own entry is from the same ranking as the page. A frozen
-        // ranking is read by index; a live one is worked out once.
+        // A frozen ranking is read by index; a live one is worked out once.
         const { rows } = await this.db.execute<{
             own: boolean;
             rank: number;
@@ -656,14 +637,9 @@ export class PgEventRepository implements EventRepository {
             points: string;
             reachedAt: string | null;
         }>(sql`
-            with ranking as ${final ? sql`not materialized` : sql`materialized`} (${entries})
-            select false as "own", page.rank as "rank", page.id as "id", page.points as "points",
-                page.reached_at as "reachedAt"
-            from (
-                select * from ranking where ${isAfter} order by rank limit ${limit ?? null}
-            ) as page
-            union all
-            select true, rank, id, points, reached_at from ranking where id = ${ownId}
+            select own as "own", rank as "rank", id as "id", points as "points",
+                reached_at as "reachedAt"
+            from (${rankingPage(entries, { after, limit, ownId, stored: final })}) as page
             order by "own", "rank"
         `);
 

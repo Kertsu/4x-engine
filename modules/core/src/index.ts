@@ -6,6 +6,7 @@ export * from "./shared/domain-error.js";
 export * from "./shared/server-busy.js";
 export * from "./shared/rate-limited.js";
 export * from "./shared/percent.js";
+export * from "./shared/ranking-place.js";
 export * from "./shared/time.js";
 export * from "./shared/weighted-pick.js";
 
@@ -237,6 +238,7 @@ export * from "./rally/rally-errors.js";
 export * from "./rally/rally-repository.js";
 
 export * from "./power/power.js";
+export * from "./power/power-leaderboard-repository.js";
 
 export * from "./reinforcement/reinforcement.js";
 export * from "./reinforcement/reinforcement-commands.js";

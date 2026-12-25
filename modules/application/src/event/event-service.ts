@@ -44,6 +44,7 @@ import {
 
 import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
+import { LEADERBOARD_READ_LIMIT, toLeaderboardPage } from "../shared/leaderboard-page.js";
 import { getWorld, requireWorlds } from "../world/get-world.js";
 import {
     toBaseEventView,
@@ -58,8 +59,6 @@ import { windowsIn } from "./event-windows.js";
 
 /** How far ahead the event lists show a schedule's upcoming windows. */
 const SCHEDULE_LOOKAHEAD_SECONDS = 24 * SECONDS_PER_HOUR;
-
-const LEADERBOARD_PAGE_SIZE = 50;
 
 /** How long leaderboards can be read after their window is due to freeze, unless configured. */
 export const DEFAULT_EVENT_HISTORY_MS = 30 * MS_PER_DAY;
@@ -81,7 +80,7 @@ export type LeaderboardView = {
     final: boolean;
     finalizedAt: string | null;
     entries: Array<RankedStanding>;
-    /** The cursor of the next page, or null on the last one; see toRankingCursor. */
+    /** The cursor of the next page, or null on the last one; see toLeaderboardPage. */
     next: string | null;
     /**
      * The entry of the caller's base, or of its alliance or world now, wherever it ranks. Null
@@ -220,11 +219,10 @@ export class EventService {
                 window,
                 final: result !== null,
                 after,
-                // One more, to know whether another page follows.
-                limit: LEADERBOARD_PAGE_SIZE + 1,
+                limit: LEADERBOARD_READ_LIMIT,
                 ownId: baseId ? await rankedIdOf(repositories, accountId, baseId, key.scope) : null,
             });
-            const page = entries.slice(0, LEADERBOARD_PAGE_SIZE);
+            const { page, next } = toLeaderboardPage(entries);
 
             return {
                 eventId,
@@ -232,7 +230,7 @@ export class EventService {
                 final: result !== null,
                 finalizedAt: result?.finalizedAt.toISOString() ?? null,
                 entries: page.map(({ rank, id, points }) => ({ rank, id, points })),
-                next: entries.length > page.length ? toRankingCursor(page.at(-1)!) : null,
+                next,
                 me: own,
             };
         });
@@ -512,9 +510,4 @@ async function rankedIdOf(
     }
 
     return scope === "alliance" ? alliances.allianceOf(base.id) : base.homeWorldId;
-}
-
-/** The text form of an entry's place: `<points>/<reachedAt ISO, or nothing>/<id>`. */
-function toRankingCursor({ points, reachedAt, id }: RankingCursor): string {
-    return `${points}/${reachedAt?.toISOString() ?? ""}/${id}`;
 }
