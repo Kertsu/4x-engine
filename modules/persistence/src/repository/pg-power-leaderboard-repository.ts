@@ -2,14 +2,21 @@ import type {
     PowerLeaderboardRepository,
     PowerRankingPage,
     PowerRankingQuery,
+    RankedAlliance,
     RankedBase,
 } from "@4x-engine/core";
-import { sql, type SQL } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
-import { bases } from "../schema.js";
+import { allianceMemberships, alliances, bases } from "../schema.js";
+import {
+    allianceFoundedAt,
+    alliancePower,
+    isCurrentMembership,
+    isMemberFrom,
+} from "./alliance-members.js";
 import { allianceTagColumn, profileColumns } from "./profile-columns.js";
-import { isAfterPlace, placeSql, type PlaceSql } from "./ranking-queries.js";
+import { isAfterPlace, placeSql, ranked, rankingPage, type PlaceSql } from "./ranking-queries.js";
 
 /** The place of a row of `bases`, which the query calls `name`. */
 const basePlace = (name: SQL): PlaceSql => ({
@@ -81,21 +88,67 @@ export class PgPowerLeaderboardRepository implements PowerLeaderboardRepository 
             .innerJoin(places, sql`place.id = ${bases.id}`)
             .orderBy(sql`place.own, place.rank`);
 
-        const entries = rows.map(({ own, rank, powerAsOf, allianceTag, ...base }) => ({
-            own,
-            entry: {
-                rank,
-                id: base.id,
-                points: String(base.power),
-                reachedAt: powerAsOf,
-                base,
-                allianceTag,
-            },
-        }));
-
-        return {
-            entries: entries.filter(({ own }) => !own).map(({ entry }) => entry),
-            own: entries.find(({ own }) => own)?.entry ?? null,
-        };
+        return toPage(
+            rows.map(({ own, rank, powerAsOf, allianceTag, ...base }) => ({
+                own,
+                entry: {
+                    rank,
+                    id: base.id,
+                    points: String(base.power),
+                    reachedAt: powerAsOf,
+                    base,
+                    allianceTag,
+                },
+            }))
+        );
     }
+
+    async alliances({
+        worldId,
+        after,
+        limit,
+        ownId,
+    }: PowerRankingQuery): Promise<PowerRankingPage<RankedAlliance>> {
+        const standings = this.db
+            .select({
+                worldId: sql`${alliances.worldId}`.as("world_id"),
+                id: sql`${alliances.id}::text`.as("id"),
+                points: alliancePower.as("points"),
+                reachedAt: allianceFoundedAt.as("reached_at"),
+            })
+            .from(alliances)
+            .leftJoin(allianceMemberships, isCurrentMembership)
+            .leftJoin(bases, isMemberFrom(worldId))
+            .where(eq(alliances.worldId, worldId))
+            .groupBy(alliances.id);
+        const ranking = ranked(standings, { perWorld: false });
+
+        const rows = await this.db
+            .select({
+                own: sql<boolean>`place.own`,
+                rank: sql<number>`place.rank`,
+                id: alliances.id,
+                points: sql<string>`place.points::text`,
+                reachedAt: alliances.createdAt,
+                name: alliances.name,
+                tag: alliances.tag,
+                memberCount: alliances.memberCount,
+            })
+            .from(alliances)
+            .innerJoin(
+                sql`(${rankingPage(ranking, { after, limit, ownId, stored: false })}) as place`,
+                sql`place.id::uuid = ${alliances.id}`
+            )
+            .orderBy(sql`place.own, place.rank`);
+
+        return toPage(rows.map(({ own, ...entry }) => ({ own, entry })));
+    }
+}
+
+/** The page's entries and the own one, from rows in order that say which they are. */
+function toPage<Entry>(rows: Array<{ own: boolean; entry: Entry }>): PowerRankingPage<Entry> {
+    return {
+        entries: rows.filter(({ own }) => !own).map(({ entry }) => entry),
+        own: rows.find(({ own }) => own)?.entry ?? null,
+    };
 }

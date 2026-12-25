@@ -8,16 +8,18 @@ import type { RouteContext } from "../shared/route-context.js";
 const PowerSchema = z.string().regex(/^\d{1,30}(\.\d{1,3})?$/);
 
 const PowerLeaderboardQuery = z.object({
-    scope: z.enum(["base"]).default("base"),
+    scope: z.enum(["base", "alliance"]).default("base"),
     after: rankingPlaceSchema({ points: PowerSchema, id: UuidSchema }).optional(),
 });
 
 export function registerPowerLeaderboardRoutes({ app, services, callers }: RouteContext) {
     app.get("/bases/:baseId/leaderboards/power", async (request) => {
         const { baseId } = BaseParams.parse(request.params);
-        const { after } = PowerLeaderboardQuery.parse(request.query);
+        const { scope, after } = PowerLeaderboardQuery.parse(request.query);
         const accountId = await callers.accountIdOf(request);
 
-        return services.powerLeaderboard.rankBases(accountId, baseId, after);
+        return scope === "base"
+            ? services.powerLeaderboard.rankBases(accountId, baseId, after)
+            : services.powerLeaderboard.rankAlliances(accountId, baseId, after);
     });
 }

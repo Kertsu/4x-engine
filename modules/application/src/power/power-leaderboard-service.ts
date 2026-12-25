@@ -3,7 +3,9 @@ import type { ContentPack, PowerPlace, UnitOfWork } from "@4x-engine/core";
 import { requireOwnedBase } from "../base/base-settlement.js";
 import { LEADERBOARD_READ_LIMIT, toLeaderboardPage } from "../shared/leaderboard-page.js";
 import {
+    toAlliancePowerEntryView,
     toBasePowerEntryView,
+    type AlliancePowerEntryView,
     type BasePowerEntryView,
     type PowerLeaderboardView,
 } from "./power-leaderboard-view.js";
@@ -39,6 +41,35 @@ export class PowerLeaderboardService {
                 entries: page.map((entry) => toBasePowerEntryView(this.pack, entry)),
                 next,
                 me: own && toBasePowerEntryView(this.pack, own),
+            };
+        });
+    }
+
+    /**
+     * A page of the alliances of the base's home world, with the entry of the base's alliance as
+     * `me`, or null when it is in none.
+     *
+     * Throws `NOT_FOUND` for an unowned base.
+     */
+    rankAlliances(
+        accountId: string,
+        baseId: string,
+        after?: PowerPlace
+    ): Promise<PowerLeaderboardView<AlliancePowerEntryView>> {
+        return this.unitOfWork.run(async ({ alliances, bases, powerLeaderboard }) => {
+            const base = requireOwnedBase(await bases.findIdentity(baseId), accountId);
+            const { entries, own } = await powerLeaderboard.alliances({
+                worldId: base.homeWorldId,
+                after,
+                limit: LEADERBOARD_READ_LIMIT,
+                ownId: await alliances.allianceOf(base.id),
+            });
+            const { page, next } = toLeaderboardPage(entries);
+
+            return {
+                entries: page.map(toAlliancePowerEntryView),
+                next,
+                me: own && toAlliancePowerEntryView(own),
             };
         });
     }

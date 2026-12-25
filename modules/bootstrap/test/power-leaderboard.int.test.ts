@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 
-import type { BasePowerEntryView, PowerLeaderboardView } from "@4x-engine/application";
+import type {
+    AlliancePowerEntryView,
+    BasePowerEntryView,
+    PowerLeaderboardView,
+} from "@4x-engine/application";
 import { addSeconds } from "@4x-engine/core";
 import { connect, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
@@ -25,6 +29,8 @@ let now = START;
 /** The world of the running test: each has one of its own, so it ranks only its own bases. */
 let worldId: string;
 let worldNumber = 1;
+/** How many bases insertBases has written. */
+let inserted = 0;
 
 beforeAll(async () => {
     postgres = await startPostgres();
@@ -76,6 +82,7 @@ const query = (text: string, values: Array<unknown> = []) =>
     database!.db.$client.query(text, values);
 
 type Page = PowerLeaderboardView<BasePowerEntryView>;
+type AlliancePage = PowerLeaderboardView<AlliancePowerEntryView>;
 
 /** A player with a base in the test's world, of `power` when given. */
 async function foundPlayer(power?: number) {
@@ -104,12 +111,37 @@ async function foundPlayer(power?: number) {
         return answer.json<Page>();
     };
 
+    const alliances = async (parameters: Record<string, string> = {}) => {
+        const answer = await read({ ...parameters, scope: "alliance" });
+        expect(answer.statusCode, answer.body).toBe(200);
+        return answer.json<AlliancePage>();
+    };
+
     return {
         id,
         accountId,
         headers,
         read,
         page,
+        alliances,
+        /** Every page of the alliances. */
+        async alliancePages() {
+            const pages = [await alliances()];
+            for (let next = pages[0].next; next; next = pages.at(-1)!.next) {
+                pages.push(await alliances({ after: next }));
+            }
+            return pages;
+        },
+        async post(path: string, payload: object = {}) {
+            const answer = await app.inject({
+                method: "POST",
+                url: `/bases/${id}/alliance${path}`,
+                headers,
+                payload,
+            });
+            expect(answer.statusCode, answer.body).toBeLessThan(300);
+            return answer.body === "" ? null : answer.json();
+        },
         /** Every page, from the first to the one without a `next`. */
         async pages(parameters: Record<string, string> = {}) {
             const pages = [await page(parameters)];
@@ -139,17 +171,53 @@ async function insertBases(seeds: Array<BaseSeed>): Promise<Array<string>> {
             accountId: id,
             homeWorldId: worldId,
             mapWorldId,
-            name: `Base ${index}`,
+            name: `Base ${id}`,
             resources: {},
             resourcesAt: START,
             buildings: {},
-            x: -1 - index,
+            // Where no founding looks, and nobody else of the test is.
+            x: -1 - inserted - index,
             y: -1 - worldNumber,
             version: 1,
             power,
             powerAsOf: asOf,
         }))
     );
+    inserted += rows.length;
+    return rows.map(({ id }) => id);
+}
+
+type AllianceSeed = { id?: string; powers: Array<number>; createdAt?: Date };
+
+/** Writes alliances of members with these powers into the test's world, and returns their ids. */
+async function insertAlliances(seeds: Array<AllianceSeed>): Promise<Array<string>> {
+    const rows = seeds.map((seed) => ({ ...seed, id: seed.id ?? randomUUID() }));
+    const memberIds = await insertBases(
+        rows.flatMap(({ powers }) => powers.map((power) => ({ power })))
+    );
+    let taken = 0;
+    const alliances = rows.map((row) => {
+        const members = memberIds.slice(taken, taken + row.powers.length);
+        taken += members.length;
+        return { ...row, members };
+    });
+    await database!.db.insert(schema.alliances).values(
+        alliances.map(({ id, members, createdAt = START }, index) => ({
+            id,
+            worldId,
+            name: `Alliance ${index}`,
+            leaderBaseId: members[0],
+            memberCount: members.length,
+            createdAt,
+        }))
+    );
+    await database!.db
+        .insert(schema.allianceMemberships)
+        .values(
+            alliances.flatMap(({ id, members }) =>
+                members.map((baseId) => ({ baseId, allianceId: id, joinedAt: START }))
+            )
+        );
     return rows.map(({ id }) => id);
 }
 
@@ -190,6 +258,14 @@ const entry = (rank: number, baseId: string, power: number, allianceTag: string 
         power,
     },
 });
+
+/** The sum of the powers in thousandths, exact however large it is. */
+const thousandths = (powers: ReadonlyArray<number>): bigint =>
+    powers.reduce(
+        (sum, power) =>
+            sum + BigInt(Math.trunc(power)) * 1000n + BigInt(Math.round((power % 1) * 1000)),
+        0n
+    );
 
 const idsOf = (pages: ReadonlyArray<Page>) =>
     pages.flatMap(({ entries }) => entries.map(({ baseId }) => baseId));
@@ -388,6 +464,140 @@ describe("pages", () => {
     });
 });
 
+describe("the alliances of a world", () => {
+    it("are ranked by the sum of their members' power now, with the caller's own", async () => {
+        const [leader, member, leaver, other] = [
+            await foundPlayer(),
+            await foundPlayer(),
+            await foundPlayer(),
+            await foundPlayer(),
+        ];
+        const { id } = await leader.post("", { name: "Night Wolves", tag: "WLF" });
+        for (const joining of [member, leaver]) {
+            await joining.post("/request", { allianceId: id });
+            await leader.post("/approve", { baseId: joining.id });
+        }
+        await leaver.post("/leave");
+        const rival = await other.post("", { name: "Rivals", tag: "RVL" });
+        await setPower(leader.id, 0.1);
+        await setPower(member.id, 0.2);
+        await setPower(leaver.id, 1000);
+        await setPower(other.id, 0.25);
+        const home = worldId;
+        worldId = await openWorld();
+        await insertAlliances([{ powers: [5000] }]);
+        worldId = home;
+
+        const wolves = {
+            rank: 1,
+            allianceId: id,
+            name: "Night Wolves",
+            tag: "WLF",
+            power: 0.3,
+            memberCount: 2,
+        };
+        const rivals = {
+            rank: 2,
+            allianceId: rival.id,
+            name: "Rivals",
+            tag: "RVL",
+            power: 0.25,
+            memberCount: 1,
+        };
+        const entries = [wolves, rivals];
+        expect(await member.alliances()).toEqual({ entries, next: null, me: wolves });
+        expect(await other.alliances()).toEqual({ entries, next: null, me: rivals });
+        expect(await leaver.alliances()).toEqual({ entries, next: null, me: null });
+    });
+
+    it("with the same power go by age, then by id, and one without power is listed", async () => {
+        const [old, young, lower, higher, none] = [5, 1, 2, 3, 4].map(orderedId);
+        await insertAlliances([
+            { id: none, powers: [0] },
+            { id: young, powers: [3], createdAt: addSeconds(START, 9) },
+            { id: higher, powers: [2, 1], createdAt: addSeconds(START, 5) },
+            { id: old, powers: [1, 1, 1] },
+            { id: lower, powers: [3], createdAt: addSeconds(START, 5) },
+        ]);
+        const player = await foundPlayer();
+
+        const { entries, me } = await player.alliances();
+
+        expect(entries.map(({ allianceId }) => allianceId)).toEqual([
+            old,
+            lower,
+            higher,
+            young,
+            none,
+        ]);
+        expect(entries.map(({ rank }) => rank)).toEqual([1, 2, 3, 4, 5]);
+        expect(me).toBeNull();
+    });
+
+    it("come in pages, each once and in order, with the caller's own on every page", async () => {
+        const seed = Math.trunc(Math.random() * 2 ** 32);
+        const random = seeded(seed);
+        const player = await foundPlayer(10);
+        const { id: ownId } = await player.post("", { name: "Own", tag: "OWN" });
+        // Sums that a number can't tell apart, and many that are the same.
+        const powers = [[0], [0.1, 0.2], [0.3], [10], [7, 3]].concat(
+            [1, 2, 3].map((last) => [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, last])
+        );
+        const seeds = shuffled(
+            Array.from({ length: 120 }, (_, index) => ({
+                id: orderedId(index),
+                // More than a page of the largest sum, so that the first cursor is one of these.
+                powers:
+                    index <= PAGE_SIZE
+                        ? powers.at(-1)!
+                        : powers[Math.trunc(random() * powers.length)],
+                createdAt: addSeconds(START, Math.trunc(random() * 3)),
+            })),
+            random
+        );
+        await insertAlliances(seeds);
+        const expected = [...seeds, { id: ownId, powers: [10], createdAt: START }].toSorted(
+            (one, other) =>
+                Number(thousandths(other.powers) - thousandths(one.powers)) ||
+                one.createdAt.getTime() - other.createdAt.getTime() ||
+                (one.id < other.id ? -1 : 1)
+        );
+
+        const pages = await player.alliancePages();
+
+        expect(pages.map(({ entries }) => entries.length)).toEqual([PAGE_SIZE, PAGE_SIZE, 21]);
+        const entries = pages.flatMap((page) => page.entries);
+        expect(
+            entries.map(({ rank, allianceId }) => ({ rank, allianceId })),
+            `seed ${seed}`
+        ).toEqual(expected.map(({ id }, index) => ({ rank: index + 1, allianceId: id })));
+        for (const { me } of pages) {
+            expect(me, `seed ${seed}`).toMatchObject({ allianceId: ownId, power: 10 });
+            expect(me).toEqual(entries.find(({ allianceId }) => allianceId === ownId));
+        }
+    });
+
+    it("are missing from a list that has passed the place they move to", async () => {
+        const ids = await insertAlliances(
+            Array.from({ length: PAGE_SIZE + 3 }, (_, index) => ({ powers: [100 - index] }))
+        );
+        const player = await foundPlayer();
+        const first = await player.alliances();
+        await query(
+            `update bases set power = 1000 where id =
+                (select base_id from alliance_memberships where alliance_id = $1)`,
+            [ids[PAGE_SIZE]]
+        );
+
+        const second = await player.alliances({ after: first.next! });
+
+        expect(second.entries.map(({ rank, allianceId }) => ({ rank, allianceId }))).toEqual([
+            { rank: 52, allianceId: ids[PAGE_SIZE + 1] },
+            { rank: 53, allianceId: ids[PAGE_SIZE + 2] },
+        ]);
+    });
+});
+
 it("reads what is stored, without waiting for a save and without saving anything", async () => {
     const player = await foundPlayer();
     const trained = await app.inject({
@@ -439,6 +649,7 @@ describe("refuses", () => {
 
         for (const parameters of [
             { scope: "world" },
+            { scope: "alliances" },
             { scope: "" },
             { after: "" },
             { after: "10" },
@@ -459,10 +670,13 @@ describe("refuses", () => {
     it("no cursor of its own, also with an id in capitals", async () => {
         const player = await foundPlayer(10);
         const [below] = await insertBases([{ power: 9 }]);
+        await insertAlliances([{ powers: [8] }]);
 
         const after = `10/${START.toISOString()}/${player.id.toUpperCase()}`;
-        expect(idsOf([await player.page({ after })])).toEqual([below]);
+        expect(idsOf([await player.page({ after })])[0]).toBe(below);
         // One of a base whose time isn't known.
-        expect(idsOf([await player.page({ after: `10//${player.id}` })])).toEqual([below]);
+        expect(idsOf([await player.page({ after: `10//${player.id}` })])[0]).toBe(below);
+        // One of the bases' names a place among the alliances too.
+        expect((await player.alliances({ after })).entries).toMatchObject([{ rank: 1, power: 8 }]);
     });
 });

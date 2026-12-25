@@ -17,6 +17,8 @@ const now = new Date("2026-01-01T00:00:00Z");
 
 /** Per world. Enough that Postgres only reads a table in full when no index fits the query. */
 const BASES = 20_000;
+/** Per world; every base is in one. */
+const ALLIANCES = 1000;
 const PAGE_SIZE = 50;
 const INDEX = "bases_home_world_power_idx";
 
@@ -48,6 +50,14 @@ async function databaseWithBases(): Promise<string> {
                 resources_at, buildings, x, y, version, power, power_as_of)
             select id, id, world_id, world_id, 'base ' || i, '{}', now(), '{}', i, i, 1, i, now()
             from seeds;
+        create table founded as
+            select i, id as leader_id, world_id, gen_random_uuid() as id from seeds where i <= ${ALLIANCES};
+        insert into alliances (id, world_id, name, leader_base_id, created_at)
+            select id, world_id, 'alliance ' || i, leader_id, now() from founded;
+        insert into alliance_memberships (base_id, alliance_id, joined_at)
+            select seeds.id, founded.id, now() from seeds
+            join founded on founded.world_id = seeds.world_id
+                and founded.i = (seeds.i - 1) % ${ALLIANCES} + 1;
     `);
     // What an index-only scan needs, and autovacuum does later.
     await setup.execute("vacuum analyze");
@@ -108,4 +118,21 @@ it("reads the rows of a page of bases only, and counts those before it in the in
             );
         }
     }
+});
+
+it("sums the alliances up from the index, without a base's row or another world's", async () => {
+    const { services, plans } = await servicesOn(await databaseWithBases());
+    const own = baseIdOf(10);
+
+    const { entries, me } = await services.powerLeaderboard.rankAlliances(own, own);
+
+    // Those of the bases 1000, 2000, ... to 20,000.
+    expect(entries[0]).toMatchObject({ rank: 1, power: 210_000 });
+    expect(me).toMatchObject({ rank: ALLIANCES - 9 });
+    const summed = plans
+        .flatMap(nodesOf)
+        .filter((node) => node["Relation Name"] === "bases" && (node["Actual Rows"] ?? 0) > 1);
+    expect(summed).toMatchObject([
+        { "Node Type": "Index Only Scan", "Index Name": INDEX, "Actual Rows": BASES },
+    ]);
 });
