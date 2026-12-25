@@ -1,6 +1,7 @@
 import {
     alliesAt,
     anchorsOverlapping,
+    areaOf,
     clampViewport,
     isInViewport,
     isShielded,
@@ -25,6 +26,12 @@ import { launchedArrivals } from "./launched-arrivals.js";
 import type { MapInfoView, MapView, NodeView, SpawnView } from "./map-view.js";
 
 /**
+ * A map with room for more bases than this is a heavy read. 50 players who read one of this many at
+ * once make a save take about 0.5 seconds, and with twice as many 0.8.
+ */
+const MAX_LIGHT_BASES = 500;
+
+/**
  * Responsible for each world's map. Read-only: each spawn's and node's state on that map is
  * replayed on read from that map's arrivals alone, and only from the arrivals at the spawns and
  * nodes asked for: nothing at another spawn or node changes one's state.
@@ -35,7 +42,8 @@ export class MapService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        private readonly unitOfWork: UnitOfWork
+        private readonly unitOfWork: UnitOfWork,
+        private readonly heavyReads: UnitOfWork
     ) {
         this.shields = shieldSourcesOf(pack);
     }
@@ -78,8 +86,10 @@ export class MapService {
         }
         const area = viewport ? clampViewport(this.pack.map, viewport) : wholeMap(this.pack.map);
         requireViewportArea(this.pack.map, area);
+        const room = areaOf(area) / this.pack.map.baseSize ** 2;
+        const reads = room > MAX_LIGHT_BASES ? this.heavyReads : this.unitOfWork;
 
-        return this.unitOfWork.run(async (repositories) => {
+        return reads.run(async (repositories) => {
             await getWorld(repositories, worldId);
             const now = this.clock.now();
             const { width, height, baseSize } = this.pack.map;

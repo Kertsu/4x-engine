@@ -319,7 +319,7 @@ export function createServices({
         scouts: new ScoutService(pack, clock, unitOfWork, commands),
         reports: new ReportService(pack, clock, unitOfWork, actions),
         gameTime: new GameTimeService(pack, clock),
-        map: new MapService(pack, clock, unitOfWork),
+        map: new MapService(pack, clock, unitOfWork, heavyReads),
         alliances: new AllianceService(pack, clock, unitOfWork, actions),
         allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork, actions),
         allianceBrowser: new AllianceBrowserService(pack, heavyReads),

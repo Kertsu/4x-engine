@@ -48,12 +48,17 @@ export function clampViewport(map: Pick<MapDef, "width" | "height">, viewport: V
     };
 }
 
+/** How many tiles a clamped viewport covers. */
+export function areaOf({ width, height }: Viewport): number {
+    return width * height;
+}
+
 /**
  * Requires a clamped viewport of at most the pack's `maxViewportArea` tiles, when it sets one.
  * Throws `VIEWPORT_TOO_LARGE` otherwise.
  */
 export function requireViewportArea(map: Pick<MapDef, "maxViewportArea">, clamped: Viewport): void {
-    const area = clamped.width * clamped.height;
+    const area = areaOf(clamped);
 
     if (map.maxViewportArea !== undefined && area > map.maxViewportArea) {
         throw MapErrors.VIEWPORT_TOO_LARGE(

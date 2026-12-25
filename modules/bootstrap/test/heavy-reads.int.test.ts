@@ -1,4 +1,6 @@
+import { rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
+import { join } from "node:path";
 
 import { addMilliseconds, MS_PER_SECOND } from "@4x-engine/core";
 import type { Connection, DatabaseLimits } from "@4x-engine/persistence";
@@ -7,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 import type { AppConfig } from "../src/app.js";
 import { serverLogger } from "../src/log/server-logger.js";
 import { createAccount, homeWorldOf } from "./accounts.js";
-import { fixturePack } from "./content-packs.js";
+import { copyFixturePack } from "./content-packs.js";
 import { createApp } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres, WAIT } from "./test-database.js";
 
@@ -27,18 +29,30 @@ const PATIENT: Partial<DatabaseLimits> = {
 /** Of the default pool of 10: half of what the background work leaves. */
 const PLACES = 4;
 
+/** As big as a light map gets in the pack below: room for 500 bases of 2 × 2 tiles. */
+const LIGHT_PART = "x=0&y=0&width=50&height=40";
+
 const WAITS_FOR_LOCK = "wait_event_type = 'Lock'";
 
 let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
+let contentPackDir: string;
 let databaseUrl: string;
 /** The test's own way in. Its sessions have no limits. */
 let database: Connection["db"];
 
 beforeAll(async () => {
+    // The fixture, with a map that has room for more bases than a light one.
+    contentPackDir = await copyFixturePack();
+    const map = { width: 101, height: 100, secondsPerTile: 10, baseSize: 2, spawns: [], nodes: [] };
+    await writeFile(join(contentPackDir, "map.json"), JSON.stringify(map));
+    await writeFile(join(contentPackDir, "encounters.json"), "[]");
     postgres = await startPostgres();
 });
 
-afterAll(() => postgres?.stop());
+afterAll(async () => {
+    await postgres?.stop();
+    await rm(contentPackDir, { recursive: true, force: true });
+});
 
 beforeEach(async () => {
     databaseUrl = await postgres!.createDatabase();
@@ -51,7 +65,7 @@ async function startServer(config: Partial<AppConfig> = {}) {
     const arrived = { count: 0 };
     const app = await createApp({
         databaseUrl,
-        contentPackDir: fixturePack,
+        contentPackDir,
         authSecret: "test",
         adminToken: "admin",
         databaseLimits: PATIENT,
@@ -122,6 +136,7 @@ const HEAVY: Array<[string, string, (server: Server) => string]> = [
     ],
     ["the browser", "alliances", ({ baseId }) => `/bases/${baseId}/alliances`],
     ["a search in the browser", "alliances", ({ baseId }) => `/bases/${baseId}/alliances?q=a`],
+    ["a whole map", "alliances", ({ worldId }) => `/map?worldId=${worldId}`],
     [
         "an event's bases",
         "event_progress",
@@ -193,6 +208,22 @@ describe("heavy reads leave connections for the rest", () => {
 
         expect(await Promise.all(reads)).toEqual(reads.map(() => 200));
     });
+
+    it("but a small part of the map doesn't wait for them", async () => {
+        const server = await startServer({ databasePoolSize: 4 });
+        const part = `/map?worldId=${server.worldId}&${LIGHT_PART}`;
+
+        const board = await holding("event_world_points", async () => {
+            const held = server.get(`/events/${server.eventId}/leaderboard?scope=world`);
+            await expectSessions(database, WAITS_FOR_LOCK, 1);
+
+            expect(await server.get(part)).toBe(200);
+
+            return [held];
+        });
+
+        expect(await Promise.all(board)).toEqual([200]);
+    });
 });
 
 /** Creates something as the operator, and gives its id. */
@@ -219,6 +250,31 @@ async function createMatch(server: Server) {
 
     return { matchId, worldIds };
 }
+
+it("waits with a map of as many tiles as a light one that has room for more bases", async () => {
+    const directory = await copyFixturePack();
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const map = { width: 100, height: 100, secondsPerTile: 10, baseSize: 1, spawns: [], nodes: [] };
+    await writeFile(join(directory, "map.json"), JSON.stringify(map));
+    await writeFile(join(directory, "encounters.json"), "[]");
+    const server = await startServer({
+        contentPackDir: directory,
+        databasePoolSize: 4,
+        databaseLimits: { ...PATIENT, connectionMs: MS_PER_SECOND },
+    });
+
+    const board = await holding("event_world_points", async () => {
+        const held = server.get(`/events/${server.eventId}/leaderboard?scope=world`);
+        await expectSessions(database, WAITS_FOR_LOCK, 1);
+
+        expect(await server.get(`/map?worldId=${server.worldId}&${LIGHT_PART}`)).toBe(503);
+        expect(server.reasons).toEqual(["heavy_read_limit"]);
+
+        return [held];
+    });
+
+    expect(await Promise.all(board)).toEqual([200]);
+});
 
 it("reads the standings of a match in the same line, one window after the other", async () => {
     const server = await startServer({ databasePoolSize: 4 });
