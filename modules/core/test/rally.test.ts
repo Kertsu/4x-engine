@@ -167,7 +167,7 @@ describe("spawn rallies", () => {
         const { state, bases } = landed(rally, [started.base, joined.base]);
         const [leading, joining] = bases;
 
-        expect(state).toEqual({ asOf: at(120), backAt: at(420) });
+        expect(state).toEqual({ asOf: at(120), backAt: at(420), left: null, holder: null });
         expect(settle(pack, leading, at(179)).reports).toEqual([]);
         const leaderHome = settle(pack, leading, at(180));
         expect(leaderHome.reports[0]).toMatchObject({

@@ -3,19 +3,28 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
-    alliedBy,
     foundBase,
+    gatheringEndsAt,
+    isHeld,
+    landAtNode,
+    leaveNode,
+    LAST_TIME,
+    leftInNode,
+    marchLosses,
     marchPhase,
-    nodeArrivalOf,
     parseContentPack,
     recallMarch,
-    replayNode,
+    sameBase,
     settle,
     startGather,
     type Base,
+    type ContentPack,
+    type HeldNode,
+    type MapPointState,
     type Membership,
-    type NodeArrival,
+    type NodeVisitor,
 } from "../src/index.js";
+import { NodeScene } from "./node-landings.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
 const load = (f: string) => JSON.parse(readFileSync(new URL(f, dir), "utf8"));
@@ -43,11 +52,20 @@ const base = (id: string, units: Record<string, number>, role: string | null = n
 let ids = 0;
 const gather = (c: Base, army: Record<string, number>, now = t0, id = `m${++ids}`) =>
     startGather(pack, c, { id, nodeId: "node-1" }, army, now);
-const rows = (...cs: Array<Base>): Array<NodeArrival> =>
-    cs.flatMap((c) => c.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(c.id, m)));
 const beta = (c: Base) => c.resources.beta;
-/** A settled base as it is after saving and loading it: loading leaves out its reports. */
-const reload = (c: Base): Base => ({ ...c, reports: [] });
+/** The bases, whose marches meet at the nodes. */
+const scene = (bases: Array<Base>, history: Array<Membership> = []) =>
+    new NodeScene(pack, bases, { history });
+const marchOf = (nodes: NodeScene, baseId: string, index = 0) => nodes.base(baseId).marches[index];
+function heldNode(state: MapPointState | null): HeldNode {
+    if (!isHeld(state)) {
+        throw new Error("nobody holds the node");
+    }
+    return state;
+}
+/** When the march left its node or came to an end there: one leg before it is home. */
+const leftAt = ({ startedAt, arrivesAt, returnsAt }: Base["marches"][number]) =>
+    new Date(returnsAt.getTime() - (arrivesAt.getTime() - startedAt.getTime()));
 
 describe("gathering", () => {
     it("rejects an unknown node", () => {
@@ -58,22 +76,24 @@ describe("gathering", () => {
 
     it("gathers until full, then carries it home and files a report", () => {
         const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
-        const m = a.marches[0];
-        expect(m.arrivesAt).toEqual(at(60));
+        const nodes = scene([a]);
+        expect(a.marches[0].arrivesAt).toEqual(at(60));
         // Capacity 200 at 1 per second: leaves at 260, home at 320.
-        const mid = settle(pack, a, at(100), { nodeArrivals: rows(a) });
+        const mid = nodes.runTo(at(100)).base("a");
         expect(marchPhase(mid.marches[0], at(100))).toBe("gathering");
         expect(mid.marches[0].result).toBeNull();
         expect(mid.marches[0].returnsAt).toEqual(at(320));
-        // Without node arrivals, a settle leaves a gathering march as it is.
-        expect(settle(pack, mid, at(100)).marches[0]).toEqual(mid.marches[0]);
+        expect(nodes.node()).toMatchObject({ left: 300, holder: { marchId: a.marches[0].id } });
+        // A settle by itself leaves a gathering march as it is.
+        expect(settle(pack, mid, at(101)).marches[0]).toEqual(mid.marches[0]);
 
-        const home = settle(pack, a, at(320), { nodeArrivals: rows(a) });
+        const home = nodes.runTo(at(320)).base("a");
         expect(home.marches[0]).toMatchObject({
             result: { outcome: "gathered", gathered: { beta: 200 }, losses: {} },
             returnsAt: at(320),
             returned: true,
         });
+        expect(nodes.node()).toEqual({ asOf: at(260), backAt: null, left: 100, holder: null });
         expect(home.units).toEqual({ "unit-a": 2 });
         expect(beta(home)).toBe(beta(a) + 200);
         expect(home.reports[0]).toMatchObject({
@@ -89,76 +109,92 @@ describe("gathering", () => {
         const b = gather(base("b", { "unit-a": 5 }), { "unit-a": 5 }, at(200));
         const c = gather(base("c", { "unit-a": 1 }), { "unit-a": 1 }, at(500));
         const d = gather(base("d", { "unit-a": 1 }), { "unit-a": 1 }, at(900));
-        const all = rows(a, b, c, d);
-        const state = replayNode(pack, { worldId: "world", nodeId: "node-1" }, all, at(1000));
-        expect(state.visits.get(a.marches[0].id)).toMatchObject({
-            result: { gathered: { beta: 100 } },
-            departsAt: at(160),
-        });
+        const nodes = scene([a, b, c, d]).runTo(at(1000));
+        expect(marchOf(nodes, "a").result).toMatchObject({ gathered: { beta: 100 } });
+        expect(leftAt(marchOf(nodes, "a"))).toEqual(at(160));
         // b arrives at 260 and empties the node at 460; it refills at 1060.
-        expect(state.visits.get(b.marches[0].id)).toMatchObject({
-            result: { gathered: { beta: 200 } },
-            departsAt: at(460),
-        });
-        expect(state.visits.get(c.marches[0].id)?.result).toEqual({ outcome: "no-target" });
-        expect(state.respawnsAt).toEqual(at(1060));
-        expect(state.occupant).toBeNull();
+        expect(marchOf(nodes, "b").result).toMatchObject({ gathered: { beta: 200 } });
+        expect(leftAt(marchOf(nodes, "b"))).toEqual(at(460));
+        expect(marchOf(nodes, "c").result).toEqual({ outcome: "no-target" });
+        const [node] = pack.map.nodes;
+        expect(nodes.node()).toEqual({ asOf: at(460), backAt: at(1060), left: null, holder: null });
+        expect(leftInNode(node, nodes.node(), at(1059))).toBe(0);
+        expect(leftInNode(node, nodes.node(), at(1060))).toBe(300);
         // d arrives at 960, still too early.
-        expect(state.visits.get(d.marches[0].id)?.result).toEqual({ outcome: "no-target" });
-        const e = gather(base("e", { "unit-a": 1 }), { "unit-a": 1 }, at(1000));
-        const later = replayNode(
-            pack,
-            { worldId: "world", nodeId: "node-1" },
-            rows(a, b, c, d, e),
-            at(1100)
-        );
-        expect(later.occupant?.marchId).toBe(e.marches[0].id);
-        expect(later.left).toBe(300);
+        expect(marchOf(nodes, "d").result).toEqual({ outcome: "no-target" });
+        // e arrives exactly when it is back.
+        nodes.put(gather(base("e", { "unit-a": 1 }), { "unit-a": 1 }, at(1000)));
+        nodes.runTo(at(1100));
+        expect(nodes.node()).toMatchObject({
+            left: 300,
+            holder: { marchId: marchOf(nodes, "e").id },
+        });
     });
 
     it("raises capacity and speed with the role's load and gatherSpeed effects", () => {
         // role-a: +150 % load, so one unit-a carries 250, and +100 % speed, 2 per second.
         const a = gather(base("a", { "unit-a": 1 }, "role-a"), { "unit-a": 1 });
         expect(a.marches[0].gather).toMatchObject({ loadPercent: 150, speedPercent: 100 });
-        const s = replayNode(pack, { worldId: "world", nodeId: "node-1" }, rows(a), at(400));
-        expect(s.visits.get(a.marches[0].id)).toEqual({
-            result: { outcome: "gathered", gathered: { beta: 250 }, losses: {} },
-            departsAt: at(60 + 125),
+        const nodes = scene([a]).runTo(at(400));
+        expect(marchOf(nodes, "a").result).toEqual({
+            outcome: "gathered",
+            gathered: { beta: 250 },
+            losses: {},
         });
+        expect(leftAt(marchOf(nodes, "a"))).toEqual(at(60 + 125));
     });
 
     it("makes a later march fight the occupant: the winner keeps gathering", () => {
         const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
         // b arrives at 100, when a carries 40.
         const strong = gather(base("b", { "unit-a": 10 }), { "unit-a": 10 }, at(40));
-        const s = replayNode(
-            pack,
-            { worldId: "world", nodeId: "node-1" },
-            rows(a, strong),
-            at(100)
-        );
-        expect(s.visits.get(a.marches[0].id)).toMatchObject({
-            result: { outcome: "gathered", gathered: {}, losses: { "unit-a": 2 } },
-            departsAt: at(100),
+        const taken = scene([a, strong]).runTo(at(100));
+        expect(marchOf(taken, "a").result).toMatchObject({
+            outcome: "gathered",
+            gathered: {},
+            losses: { "unit-a": 2 },
         });
-        expect(s.occupant?.marchId).toBe(strong.marches[0].id);
+        expect(leftAt(marchOf(taken, "a"))).toEqual(at(100));
+        expect(taken.node()).toMatchObject({
+            left: 300,
+            holder: { marchId: strong.marches[0].id },
+        });
         // A win leaves no defender standing, so a has no survivors to carry its 40 home.
-        const aHome = settle(pack, a, at(160), { nodeArrivals: rows(a, strong) });
+        const aHome = taken.runTo(at(160)).base("a");
         expect(aHome.marches[0].returned).toBe(true);
         expect(beta(aHome)).toBe(beta(a));
 
         const weak = gather(base("b", { "unit-a": 1 }), { "unit-a": 1 }, at(40));
-        const s2 = replayNode(pack, { worldId: "world", nodeId: "node-1" }, rows(a, weak), at(400));
-        expect(s2.visits.get(weak.marches[0].id)?.result).toMatchObject({
-            outcome: "fought",
-            winner: "defender",
-        });
+        const kept = scene([a, weak]).runTo(at(160));
+        expect(marchOf(kept, "b").result).toMatchObject({ outcome: "fought", winner: "defender" });
+        expect(kept.base("b").units).toEqual({ "unit-a": 0 });
+        expect(kept.base("b").reports[0].type).toBe("march.fought");
         // a keeps the 40 it had and fills up with its survivors.
-        const kept = s2.visits.get(a.marches[0].id)!.result;
-        expect(kept).toMatchObject({ outcome: "gathered" });
-        const bHome = settle(pack, weak, at(160), { nodeArrivals: rows(a, weak) });
-        expect(bHome.units).toEqual({ "unit-a": 0 });
-        expect(bHome.reports[0].type).toBe("march.fought");
+        kept.runTo(at(400));
+        const losses = marchLosses(marchOf(kept, "a"));
+        expect(marchOf(kept, "a").result).toMatchObject({
+            outcome: "gathered",
+            gathered: { beta: 100 * (2 - losses["unit-a"]) },
+        });
+    });
+
+    it("ends the gathering sooner once a fight leaves fewer to carry it", () => {
+        const a = gather(base("a", { "unit-a": 3 }), { "unit-a": 3 });
+        const raider = gather(base("b", { "unit-a": 2 }), { "unit-a": 2 }, at(40));
+        const nodes = scene([a, raider]).runTo(at(99));
+        expect(marchOf(nodes, "a").returnsAt).toEqual(at(60 + 300 + 60));
+
+        nodes.runTo(at(100));
+
+        const losses = marchLosses(marchOf(nodes, "a"));
+        expect(losses["unit-a"]).toBeGreaterThan(0);
+        // It carries 100 for each that is left, and gathers 1 per second since 60.
+        const endsAt = at(60 + 100 * (3 - losses["unit-a"]));
+        expect(gatheringEndsAt(heldNode(nodes.node()))).toEqual(endsAt);
+        expect(marchOf(nodes, "a").returnsAt).toEqual(new Date(endsAt.getTime() + 60_000));
+        nodes.runTo(endsAt);
+        expect(marchOf(nodes, "a").result).toMatchObject({ outcome: "gathered", losses });
+        expect(nodes.node()).toMatchObject({ asOf: endsAt, holder: null });
     });
 
     it("files the holder a march.attacked report for each fight, once", () => {
@@ -166,9 +202,8 @@ describe("gathering", () => {
         const weak = gather(base("b", { "unit-a": 1 }), { "unit-a": 1 }, at(40), "w1");
         const strong = gather(base("c", { "unit-a": 10 }), { "unit-a": 10 }, at(100), "s1");
         // weak loses at 100; strong wins at 160, when a carries 100 it can no longer carry.
-        const all = rows(a, weak, strong);
-        const mid = settle(pack, a, at(120), { nodeArrivals: all });
-        expect(mid.reports).toEqual([
+        const nodes = scene([strong, weak, a]).runTo(at(120));
+        expect(nodes.base("a").reports).toEqual([
             expect.objectContaining({
                 id: "w1",
                 type: "march.attacked",
@@ -182,108 +217,197 @@ describe("gathering", () => {
                 }),
             }),
         ]);
-        // Read and settled again while still gathering: the report isn't filed twice or reset.
-        const read = { ...mid, reports: mid.reports.map((r) => ({ ...r, read: true })) };
-        expect(settle(pack, read, at(130), { nodeArrivals: all }).reports).toEqual(read.reports);
 
-        const end = settle(pack, read, at(400), { nodeArrivals: all });
-        expect(end.reports.map((r) => [r.id, r.type])).toEqual([
+        const { reports } = nodes.runTo(at(400)).base("a");
+        expect(reports.map((r) => [r.id, r.type])).toEqual([
             ["w1", "march.attacked"],
             ["s1", "march.attacked"],
             [a.marches[0].id, "march.gathered"],
         ]);
-        expect(end.reports[1]).toMatchObject({
+        expect(reports[1]).toMatchObject({
             at: at(160),
             payload: { attackerBaseId: "c", result: { winner: "attacker" }, lost: { beta: 100 } },
         });
-        // Whichever base is read first, and in whichever row order, a ends the same.
-        const fresh = settle(pack, a, at(400), { nodeArrivals: all.toReversed() });
-        expect(fresh.reports.map((r) => r.payload)).toEqual(end.reports.map((r) => r.payload));
-        expect(settle(pack, strong, at(400), { nodeArrivals: all }).marches).toEqual(
-            settle(pack, strong, at(400), { nodeArrivals: all.toReversed() }).marches
-        );
-    });
-
-    it("reports a fight once, whenever its arrival becomes visible", () => {
-        const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
-        const weak = gather(base("b", { "unit-a": 1 }), { "unit-a": 1 }, at(40), "w1");
-        const all = { nodeArrivals: rows(a, weak) };
-        // a settles past the fight at 100 before b's arrival row is committed.
-        const unaware = reload(settle(pack, a, at(110), { nodeArrivals: rows(a) }));
-        // Without a fight there is nothing to note, so it isn't a change to save.
-        expect(unaware.marches[0].gather).toEqual(a.marches[0].gather);
-
-        const aware = settle(pack, unaware, at(120), all);
-        expect(aware.reports.map((r) => [r.id, r.at])).toEqual([["w1", at(100)]]);
-
-        const later = settle(pack, reload(aware), at(120), all);
-        expect(later).toEqual(reload(aware));
-        const recalled = recallMarch(
-            pack,
-            later,
-            a.marches[0].id,
-            at(130),
-            "walk",
-            all.nodeArrivals
-        );
-        expect(recalled.marches[0].result).toMatchObject({ outcome: "gathered" });
-        expect(recalled.reports).toEqual([]);
-        // What a march has reported stays off its arrival row.
-        expect(nodeArrivalOf("a", aware.marches[0])).toEqual(nodeArrivalOf("a", a.marches[0]));
-        const end = settle(pack, reload(aware), at(400), all);
-        expect(end.reports.map((r) => r.id)).toEqual([a.marches[0].id]);
     });
 
     it("lets an allied march find the node occupied instead of fighting", () => {
         // role-a grants a second march.
         const a = gather(base("a", { "unit-a": 3 }, "role-a"), { "unit-a": 1 });
         const a2 = gather(a, { "unit-a": 2 }, at(10));
-        const s = replayNode(pack, { worldId: "world", nodeId: "node-1" }, rows(a2), at(100));
-        expect(s.visits.get(a2.marches[1].id)?.result).toEqual({ outcome: "occupied" });
-        expect(s.occupant?.marchId).toBe(a2.marches[0].id);
+        const nodes = scene([a2]).runTo(at(100));
+        expect(marchOf(nodes, "a", 1).result).toEqual({ outcome: "occupied" });
+        // Nothing that is sent now can arrive before that visit.
+        expect(nodes.node()).toMatchObject({
+            asOf: at(70),
+            holder: { marchId: a2.marches[0].id, since: at(60) },
+        });
     });
 
-    it("gives the same results whichever base is read first", () => {
-        const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
-        const b = gather(base("b", { "unit-a": 10 }), { "unit-a": 10 }, at(40));
-        const all = rows(a, b);
-        const now = at(2000);
-        // Each base is settled on its own, with the rows in either order.
-        const aFirst = [
-            settle(pack, a, now, { nodeArrivals: all }),
-            settle(pack, b, now, { nodeArrivals: all }),
-        ];
-        const rev = all.toReversed();
-        const bFirst = [
-            settle(pack, b, now, { nodeArrivals: rev }),
-            settle(pack, a, now, { nodeArrivals: rev }),
-        ];
-        expect(aFirst[0].marches).toEqual(bFirst[1].marches);
-        expect(aFirst[1].marches).toEqual(bFirst[0].marches);
-        // b arrives at 100 and carries 1000 but finds 300: dry at 400, home at 460.
-        expect(aFirst[1].marches[0]).toMatchObject({
-            result: { gathered: { beta: 300 } },
-            returnsAt: at(460),
-        });
+    it("lets a march that leaves at the moment another one arrives be gone before it", () => {
+        // a is full at 160, when b arrives.
+        const a = gather(base("a", { "unit-a": 1 }), { "unit-a": 1 });
+        const b = gather(base("b", { "unit-a": 5 }), { "unit-a": 5 }, at(100));
+        const nodes = scene([a, b]).runTo(at(160));
+        expect(marchOf(nodes, "a").result).toMatchObject({ gathered: { beta: 100 }, losses: {} });
+        expect(nodes.base("a").reports).toEqual([]);
+        expect(nodes.node()).toMatchObject({ left: 200, holder: { baseId: "b" } });
+    });
+
+    it("goes by the march's id when two arrive at the same instant", () => {
+        const a = gather(base("a", { "unit-a": 1 }), { "unit-a": 1 }, t0, "m-2");
+        const b = gather(base("b", { "unit-a": 1 }), { "unit-a": 1 }, t0, "m-1");
+        const nodes = scene([a, b]).runTo(at(60));
+        const attacked = nodes.base("b").reports.map(({ id, type }) => [id, type]);
+        expect(attacked).toEqual([["m-2", "march.attacked"]]);
+        expect(nodes.base("a").reports).toEqual([]);
     });
 
     it("recalls a gathering march home with what it has so far", () => {
         const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
-        const mid = settle(pack, a, at(100), { nodeArrivals: rows(a) });
-        const back = recallMarch(pack, mid, a.marches[0].id, at(100), "walk", rows(a));
-        expect(back.marches[0]).toMatchObject({
+        const nodes = scene([a]);
+        nodes.recall("a", a.marches[0].id, at(100));
+        expect(marchOf(nodes, "a")).toMatchObject({
             result: { outcome: "gathered", gathered: { beta: 40 } },
             returnsAt: at(160),
         });
-        // Others replay the recall from the row: the node is free from 100 with 260 left.
-        const s = replayNode(pack, { worldId: "world", nodeId: "node-1" }, rows(back), at(120));
-        expect(s.occupant).toBeNull();
-        expect(s.left).toBe(260);
-        const home = settle(pack, back, at(160), { nodeArrivals: rows(back) });
-        expect(beta(home)).toBe(beta(a) + 40);
+        // The node is free from 100 with 260 left.
+        expect(nodes.node()).toEqual({ asOf: at(100), backAt: null, left: 260, holder: null });
+        expect(beta(nodes.runTo(at(160)).base("a"))).toBe(beta(a) + 40);
         // An outbound node march walks back like any other.
         const out = recallMarch(pack, a, a.marches[0].id, at(30), "walk");
         expect(out.marches[0].result).toEqual({ outcome: "recalled" });
+    });
+
+    it("brings a gathering march home at once in instant mode", () => {
+        const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
+        const nodes = scene([a]).runTo(at(100));
+        const { result } = leaveNode(heldNode(nodes.node()), at(100));
+        const home = recallMarch(
+            pack,
+            nodes.base("a"),
+            a.marches[0].id,
+            at(100),
+            "instant",
+            result
+        );
+        expect(home.marches[0]).toMatchObject({ returned: true, returnsAt: at(100) });
+        expect(beta(home)).toBe(beta(a) + 40);
+    });
+});
+
+const visitor = (marchId: string, army: Record<string, number>): NodeVisitor => ({
+    marchId,
+    baseId: `base of ${marchId}`,
+    army,
+    modifiers: [],
+    loadPercent: 0,
+    speedPercent: 0,
+});
+
+const land = (by: ContentPack, state: Parameters<typeof landAtNode>[2], count: number, s: number) =>
+    landAtNode(by, "node-1", state, visitor(`m-${s}`, { "unit-a": count }), {
+        at: at(s),
+        allied: sameBase,
+        endId: `end-${s}`,
+    });
+/** node-1 with other numbers, and unit-a with another load. */
+const patched = (node: object, unitLoad = 100): ContentPack => ({
+    ...pack,
+    units: pack.units.map((unit) =>
+        unit.stats ? { ...unit, stats: { ...unit.stats, load: unitLoad } } : unit
+    ),
+    map: { ...pack.map, nodes: pack.map.nodes.map((each) => ({ ...each, ...node })) },
+});
+
+describe("a pack that changes while somebody gathers", () => {
+    const gone: ContentPack = { ...pack, map: { ...pack.map, nodes: [] } };
+    const later = patched({ ratePerHour: 1, amount: 5, respawnSeconds: 1, resource: "alpha" }, 1);
+
+    it("lets the holder go on by the pack it took the node with, also through a fight", () => {
+        const taken = heldNode(land(pack, null, 3, 0).state);
+        expect(gatheringEndsAt(taken)).toEqual(at(300));
+
+        const { state, defence } = land(later, taken, 2, 250);
+
+        const held = heldNode(state);
+        const { capacity, survivors } = held.holder;
+        expect(capacity).toBe(100 * survivors["unit-a"]);
+        // It can't carry all of the 250 it had any more, and is full.
+        expect(defence).toMatchObject({ lost: { beta: 250 - capacity } });
+        expect(gatheringEndsAt(held)).toEqual(at(250));
+        expect(leaveNode(held, at(250)).result).toMatchObject({ gathered: { beta: capacity } });
+    });
+
+    it("empties the node for as long as its last holder's pack said", () => {
+        const taken = heldNode(land(pack, null, 3, 0).state);
+        const { state } = leaveNode(taken, at(300));
+        expect(state).toEqual({ asOf: at(300), backAt: at(900), left: null, holder: null });
+        // From then on it is what the pack of the moment says.
+        expect(land(later, state, 1, 899).result).toEqual({ outcome: "no-target" });
+        const next = land(later, state, 1, 900).state;
+        expect(next).toMatchObject({ left: 5, holder: { resource: "alpha", ratePerHour: 1 } });
+    });
+
+    it("keeps what is left in a node that was left partly full", () => {
+        const taken = heldNode(land(pack, null, 3, 0).state);
+        const { state } = leaveNode(taken, at(100));
+        expect(land(patched({ amount: 5000 }), state, 1, 200).state).toMatchObject({ left: 200 });
+    });
+
+    it("disturbs no holder on a node that isn't in the pack, and has it as it was once back", () => {
+        const taken = land(pack, null, 3, 0).state;
+        const visit = land(gone, taken, 9, 50);
+        expect(visit).toEqual({
+            state: null,
+            result: { outcome: "no-target" },
+            defence: null,
+            beaten: null,
+        });
+        expect(land(pack, taken, 9, 50).state).toMatchObject({ holder: { marchId: "m-50" } });
+        expect(land(gone, null, 1, 0)).toMatchObject({ state: null });
+    });
+});
+
+describe("a holder", () => {
+    it("with nothing that can carry is done at once, and leaves nothing behind", () => {
+        const taken = landAtNode(
+            pack,
+            "node-1",
+            null,
+            { ...visitor("m", { "unit-a": 1 }), loadPercent: -100 },
+            {
+                at: at(0),
+                allied: sameBase,
+                endId: "end",
+            }
+        ).state;
+        expect(gatheringEndsAt(heldNode(taken))).toEqual(at(0));
+        expect(leaveNode(heldNode(taken), at(0))).toMatchObject({
+            state: { left: 300, holder: null },
+            result: { gathered: {} },
+        });
+    });
+
+    it("on a node that yields next to nothing is home at the last moment there is", () => {
+        const barren = patched({ ratePerHour: 1e-12 });
+        const sent = startGather(
+            barren,
+            base("a", { "unit-a": 1 }),
+            { id: "m", nodeId: "node-1" },
+            { "unit-a": 1 },
+            t0
+        );
+        const nodes = new NodeScene(barren, [sent]).runTo(at(60));
+        expect(marchOf(nodes, "a").returnsAt).toEqual(LAST_TIME);
+    });
+
+    it("has gathered nothing by a clock that hasn't reached its arrival", () => {
+        const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
+        const nodes = scene([a]).runTo(at(60));
+        expect(leaveNode(heldNode(nodes.node()), at(58))).toMatchObject({
+            state: { left: 300 },
+            result: { gathered: {} },
+        });
     });
 });
 
@@ -294,58 +418,32 @@ const stint = (baseId: string, allianceId: string, from: number, to: number | nu
     leftAt: to === null ? null : at(to),
 });
 
-/** Every base settled on its own, reading them in both orders and both row orders. */
-const settledBothWays = (cs: Array<Base>, history: Array<Membership>, now: Date) => {
-    const all = rows(...cs);
-    const allied = alliedBy(history);
-    const forward = cs.map((c) => settle(pack, c, now, { nodeArrivals: all, allied }));
-    const backward = cs
-        .toReversed()
-        .map((c) => settle(pack, c, now, { nodeArrivals: all.toReversed(), allied }))
-        .toReversed();
-    expect(backward).toEqual(forward);
-    return forward;
-};
-
 describe("alliances at nodes", () => {
     it("lets a march of an allied base find the node occupied", () => {
         const history = [stint("a", "x", 0, null), stint("b", "x", 0, null)];
         const a = gather(base("a", { "unit-a": 1 }), { "unit-a": 1 });
         const b = gather(base("b", { "unit-a": 5 }), { "unit-a": 5 }, at(10));
-        const s = replayNode(
-            pack,
-            { worldId: "world", nodeId: "node-1" },
-            rows(a, b),
-            at(100),
-            alliedBy(history)
-        );
-        expect(s.visits.get(b.marches[0].id)?.result).toEqual({ outcome: "occupied" });
-        expect(s.occupant?.marchId).toBe(a.marches[0].id);
-        expect(s.defences).toEqual([]);
-        const [, bHome] = settledBothWays([a, b], history, at(2000));
+        const nodes = scene([a, b], history).runTo(at(100));
+        expect(marchOf(nodes, "b").result).toEqual({ outcome: "occupied" });
+        expect(nodes.node()?.holder?.marchId).toBe(a.marches[0].id);
+        expect(nodes.base("a").reports).toEqual([]);
+        const bHome = nodes.runTo(at(2000)).base("b");
         expect(bHome.units).toEqual({ "unit-a": 5 });
         expect(bHome.reports[0].type).toBe("march.occupied");
         // Without the history they fight.
-        const apart = replayNode(pack, { worldId: "world", nodeId: "node-1" }, rows(a, b), at(100));
-        expect(apart.defences).toHaveLength(1);
+        expect(scene([a, b]).runTo(at(100)).base("a").reports).toHaveLength(1);
     });
 
     it("still fights other alliances", () => {
         const history = [stint("a", "x", 0, null), stint("b", "y", 0, null)];
         const a = gather(base("a", { "unit-a": 1 }), { "unit-a": 1 });
         const b = gather(base("b", { "unit-a": 5 }), { "unit-a": 5 }, at(10));
-        const s = replayNode(
-            pack,
-            { worldId: "world", nodeId: "node-1" },
-            rows(a, b),
-            at(100),
-            alliedBy(history)
-        );
-        expect(s.occupant?.marchId).toBe(b.marches[0].id);
-        expect(s.defences.map((d) => d.attackerMarchId)).toEqual([b.marches[0].id]);
+        const nodes = scene([a, b], history).runTo(at(100));
+        expect(nodes.node()?.holder?.marchId).toBe(b.marches[0].id);
+        expect(nodes.base("a").reports.map(({ id }) => id)).toEqual([b.marches[0].id]);
     });
 
-    it("judges each arrival by who is allied when it arrives, whoever is read first", () => {
+    it("judges each arrival by who is allied when it arrives", () => {
         // a holds 60–160 and b finds it occupied at 70, as allies. a leaves x at 200; c joins x at
         // 265, after it was sent but before it arrives.
         const history = [
@@ -357,24 +455,30 @@ describe("alliances at nodes", () => {
         const b = gather(base("b", { "unit-a": 2 }, "role-a"), { "unit-a": 1 }, at(10), "b1");
         // b2 holds from 260; a2 lands at 270, no longer allied, and fights it; c lands at 280,
         // allied with b but not with a2, which now holds the node, so it fights a2.
-        const b2 = gather(b, { "unit-a": 1 }, at(200), "b2");
-        const a = gather(a1, { "unit-a": 2 }, at(210), "a2");
-        const c = gather(base("c", { "unit-a": 1 }), { "unit-a": 1 }, at(220), "c1");
-        const s = replayNode(
-            pack,
-            { worldId: "world", nodeId: "node-1" },
-            rows(a, b2, c),
-            at(400),
-            alliedBy(history)
-        );
-        expect(s.visits.get("b1")?.result).toEqual({ outcome: "occupied" });
-        expect(s.defences.map((d) => [d.marchId, d.attackerMarchId])).toEqual([
-            ["b2", "a2"],
-            ["a2", "c1"],
-        ]);
-        const [aEnd, bEnd] = settledBothWays([a, b2, c], history, at(2000));
-        expect(aEnd.marches.find((m) => m.id === "a2")?.result?.outcome).toBe("gathered");
-        expect(bEnd.reports.map((r) => r.type)).toContain("march.attacked");
+        const nodes = scene([a1, b, base("c", { "unit-a": 1 })], history);
+        for (const [id, count, seconds, marchId] of [
+            ["b", 1, 200, "b2"],
+            ["a", 2, 210, "a2"],
+            ["c", 1, 220, "c1"],
+        ] as const) {
+            const sender = nodes.runTo(at(seconds)).base(id);
+            nodes.put(gather(sender, { "unit-a": count }, at(seconds), marchId));
+        }
+        nodes.runTo(at(400));
+        expect(marchOf(nodes, "b").result).toEqual({ outcome: "occupied" });
+        const attacked = (id: string) =>
+            nodes
+                .base(id)
+                .reports.flatMap(({ type, id: attackerMarchId, payload }) =>
+                    type === "march.attacked" ? [[payload.marchId, attackerMarchId]] : []
+                );
+        expect(attacked("b")).toEqual([["b2", "a2"]]);
+        expect(attacked("a")).toEqual([["a2", "c1"]]);
+        const a2 = nodes
+            .runTo(at(2000))
+            .base("a")
+            .marches.find((m) => m.id === "a2");
+        expect(a2?.result?.outcome).toBe("gathered");
     });
 
     it("lets a base that joins before arriving share the node", () => {
@@ -382,23 +486,20 @@ describe("alliances at nodes", () => {
         const history = [stint("a", "x", 0, null), stint("c", "x", 50, null)];
         const a = gather(base("a", { "unit-a": 1 }), { "unit-a": 1 });
         const c = gather(base("c", { "unit-a": 5 }), { "unit-a": 5 }, at(10));
-        const [, cEnd] = settledBothWays([a, c], history, at(2000));
-        expect(cEnd.marches[0].result).toEqual({ outcome: "occupied" });
+        const nodes = scene([a, c], history).runTo(at(2000));
+        expect(marchOf(nodes, "c").result).toEqual({ outcome: "occupied" });
     });
 
-    it("keeps an arrival's result when a membership changes at that very moment", () => {
+    it("counts a membership that changes at that very moment from after the arrival on", () => {
         const a = gather(base("a", { "unit-a": 1 }), { "unit-a": 1 });
         const b = gather(base("b", { "unit-a": 5 }), { "unit-a": 5 }, at(10));
-        const arrival = b.marches[0].arrivesAt.getTime() / 1000 - t0.getTime() / 1000;
-        // Read at b's arrival while both are members, then b leaves and c joins at that moment.
-        const before = [stint("a", "x", 0, null), stint("b", "x", 0, null)];
-        const after = [
-            stint("a", "x", 0, null),
-            stint("b", "x", 0, arrival),
-            stint("c", "x", arrival, null),
-        ];
-        const seen = settledBothWays([a, b], before, at(arrival));
-        expect(seen[1].marches[0].result).toEqual({ outcome: "occupied" });
-        expect(settledBothWays([a, b], after, at(arrival))).toEqual(seen);
+        const arrival = (b.marches[0].arrivesAt.getTime() - t0.getTime()) / 1000;
+        const leaving = [stint("a", "x", 0, null), stint("b", "x", 0, arrival)];
+        const joining = [stint("a", "x", 0, null), stint("b", "x", arrival, null)];
+        const visit = (history: Array<Membership>) =>
+            marchOf(scene([a, b], history).runTo(at(arrival)), "b").result;
+        expect(visit(leaving)).toEqual({ outcome: "occupied" });
+        // It fought and holds the node now.
+        expect(visit(joining)).toBeNull();
     });
 });

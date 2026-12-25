@@ -144,7 +144,7 @@ const march = (seconds: number): March => ({
     target: { x: 1, y: 2 },
     army: { "unit-a": 5, "unit-b": 1 },
     modifiers: [{ stat: "atk", percent: 50, when: "attacking" }],
-    gather: { loadPercent: 10, speedPercent: 12.5, recalledAt: addSeconds(start, 30) },
+    gather: { loadPercent: 10, speedPercent: 12.5, losses: { "unit-a": 1 } },
     rally: { id: crypto.randomUUID(), launchAt: start, participantBaseIds: [crypto.randomUUID()] },
     startedAt: addSeconds(start, seconds),
     arrivesAt: addSeconds(start, seconds + 60),
@@ -301,14 +301,15 @@ async function fightCommittedLate() {
     const nodeId = "node-1";
     const held = (await holder.post("/marches", { nodeId, army: { "unit-a": 3 } })).marches[0];
     now = new Date(held.arrivesAt);
+    await holder.get();
 
     await database.execute(`
         create function wait_for_test() returns trigger language plpgsql as $$ begin
             perform pg_advisory_xact_lock(1);
             return null;
         end $$;
-        create trigger wait_for_test after insert on node_arrivals
-            for each row execute function wait_for_test();
+        create trigger wait_for_test after insert on arrivals
+            for each row when (new.kind = 'node-march') execute function wait_for_test();
     `);
     let sent: Promise<{ marches: Array<{ id: string; arrivesAt: string }> }> | undefined;
     await database.transaction(async (transaction) => {

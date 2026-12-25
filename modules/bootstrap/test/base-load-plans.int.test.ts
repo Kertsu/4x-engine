@@ -60,9 +60,6 @@ const FILLER_ROWS = {
     rally_joins: `(rally_id, base_id, march_id, deployment, started_at, reaches_leader_at,
             launched)
         select other_id, id, id, '{}', at, at, true`,
-    node_arrivals: `(world_id, node_id, march_id, base_id, arrives_at, army, modifiers,
-            load_percent, speed_percent)
-        select world_id, 'filler-' || i, id, id, at, '{}', '[]', 0, 0`,
     base_attacks: `(march_id, defender_base_id, attacker_base_id, arrives_at, army, modifiers, load_percent,
             scheduled)
         select other_id, id, id, at, '{}', '[]', 0, true`,
@@ -94,6 +91,9 @@ const FILLER_ROWS = {
         select other_id, 'alliance', world_id, 1, alliance_id, 1, at`,
     prizes: `(id, base_id, kind, source_id, details, reward, created_at, expires_at)
         select other_id, id, 'event.ranked', other_id, '{}', '{}', at, at`,
+    // Nodes that others hold.
+    map_points: `(world_id, point_id, as_of, "left", holder_march_id, holder)
+        select world_id, 'node:filler-' || i, at, 1, other_id, '{}'`,
     // Other bases' arrivals, which the check for an overdue arrival of this base steps over.
     arrivals: `(id, kind, rank, due_at, world_id, point_id)
         select other_id, 'transfer', 60, at, world_id, 'spawn:filler-' || i`,
@@ -320,7 +320,9 @@ async function insertTravel(
                 ...march,
                 id: randomUUID(),
                 nodeId: "node-1",
-                gather: { loadPercent: 0, speedPercent: 0, recalledAt: null },
+                // Its gathering isn't over.
+                returnsAt: addSeconds(now, 60),
+                gather: { loadPercent: 0, speedPercent: 0, holds: true },
             },
             {
                 ...march,
@@ -376,14 +378,29 @@ async function insertTravel(
         reachesLeaderAt: savedAt,
         launched: true,
     });
-    const arrival = { ...force, arrivesAt: trip.arrivesAt, loadPercent: 0 };
-    await database.insert(schema.nodeArrivals).values({
-        ...arrival,
-        marchId: gathering.id,
+    await database.insert(schema.mapPoints).values({
         worldId,
-        nodeId: "node-1",
-        baseId: base.id,
-        speedPercent: 0,
+        pointId: "node:node-1",
+        asOf: savedAt,
+        left: 300,
+        holderMarchId: gathering.id,
+        holder: {
+            marchId: gathering.id,
+            baseId: base.id,
+            endId: randomUUID(),
+            modifiers: force.modifiers,
+            survivors: force.army,
+            losses: {},
+            loads: { "unit-a": 100 },
+            loadPercent: 0,
+            speedPercent: 0,
+            capacity: 100,
+            carried: 0,
+            since: savedAt.toISOString(),
+            resource: "beta",
+            ratePerHour: 1,
+            respawnSeconds: 600,
+        },
     });
     const { arrivesAt } = trip;
     await database.insert(schema.baseAttacks).values([
@@ -404,7 +421,8 @@ async function insertTravel(
             scheduled: true,
         },
         {
-            ...arrival,
+            ...force,
+            loadPercent: 0,
             marchId: randomUUID(),
             defenderBaseId: base.id,
             attackerBaseId: enemy.id,

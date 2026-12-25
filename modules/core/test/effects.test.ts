@@ -3,15 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
     baseEffectPercent,
     foundBase,
-    nodeArrivalOf,
     parseContentPack,
-    replayNode,
-    settle,
     startGather,
     startResearch,
     startUpgrade,
     type Base,
 } from "../src/index.js";
+import { NodeScene } from "./node-landings.js";
 
 const files = {
     resources: [
@@ -185,8 +183,7 @@ describe("effects of buildings and research", () => {
         expect(sent.marches[0].gather).toMatchObject({ loadPercent: 0 });
 
         // The depot finishes at 10, while the march walks; it still carries 100.
-        const rows = [nodeArrivalOf(sent.id, sent.marches[0])];
-        const home = settle(pack, sent, at(1000), { nodeArrivals: rows });
+        const home = new NodeScene(pack, [sent]).runTo(at(1000)).base(sent.id);
         expect(home.buildings.depot).toEqual([1]);
         expect(home.marches[0].result).toMatchObject({ gathered: { alpha: 100 } });
     });
@@ -286,24 +283,11 @@ describe("gatherSpeed for one resource", () => {
         expect(atBeta.marches[0].gather).toMatchObject({ speedPercent: 50 });
 
         // 2.5 per second at alpha fills 100 in 40 s; 1.5 per second at beta takes 66.667 s.
-        const alphaRows = [nodeArrivalOf(atAlpha.id, atAlpha.marches[0])];
-        expect(
-            replayNode(
-                gatherPack,
-                { worldId: "world", nodeId: "alpha-node" },
-                alphaRows,
-                at(1000)
-            ).visits.get("m-alpha-node")
-        ).toMatchObject({ departsAt: at(60 + 40) });
-        const betaRows = [nodeArrivalOf(atBeta.id, atBeta.marches[0])];
-        expect(
-            replayNode(
-                gatherPack,
-                { worldId: "world", nodeId: "beta-node" },
-                betaRows,
-                at(1000)
-            ).visits.get("m-beta-node")
-        ).toMatchObject({ departsAt: at(60 + 66.667) });
+        const homeAt = (sent: Base) =>
+            new NodeScene(gatherPack, [sent]).runTo(at(1000)).base("base").marches[0].returnsAt;
+        // Each is 60 s away.
+        expect(homeAt(atAlpha)).toEqual(at(60 + 40 + 60));
+        expect(homeAt(atBeta)).toEqual(at(60 + 66.667 + 60));
     });
 
     it("limits a VIP or role effect to its resource the same way", () => {

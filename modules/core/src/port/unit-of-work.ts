@@ -13,7 +13,6 @@ import type { AttackRepository } from "../attack/attack-repository.js";
 import type { BaseRepository } from "../base/base-repository.js";
 import type { ChatRepository } from "../chat/chat-repository.js";
 import type { EventRepository } from "../event/event-repository.js";
-import type { NodeRepository } from "../gather/node-repository.js";
 import type { IdentityRepository } from "../identity/identity-repository.js";
 import type { LiveTicketRepository } from "../live/live-ticket-repository.js";
 import type { MapPointRepository } from "../map/map-point-repository.js";
@@ -44,7 +43,6 @@ export type Repositories = {
     reinforcements: ReinforcementRepository;
     scouts: ScoutRepository;
     transfers: TransferRepository;
-    nodes: NodeRepository;
     attacks: AttackRepository;
     arrivals: ArrivalRepository;
     alliances: AllianceRepository;

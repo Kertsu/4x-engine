@@ -11,7 +11,6 @@ import {
     type BaseSaveOptions,
     type GrantParts,
     type LockWait,
-    type NodePoint,
     type OwnedCommander,
     type ProfileIdentity,
     type ProfileMoment,
@@ -37,7 +36,6 @@ import {
     isNull,
     lt,
     lte,
-    min,
     not,
     or,
     sql,
@@ -471,22 +469,6 @@ export class PgBaseRepository implements BaseRepository {
         return toBaseRow(this.pack ? withPower(this.pack, base) : base);
     }
 
-    async pendingSince(point: NodePoint): Promise<Date | null> {
-        const { marches } = schema;
-        const [row] = await this.db
-            .select({ earliest: min(marches.arrivesAt) })
-            .from(marches)
-            .where(
-                and(
-                    eq(marches.worldId, point.worldId),
-                    eq(marches.nodeId, point.nodeId),
-                    isNull(marches.result)
-                )
-            );
-
-        return row?.earliest ?? null;
-    }
-
     async staleIds(before: Date): Promise<Array<string>> {
         const marches = schema.marches;
         const { bases, reinforcements } = schema;
@@ -494,7 +476,14 @@ export class PgBaseRepository implements BaseRepository {
         const rows = await this.db
             .select({ id: marches.baseId })
             .from(marches)
-            .where(and(isNull(marches.result), lt(marches.arrivesAt, before)))
+            .where(
+                and(
+                    isNull(marches.result),
+                    lt(marches.arrivesAt, before),
+                    // One that gathers waits for nothing.
+                    sql`${marches.gather} -> 'holds' is null`
+                )
+            )
             .union(
                 this.db
                     .select({ id: reinforcements.senderBaseId })

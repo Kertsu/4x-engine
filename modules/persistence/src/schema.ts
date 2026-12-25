@@ -10,6 +10,7 @@ import {
     type CombatModifier,
     type DevicePlatform,
     type DropCount,
+    type GatherSnapshot,
     type ProfileUnlocks,
     type Reward,
     type EventContribution,
@@ -19,6 +20,7 @@ import {
     type FailureGroup,
     type JoinPolicy,
     type MarchResult,
+    type NodeHolder,
     type NotificationData,
     type PackShape,
     type PackVersion,
@@ -633,14 +635,8 @@ export const marches = pgTable(
         targetY: integer("target_y").notNull(),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
         modifiers: jsonb("modifiers").$type<Array<CombatModifier>>().notNull().default([]),
-        /** See GatherSnapshot; `recalledAt` is an ISO string, as jsonb has no dates. */
-        gather: jsonb("gather").$type<{
-            loadPercent: number;
-            speedPercent: number;
-            recalledAt: string | null;
-            reportedAttackIds?: Array<string>;
-            losses?: Record<string, number>;
-        }>(),
+        /** A server from before nodes kept their state adds a `recalledAt`, always null. */
+        gather: jsonb("gather").$type<GatherSnapshot>(),
         rallyId: uuid("rally_id"),
         rallyLaunchAt: timestamp("rally_launch_at", { withTimezone: true, mode: "date" }),
         rallyParticipantBaseIds: uuid("rally_participant_base_ids").array(),
@@ -653,6 +649,11 @@ export const marches = pgTable(
     (t) => [
         index("marches_base_id_idx").on(t.baseId),
         check("marches_rally_fields", sql`(${t.rallyId} is null) = (${t.rallyLaunchAt} is null)`),
+        // So a server from before nodes kept their state can't let one that gathers leave.
+        check(
+            "marches_leaves_node",
+            sql`${t.result} is null or ${t.gather} is null or not ${t.gather} ? 'holds'`
+        ),
     ]
 );
 
@@ -758,9 +759,9 @@ export const spawnArrivals = pgTable(
 );
 
 /**
- * What something has changed of a map: a row for each point it happened to, such as a spawn that
- * was attacked, with the ids of `arrivals`. A point without one is as the pack describes it. Points
- * are few and fixed by the pack, so nothing deletes a row.
+ * What something has changed of a map: a row for each point it happened to, a spawn that was
+ * attacked or a node that a march took, with the ids of `arrivals`. A point without one is as the
+ * pack describes it. Points are few and fixed by the pack, so nothing deletes a row.
  */
 export const mapPoints = pgTable(
     "map_points",
@@ -771,15 +772,32 @@ export const mapPoints = pgTable(
         asOf: timestamp("as_of", { withTimezone: true, mode: "date", precision: 3 }).notNull(),
         /** When it is back, once it was emptied; it is there when null or past. */
         backAt: timestamp("back_at", { withTimezone: true, mode: "date", precision: 3 }),
+        /** What is left in a node; null when it is as the pack says, and for a spawn. */
+        left: doublePrecision("left"),
+        /**
+         * The march in `holder`. While it holds the node, its row can't go: a server from before
+         * nodes kept their state would drop one that it takes for home.
+         */
+        holderMarchId: uuid("holder_march_id")
+            .unique()
+            .references(() => marches.id),
+        /** The march on a node; `since` is an ISO string, as jsonb has no dates. */
+        holder: jsonb("holder").$type<Omit<NodeHolder, "since"> & { since: string }>(),
     },
-    (t) => [primaryKey({ columns: [t.worldId, t.pointId] })]
+    (t) => [
+        primaryKey({ columns: [t.worldId, t.pointId] }),
+        check(
+            "map_points_holder",
+            sql`(${t.holder} is null) = (${t.holderMarchId} is null)
+                and (${t.holder} is null or ${t.left} is not null)`
+        ),
+    ]
 );
 
 /**
- * Every march sent to a resource node, shared by all bases on its map: the node's state is replayed
- * from them in arrival order. Written once when a march is sent; `recalled_at` is set once if it is
- * recalled while it gathers; deleted when the march is recalled before arriving, or by pruning once
- * no replay needs it.
+ * Where servers of the version before nodes kept their state noted every march to one. Nothing reads
+ * or writes it: it stays, empty, for as long as such a server may run beside this one, whose
+ * queries then find nothing, and which can't send a march that nobody would land.
  */
 export const nodeArrivals = pgTable(
     "node_arrivals",
@@ -796,7 +814,10 @@ export const nodeArrivals = pgTable(
         speedPercent: doublePrecision("speed_percent").notNull(),
         recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
     },
-    (t) => [index("node_arrivals_point_arrives_at_idx").on(t.worldId, t.nodeId, t.arrivesAt)]
+    (t) => [
+        index("node_arrivals_point_arrives_at_idx").on(t.worldId, t.nodeId, t.arrivesAt),
+        check("node_arrivals_deployment", sql`false`),
+    ]
 );
 
 /**
@@ -1453,9 +1474,9 @@ export const allianceRoleStints = pgTable(
 );
 
 /**
- * Every stint of a base in an alliance, kept after it ends: node replays ask who was allied at
- * each arrival. `left_at` is null while the base is still a member, and at most one such row
- * per base keeps it in one alliance. Rows that ended before every kept node arrival are pruned.
+ * Every stint of a base in an alliance, kept after it ends: an arrival asks who was allied at its
+ * time. `left_at` is null while the base is still a member, and at most one such row per base keeps
+ * it in one alliance. Rows that ended before every arrival still on the list are pruned.
  *
  * Triggers, written by hand in the migration `alliance_membership_version`, raise the alliance's
  * `membership_version` when an open stint begins or ends. Drizzle doesn't know of them: whoever

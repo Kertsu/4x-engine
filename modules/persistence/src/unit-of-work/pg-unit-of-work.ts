@@ -38,7 +38,6 @@ import { PgIdentityRepository } from "../repository/pg-identity-repository.js";
 import { PgLiveTicketRepository } from "../repository/pg-live-ticket-repository.js";
 import { PgMapPointRepository } from "../repository/pg-map-point-repository.js";
 import { PgMatchRepository } from "../repository/pg-match-repository.js";
-import { PgNodeRepository } from "../repository/pg-node-repository.js";
 import { PgNotificationRepository } from "../repository/pg-notification-repository.js";
 import { PgPowerLeaderboardRepository } from "../repository/pg-power-leaderboard-repository.js";
 import { PgPrizeRepository } from "../repository/pg-prize-repository.js";
@@ -221,7 +220,6 @@ function repositoriesOf(
         reinforcements: new PgReinforcementRepository(executor),
         scouts: new PgScoutRepository(executor),
         transfers: new PgTransferRepository(executor),
-        nodes: new PgNodeRepository(executor),
         attacks: new PgAttackRepository(executor),
         arrivals: new PgArrivalRepository(executor),
         alliances: new PgAllianceRepository(executor),

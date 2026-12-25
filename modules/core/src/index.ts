@@ -239,6 +239,7 @@ export * from "./march/march-result.js";
 export * from "./march/march-landing.js";
 export * from "./march/march-commands.js";
 export * from "./march/spawn-arrival.js";
+export * from "./march/node-arrival.js";
 
 export * from "./rally/rally.js";
 export * from "./rally/rally-commands.js";
@@ -271,7 +272,6 @@ export * from "./scout/scout-repository.js";
 export type { ScoutIntel } from "./scout/scout-intel.js";
 
 export * from "./gather/node.js";
-export * from "./gather/node-repository.js";
 
 export * from "./attack/incoming-attack.js";
 export * from "./attack/attack-arrival.js";

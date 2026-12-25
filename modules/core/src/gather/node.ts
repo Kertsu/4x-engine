@@ -1,12 +1,13 @@
-import { sameBase, type Allied } from "../alliance/alliance.js";
+import type { Allied } from "../alliance/alliance.js";
+import type { MapPoint } from "../arrival/arrival.js";
 import { resolveCombat, type Army, type CombatModifier } from "../combat/combat.js";
 import type { ContentPack, NodeDef } from "../content/content-pack.js";
+import { isThere, type MapPointState } from "../map/map-point.js";
 import type { MarchResult } from "../march/march-result.js";
 import { addAmounts, type Amounts } from "../shared/amounts.js";
-import { dueArrivals } from "../shared/arrival-order.js";
 import { defineErrors } from "../shared/domain-error.js";
 import { withBonus } from "../shared/percent.js";
-import { MS_PER_HOUR, MS_PER_SECOND } from "../shared/time.js";
+import { addSeconds, LAST_TIME, MS_PER_HOUR } from "../shared/time.js";
 
 export const GatherErrors = defineErrors({ UNKNOWN_NODE: "invalid" });
 
@@ -16,41 +17,58 @@ export const GatherErrors = defineErrors({ UNKNOWN_NODE: "invalid" });
  */
 export type NodePoint = { worldId: string; nodeId: string };
 
-/** Whether `arrival` is at `point`: the same node on the same world's map. */
-export function isAtNode(arrival: NodePoint, point: NodePoint): boolean {
-    return arrival.worldId === point.worldId && arrival.nodeId === point.nodeId;
+export function nodeMapPoint({ worldId, nodeId }: NodePoint): MapPoint {
+    return { worldId, pointId: `node:${nodeId}` };
 }
 
-/**
- * A march due at a resource node. Written when the march is sent and never changed, except that
- * a recall while the march is on the node sets `recalledAt` to the moment of the recall, which is
- * never in the past of any reader.
- */
-export type NodeArrival = NodePoint & {
+/** A march that reaches a node, with what was fixed when it was sent. */
+export type NodeVisitor = {
     marchId: string;
-    /** The sender. Marches of one base never fight each other (see `sameBase`). */
+    /** The sender. Marches of one base never fight each other. */
     baseId: string;
-    arrivesAt: Date;
     army: Army;
-    /** Snapshotted when the march was sent, so that every replay agrees. */
     modifiers: Array<CombatModifier>;
-    /** The sender's `load` percent when it was sent: raises what the march can carry. */
+    /** The sender's `load` percent: raises what the march can carry. */
     loadPercent: number;
-    /** The sender's `gatherSpeed` percent when it was sent. */
+    /** The sender's `gatherSpeed` percent. */
     speedPercent: number;
-    recalledAt: Date | null;
+    /** What it lost on a node before; only a march from before nodes kept their state has any. */
+    losses?: Army;
 };
 
-/** How one march's visit to a node ended, and when it left the node. */
-export type NodeVisit = { result: MarchResult; departsAt: Date };
+/**
+ * The march on a node. It gathers by the pack of the moment it took the node for as long as it
+ * holds it: whatever a new version of the pack says of the node or of its units' `load`, it carries
+ * and gathers what it set out to.
+ */
+export type NodeHolder = Pick<
+    NodeVisitor,
+    "marchId" | "baseId" | "modifiers" | "loadPercent" | "speedPercent"
+> &
+    Pick<NodeDef, "resource" | "ratePerHour" | "respawnSeconds"> & {
+        /** The id of the end of its gathering on the scheduled list (see gatheringEndArrival). */
+        endId: string;
+        survivors: Army;
+        /** What it lost taking the node and defending it so far. */
+        losses: Army;
+        /** The `load` of each of its units. */
+        loads: Amounts;
+        /** What it can carry: its survivors' loads, raised by `loadPercent`. */
+        capacity: number;
+        /** Gathered by `since`; it goes on from there at its rate. */
+        carried: number;
+        since: Date;
+    };
+
+/** What a point keeps while a march is on its node. */
+export type HeldNode = MapPointState & { left: number; holder: NodeHolder };
 
 /**
- * A fight the holder of a node defended against a later arrival, from the arriving march's side:
- * `result` is that march's `fought` result, and `lost` is what the holder had gathered and could
- * no longer carry (it stays in the node).
+ * A fight the holder of a node defended, from the arriving march's side: `result` is that march's
+ * `fought` result, and `lost` is what the holder had gathered and could no longer carry (it stays
+ * in the node).
  */
 export type NodeDefence = {
-    marchId: string;
     attackerMarchId: string;
     attackerBaseId: string;
     at: Date;
@@ -58,25 +76,16 @@ export type NodeDefence = {
     lost: Amounts;
 };
 
-/** `losses` are the units it lost taking the node and defending it so far. */
-export type NodeOccupant = { marchId: string; baseId: string; departsAt: Date; losses: Army };
-
-export type NodeState = {
-    /** Every march that has left the node by `now`, by march id. */
-    visits: Map<string, NodeVisit>;
-    /** Every fight a holder defended by `now`, in time order. */
-    defences: Array<NodeDefence>;
-    /** The march on the node at `now`, and when it will leave if nothing else arrives. */
-    occupant: NodeOccupant | null;
-    /** What the pool holds, not counting what the occupant has gathered so far. */
-    left: number;
-    /** When an emptied node refills; null while it holds something. */
-    respawnsAt: Date | null;
-    /**
-     * The latest arrival time at which the node was full and unoccupied just before its first
-     * arrival then: a replay of only the arrivals from this time on gives the same results.
-     */
-    restartAt: Date | null;
+/** What happens when a march reaches a node; see landAtNode. */
+export type NodeLanding = {
+    /** What to save of the node; null when nothing changed it. */
+    state: MapPointState | null;
+    /** How the march's visit ended at once; null when it holds the node now. */
+    result: MarchResult | null;
+    /** The fight that the holder before it defended, if any. */
+    defence: NodeDefence | null;
+    /** What that holder walks home with, when it was beaten. */
+    beaten: MarchResult | null;
 };
 
 /** Gathering speed never drops below this share of the node's rate. */
@@ -87,13 +96,26 @@ const MIN_GATHERABLE = 1;
 
 /** What an army can carry: Σ count × the unit's `load`, × (1 + percent / 100). */
 export function carryCapacity(pack: ContentPack, army: Army, percent = 0): number {
+    return capacityOf(army, loadsOf(pack, army), percent);
+}
+
+function capacityOf(army: Army, loads: Amounts, percent: number): number {
     const unmodifiedCapacity = Object.entries(army).reduce(
-        (sum, [unitId, count]) =>
-            sum + count * (pack.units.find((unit) => unit.id === unitId)?.stats?.load ?? 0),
+        (sum, [unitId, count]) => sum + count * (loads[unitId] ?? 0),
         0
     );
 
     return Math.max(0, withBonus(unmodifiedCapacity, percent));
+}
+
+/** The `load` of each kind of unit in `army`, by the pack. */
+function loadsOf(pack: ContentPack, army: Army): Amounts {
+    return Object.fromEntries(
+        Object.keys(army).map((unitId) => [
+            unitId,
+            pack.units.find((unit) => unit.id === unitId)?.stats?.load ?? 0,
+        ])
+    );
 }
 
 /** `army` without `losses`, leaving out units with none left. */
@@ -106,258 +128,186 @@ function subtractLosses(army: Army, losses: Army): Army {
     );
 }
 
-/** The march on a node while a replay runs. */
-type Occupant = {
-    arrival: NodeArrival;
-    survivors: Army;
-    losses: Army;
-    /** Gathered by `sinceMs`; gathering goes on from there at `perMs`. */
-    carried: number;
-    sinceMs: number;
-    perMs: number;
-};
-
-/**
- * Replays the arrivals at a node up to `now`, in arrival order (ties by march id): only those on
- * the node's own world's map. The first march to arrive takes the node
- * and gathers `rate × (1 + speedPercent / 100)` per second until it carries its capacity
- * (carryCapacity of its survivors) or the pool runs dry, then leaves. A recall makes it leave
- * earlier with what it has. A later arrival that isn't `allied` fights the occupant's survivors:
- * if it wins it takes the node and the loser leaves with what it had gathered, up to what its
- * survivors can carry; otherwise it leaves with its survivors and the occupant goes on gathering
- * with its own. The pool only loses what marches carry away; once emptied it refills
- * `respawnSeconds` later, and a march arriving before that finds `no-target`. Every input is
- * recorded before it happens, so every reader gets the same result whichever base is read
- * first. Nothing ticks.
- */
-export function replayNode(
-    pack: ContentPack,
-    point: NodePoint,
-    arrivals: Array<NodeArrival>,
-    now: Date,
-    allied: Allied = sameBase
-): NodeState {
-    const node = pack.map.nodes.find((candidate) => candidate.id === point.nodeId);
-    const due = dueArrivals(arrivals, (arrival) => isAtNode(arrival, point), now);
-
-    if (!node) {
-        return replayMissingNode(due);
-    }
-
-    return new NodeReplay(pack, node, allied).run(due, now);
+export function isHeld(state: MapPointState | null): state is HeldNode {
+    return state !== null && state.left !== null && state.holder !== null;
 }
 
-/** A node the pack no longer has: every arrival finds `no-target`. */
-function replayMissingNode(due: Array<NodeArrival>): NodeState {
-    const visits = new Map<string, NodeVisit>();
+/** What the node's pool holds at `at`, not counting what its holder has gathered so far. */
+export function leftInNode(
+    node: Pick<NodeDef, "amount">,
+    state: Pick<MapPointState, "backAt" | "left"> | null,
+    at: Date
+): number {
+    if (!isThere(state, at)) {
+        return 0;
+    }
+    // One that was emptied and is back is full again, as is one that nobody has touched.
+    return state?.left ?? node.amount;
+}
 
-    for (const arrival of due) {
-        visits.set(arrival.marchId, {
-            result: { outcome: "no-target" },
-            departsAt: arrival.arrivesAt,
-        });
+/**
+ * What happens when `visitor` reaches the node at `at`, whose state is `state`. It takes a node
+ * that nobody holds, and gathers `rate × (1 + speedPercent / 100)` until it carries its capacity
+ * or the pool runs dry (see gatheringEndsAt). An ally of the holder gets `occupied`, and any other
+ * fights the holder's survivors: if it wins, it takes the node, and the loser leaves with what it
+ * had gathered, up to what its survivors can carry; otherwise the holder goes on with its own. While
+ * the node is empty, or not in the pack any more, the march gets `no-target`, and a holder isn't
+ * disturbed. `endId` is what the end of its gathering is called, should it take the node.
+ */
+export function landAtNode(
+    pack: ContentPack,
+    nodeId: string,
+    state: MapPointState | null,
+    visitor: NodeVisitor,
+    { at, allied, endId }: { at: Date; allied: Allied; endId: string }
+): NodeLanding {
+    const node = pack.map.nodes.find((candidate) => candidate.id === nodeId);
+    const visit = { state: null, result: null, defence: null, beaten: null };
+    if (!node || !isThere(state, at)) {
+        return { ...visit, result: { outcome: "no-target" } };
     }
 
+    if (!isHeld(state)) {
+        const left = leftInNode(node, state, at);
+        return { ...visit, state: takeNode(pack, node, left, visitor, { at, endId }) };
+    }
+    if (allied(visitor.baseId, state.holder.baseId, at)) {
+        return { ...visit, state: { ...state, asOf: at }, result: { outcome: "occupied" } };
+    }
+
+    const fight = resolveCombat(pack, visitor.army, state.holder.survivors, {
+        attacker: visitor.modifiers,
+        defender: state.holder.modifiers,
+    });
+    const result: MarchResult = { outcome: "fought", ...fight };
+    const { held, lost } = afterFight(state, fight.defenderLosses, at);
+    const defence: NodeDefence = {
+        attackerMarchId: visitor.marchId,
+        attackerBaseId: visitor.baseId,
+        at,
+        result,
+        lost,
+    };
+    if (fight.winner !== "attacker") {
+        return { state: held, result, defence, beaten: null };
+    }
+
+    const left = leaveNode(held, at);
+    const winner = { ...visitor, losses: fight.attackerLosses };
     return {
-        visits,
-        defences: [],
-        occupant: null,
-        left: 0,
-        respawnsAt: null,
-        restartAt: due.at(-1)?.arrivesAt ?? null,
+        state: takeNode(pack, node, leftInNode(node, left.state, at), winner, { at, endId }),
+        result: null,
+        defence,
+        beaten: left.result,
     };
 }
 
-/** The state of one node while its arrivals are replayed in order. */
-class NodeReplay {
-    private readonly visits = new Map<string, NodeVisit>();
-    private readonly defences: Array<NodeDefence> = [];
-    private left: number;
-    private respawnsAt: Date | null = null;
-    private restartAt: Date | null = null;
-    private occupant: Occupant | null = null;
+/** The node from `at` on, held by `visitor`, with `left` in it. */
+function takeNode(
+    pack: ContentPack,
+    { resource, ratePerHour, respawnSeconds }: NodeDef,
+    left: number,
+    visitor: NodeVisitor,
+    { at, endId }: { at: Date; endId: string }
+): HeldNode {
+    const { army, losses = {}, ...march } = visitor;
+    const survivors = subtractLosses(army, losses);
+    const loads = loadsOf(pack, survivors);
+    const holder: NodeHolder = {
+        ...march,
+        resource,
+        ratePerHour,
+        respawnSeconds,
+        endId,
+        survivors,
+        losses,
+        loads,
+        capacity: capacityOf(survivors, loads, visitor.loadPercent),
+        carried: 0,
+        since: at,
+    };
 
-    constructor(
-        private readonly pack: ContentPack,
-        private readonly node: NodeDef,
-        private readonly allied: Allied
-    ) {
-        this.left = node.amount;
-    }
-
-    run(due: Array<NodeArrival>, now: Date): NodeState {
-        for (const [index, arrival] of due.entries()) {
-            const isFirstAtThisMoment =
-                index === 0 || due[index - 1].arrivesAt.getTime() < arrival.arrivesAt.getTime();
-
-            this.arrive(arrival, isFirstAtThisMoment);
-        }
-
-        if (this.occupant && this.departureOf(this.occupant) <= now.getTime()) {
-            this.depart(this.occupant, this.departureOf(this.occupant));
-        }
-
-        return {
-            visits: this.visits,
-            defences: this.defences,
-            occupant: this.occupant && {
-                marchId: this.occupant.arrival.marchId,
-                baseId: this.occupant.arrival.baseId,
-                departsAt: new Date(this.departureOf(this.occupant)),
-                losses: this.occupant.losses,
-            },
-            left: this.left,
-            respawnsAt: this.respawnsAt,
-            restartAt: this.restartAt,
-        };
-    }
-
-    private arrive(arrival: NodeArrival, isFirstAtThisMoment: boolean) {
-        const arrivesAtMs = arrival.arrivesAt.getTime();
-
-        // A march leaving at the moment another arrives is gone before it gets there.
-        if (this.occupant && this.departureOf(this.occupant) <= arrivesAtMs) {
-            this.depart(this.occupant, this.departureOf(this.occupant));
-        }
-
-        if (this.respawnsAt && arrivesAtMs >= this.respawnsAt.getTime()) {
-            this.respawnsAt = null;
-            this.left = this.node.amount;
-        }
-
-        if (
-            isFirstAtThisMoment &&
-            !this.occupant &&
-            !this.respawnsAt &&
-            this.left === this.node.amount
-        ) {
-            this.restartAt = arrival.arrivesAt;
-        }
-
-        if (this.respawnsAt) {
-            this.leave(arrival, { outcome: "no-target" }, arrival.arrivesAt);
-        } else if (!this.occupant) {
-            this.occupant = this.occupy(arrival, arrival.army, {});
-        } else if (this.allied(arrival.baseId, this.occupant.arrival.baseId, arrival.arrivesAt)) {
-            this.leave(arrival, { outcome: "occupied" }, arrival.arrivesAt);
-        } else {
-            this.challenge(this.occupant, arrival);
-        }
-    }
-
-    /** A march that isn't allied with the occupant fights it for the node. */
-    private challenge(holder: Occupant, arrival: NodeArrival) {
-        const arrivesAtMs = arrival.arrivesAt.getTime();
-        const fight = resolveCombat(this.pack, arrival.army, holder.survivors, {
-            attacker: arrival.modifiers,
-            defender: holder.arrival.modifiers,
-        });
-
-        // Either way the holder keeps what it had, up to what its survivors can carry.
-        const carriedBefore = this.carriedAt(holder, arrivesAtMs);
-        const held: Occupant = {
-            ...holder,
-            survivors: subtractLosses(holder.survivors, fight.defenderLosses),
-            losses: addAmounts(holder.losses, fight.defenderLosses),
-            carried: 0,
-            sinceMs: arrivesAtMs,
-        };
-        held.carried = Math.min(carriedBefore, this.capacityOf(held));
-
-        const dropped = Math.floor(carriedBefore) - Math.floor(held.carried);
-        this.defences.push({
-            marchId: holder.arrival.marchId,
-            attackerMarchId: arrival.marchId,
-            attackerBaseId: arrival.baseId,
-            at: arrival.arrivesAt,
-            result: { outcome: "fought", ...fight },
-            lost: dropped > 0 ? { [this.node.resource]: dropped } : {},
-        });
-
-        if (fight.winner === "attacker") {
-            this.depart(held, arrivesAtMs);
-            this.occupant = this.occupy(
-                arrival,
-                subtractLosses(arrival.army, fight.attackerLosses),
-                fight.attackerLosses
-            );
-        } else {
-            this.leave(arrival, { outcome: "fought", ...fight }, arrival.arrivesAt);
-            this.occupant = held;
-        }
-    }
-
-    private occupy(arrival: NodeArrival, survivors: Army, losses: Army): Occupant {
-        const speedPercent = Math.max(MIN_SPEED_PERCENT, arrival.speedPercent);
-
-        return {
-            arrival,
-            survivors,
-            losses,
-            carried: 0,
-            sinceMs: arrival.arrivesAt.getTime(),
-            perMs: withBonus(this.node.ratePerHour, speedPercent) / MS_PER_HOUR,
-        };
-    }
-
-    private capacityOf(occupant: Occupant): number {
-        return carryCapacity(this.pack, occupant.survivors, occupant.arrival.loadPercent);
-    }
-
-    private carriedAt(occupant: Occupant, atMs: number): number {
-        return Math.min(
-            this.capacityOf(occupant),
-            this.left,
-            occupant.carried + occupant.perMs * (atMs - occupant.sinceMs)
-        );
-    }
-
-    /** When the occupant leaves if nothing arrives: full, the pool dry, or recalled. */
-    private departureOf(occupant: Occupant): number {
-        const stillToGather = Math.max(
-            0,
-            Math.min(this.capacityOf(occupant), this.left) - occupant.carried
-        );
-        const fullAtMs = occupant.sinceMs + Math.ceil(stillToGather / occupant.perMs);
-
-        return Math.min(fullAtMs, occupant.arrival.recalledAt?.getTime() ?? Infinity);
-    }
-
-    private depart(occupant: Occupant, atMs: number) {
-        const gathered = Math.floor(this.carriedAt(occupant, atMs));
-
-        this.left -= gathered;
-        if (this.left < MIN_GATHERABLE) {
-            this.left = 0;
-            this.respawnsAt = new Date(atMs + this.node.respawnSeconds * MS_PER_SECOND);
-        }
-
-        const amounts = gathered > 0 ? { [this.node.resource]: gathered } : {};
-        this.leave(
-            occupant.arrival,
-            { outcome: "gathered", gathered: amounts, losses: occupant.losses },
-            new Date(atMs)
-        );
-        this.occupant = null;
-    }
-
-    private leave(arrival: NodeArrival, result: MarchResult, at: Date) {
-        this.visits.set(arrival.marchId, { result, departsAt: at });
-    }
+    return { asOf: at, backAt: null, left, holder };
 }
 
 /**
- * Where a node's arrival rows can be cut on one world's map without changing any later replay, if
- * no reader still needs the result of a deleted row: the latest arrival time up to `limit` at which
- * the node was full and nobody held it, so a replay that starts there starts the same way. Pass the
- * earliest arrival of a march without a stored result as `limit` (or less).
+ * The node after its holder lost `losses` in a fight at `at`: it keeps what it had gathered, up to
+ * what its survivors can carry, and goes on from there. `lost` is what it dropped.
  */
-export function nodePruneBefore(
-    pack: ContentPack,
-    point: NodePoint,
-    arrivals: Array<NodeArrival>,
-    limit: Date,
-    allied: Allied = sameBase
-): Date | null {
-    return replayNode(pack, point, arrivals, limit, allied).restartAt;
+function afterFight(
+    state: HeldNode,
+    losses: Army,
+    at: Date
+): { held: HeldNode; lost: NodeDefence["lost"] } {
+    const { holder } = state;
+    const survivors = subtractLosses(holder.survivors, losses);
+    const capacity = capacityOf(survivors, holder.loads, holder.loadPercent);
+    const carriedBefore = gatheredBy(state, at);
+    const carried = Math.min(carriedBefore, capacity);
+    const dropped = Math.floor(carriedBefore) - Math.floor(carried);
+
+    return {
+        held: {
+            ...state,
+            asOf: at,
+            holder: {
+                ...holder,
+                survivors,
+                losses: addAmounts(holder.losses, losses),
+                capacity,
+                carried,
+                since: at,
+            },
+        },
+        lost: dropped > 0 ? { [holder.resource]: dropped } : {},
+    };
+}
+
+/** What the holder has gathered by `at`, not rounded: nothing ticks, it is worked out when read. */
+function gatheredBy({ left, holder }: HeldNode, at: Date): number {
+    // A server whose clock is ahead may have saved the node later than now.
+    const gatheringMs = Math.max(0, at.getTime() - holder.since.getTime());
+
+    return Math.min(holder.capacity, left, holder.carried + ratePerMs(holder) * gatheringMs);
+}
+
+function ratePerMs({ ratePerHour, speedPercent }: NodeHolder): number {
+    return withBonus(ratePerHour, Math.max(MIN_SPEED_PERCENT, speedPercent)) / MS_PER_HOUR;
+}
+
+/** When the holder leaves if nothing else happens: it carries all it can, or the pool is dry. */
+export function gatheringEndsAt({ left, holder }: HeldNode): Date {
+    const stillToGather = Math.max(0, Math.min(holder.capacity, left) - holder.carried);
+    const endsAtMs = holder.since.getTime() + Math.ceil(stillToGather / ratePerMs(holder));
+
+    return new Date(Math.min(endsAtMs, LAST_TIME.getTime()));
+}
+
+/**
+ * The holder leaves the node at `at`: full, beaten or called back. It takes along what it has
+ * gathered, in whole units, and the pool loses just that. Once that empties it, the node is back
+ * `respawnSeconds` later.
+ */
+export function leaveNode(
+    state: HeldNode,
+    at: Date
+): { state: MapPointState; result: Extract<MarchResult, { outcome: "gathered" }> } {
+    const { resource, losses, respawnSeconds } = state.holder;
+    const gathered = Math.floor(gatheredBy(state, at));
+    const left = state.left - gathered;
+    const isEmpty = left < MIN_GATHERABLE;
+
+    return {
+        state: {
+            asOf: at,
+            backAt: isEmpty ? addSeconds(at, respawnSeconds) : null,
+            left: isEmpty ? null : left,
+            holder: null,
+        },
+        result: {
+            outcome: "gathered",
+            gathered: gathered > 0 ? { [resource]: gathered } : {},
+            losses,
+        },
+    };
 }

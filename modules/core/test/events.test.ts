@@ -17,7 +17,6 @@ import {
     eventState,
     eventStatus,
     foundBase,
-    nodeArrivalOf,
     parseContentPack,
     recordFact,
     scoreFact,
@@ -31,9 +30,9 @@ import {
     type EventTemplate,
     type EventWindow,
     type Fact,
-    type NodeArrival,
     type SettleSources,
 } from "../src/index.js";
+import { NodeScene } from "./node-landings.js";
 import { settleWithHunts as settle } from "./spawn-landings.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -71,8 +70,6 @@ const base = (units: Record<string, number> = { "unit-a": 2 }): Base => ({
     position: { x: 6, y: 4 },
     units,
 });
-const rows = (c: Base): Array<NodeArrival> =>
-    c.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(c.id, m));
 /** `amount` of `resourceId` gathered at 100 by a base of `world` in no alliance. */
 const gathered = (amount: number, resourceId = "beta", nodeLevel = 1): Fact => ({
     kind: "resource.gathered",
@@ -247,7 +244,7 @@ describe("events at settle", () => {
             window("before", "gather-sprint", at(0), at(320)),
             window("during", "gather-sprint", at(300), at(4000))
         );
-        const home = settle(pack, c, at(400), { nodeArrivals: rows(c) });
+        const home = new NodeScene(pack, [c]).runTo(at(400)).base(c.id);
         expect(home.events.map((e) => e.points)).toEqual([0, 25]);
     });
 
@@ -568,7 +565,6 @@ describe("alliance scope", () => {
         const isFinal = () => ++reads > 1;
         const sources: SettleSources = {
             rallies: async () => [],
-            nodeArrivals: async () => [],
             memberships: async () => [],
             eventSchedules: async () => [],
             savedWindows: async () => (isFinal() ? [frozenWindow] : []),
