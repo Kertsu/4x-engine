@@ -531,7 +531,11 @@ describe("a transfer that can't land", () => {
             "transfer.returned",
             "transfer.returned",
         ]);
-        expect((await receiver.get("/transfers")).json()).toEqual({ transfers: [], next: null });
+        expect((await receiver.get("/transfers")).json()).toEqual({
+            transfers: [],
+            next: null,
+            intakeLeft: null,
+        });
     });
 
     it("isn't in the intel of a scout that arrives at the same instant", async () => {

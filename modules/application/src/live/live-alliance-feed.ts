@@ -4,9 +4,8 @@ import {
     toAllianceAnnouncementCursor,
     toAllianceAnnouncementView,
 } from "../alliance-announcement/alliance-announcement-view.js";
-import { toAllianceMemberView } from "../alliance/alliance-view.js";
+import { AllianceReader } from "../alliance/read-alliance.js";
 import type { DomainEventBus, ListenerContext } from "../domain-event/domain-event-bus.js";
-import { toProfileView } from "../profile/profile-view.js";
 import { toRallyViews } from "../rally/rally-view.js";
 import type { LivePublisher } from "./live-publisher.js";
 import { allianceTopic, membershipTopic } from "./live-topics.js";
@@ -47,14 +46,15 @@ export function listenForLiveAlliance(
     publisher: LivePublisher,
     pack: ContentPack
 ): void {
+    const reader = new AllianceReader(pack);
+
     domainEvents.listen("alliance.member-joined", async ({ payload }, context) => {
-        const { alliances, bases } = context.repositories;
-        const { allianceId, baseId } = payload;
-        const alliance = await alliances.findById(allianceId);
-        const member = alliance?.members.find((candidate) => candidate.baseId === baseId);
-        const [base] = await bases.profilesByIds([baseId]);
+        const { allianceId, baseId, at } = payload;
+        const alliance = await context.repositories.alliances.findById(allianceId);
+        const member =
+            alliance && (await reader.memberForMembers(context.repositories, alliance, baseId, at));
         const version = await membershipVersionOf(context.repositories, allianceId);
-        if (!alliance || !member || !base || version === null) {
+        if (!member || version === null) {
             return;
         }
 
@@ -62,7 +62,7 @@ export function listenForLiveAlliance(
             type: AllianceFeedTypes.MEMBER_JOINED,
             cursor: version,
             audience: version,
-            data: toAllianceMemberView(member, toProfileView(pack, base, alliance.tag)),
+            data: member,
         });
         publisher.publishAfterCommit(context, membershipTopic(baseId), {
             type: AllianceFeedTypes.MEMBERSHIP_CHANGED,

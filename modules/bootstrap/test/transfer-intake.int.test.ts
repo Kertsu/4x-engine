@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
 
+import type { OwnAllianceView } from "@4x-engine/application";
 import { addSeconds, gamePeriodAt, total, type Amounts, type Base } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
@@ -11,7 +12,7 @@ import { createPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { randomFrom } from "./seeded-random.js";
 import { createApp } from "./test-app.js";
-import { startPostgres } from "./test-database.js";
+import { expectSessions, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -298,6 +299,147 @@ it("still counts a shipment that an operator cancels", async () => {
 
     expect((await stored(sender)).resources.wood).toBe(100_000);
     expect(await counted(receiver)).toEqual({ day, received: 30 });
+});
+
+type Method = "POST" | "PUT" | "PATCH";
+
+const asks = async (viewer: Player, url: string, payload?: object, method: Method = "POST") => {
+    const response = await behind.inject({
+        method: payload ? method : "GET",
+        url,
+        headers: viewer.headers,
+        payload,
+    });
+    expect(response.statusCode, response.body).toBeLessThan(300);
+    return response.json();
+};
+const leftForOwner = async (owner: Player) =>
+    (await asks(owner, `/bases/${owner.id}/transfers`)).intakeLeft;
+/** What each member may still receive; those who joined at one moment are in any order. */
+const leftIn = ({ members }: OwnAllianceView) => members.map(({ intakeLeft }) => intakeLeft);
+/** What `viewer` sees that `ally` may still receive. */
+const leftForAlly = async (viewer: Player, ally: Player) => {
+    const { alliance } = await asks(viewer, `/bases/${viewer.id}/alliance`);
+    const { members }: OwnAllianceView = alliance;
+    return members.find(({ baseId }) => baseId === ally.id)!.intakeLeft;
+};
+
+it("shows the owner and the allies what the dispatch would let through", async () => {
+    const { sender, receiver } = await allies(depot(1));
+    const minute = { startedAt: now, endsAt: addSeconds(now, 60) };
+    const shown = async () => {
+        const owner = await leftForOwner(receiver);
+        expect(await leftForAlly(sender, receiver)).toBe(owner);
+        // The sender itself has no limit.
+        expect(await leftForAlly(sender, sender)).toBeNull();
+        expect(await refusal(sender, receiver, { wood: 1000 })).toEqual(reached(owner));
+        return owner;
+    };
+    expect(await leftForOwner(sender)).toBeNull();
+    expect(await shown()).toBe(30);
+
+    await sends(sender, receiver, { wood: 24 });
+    expect(await shown()).toBe(12);
+
+    // Nobody saves the receiver when the perk ends, the build is done or the day is over.
+    await change(receiver, {
+        perks: [{ itemId: "permit", ...minute }],
+        buildQueue: [
+            {
+                id: crypto.randomUUID(),
+                buildingId: "depot",
+                slot: 0,
+                targetLevel: 2,
+                ...minute,
+                endsAt: addSeconds(now, 90),
+            },
+        ],
+    });
+    expect(await shown()).toBe(52);
+    now = addSeconds(now, 60);
+    expect(await shown()).toBe(12);
+    now = addSeconds(now, 30);
+    expect(await shown()).toBe(42);
+    now = addSeconds(dayOf(now), DAY_SECONDS);
+    expect(await shown()).toBe(60);
+});
+
+it("never shows less than nothing", async () => {
+    const { sender, receiver } = await allies({});
+    await sends(sender, receiver, { wood: 1000 });
+    await change(receiver, depot(1));
+    expect(await leftForOwner(receiver)).toBe(0);
+    expect(await leftForAlly(sender, receiver)).toBe(0);
+});
+
+const path = ({ id }: Player, suffix = "") => `/bases/${id}/alliance${suffix}`;
+
+it("shows it with every roster its members get, and to nobody else", async () => {
+    const [leader, asked, opened, invited] = await Promise.all(
+        Array.from({ length: 4 }, () => foundPlayer(behind))
+    );
+    await Promise.all([leader, asked, opened, invited].map((player) => change(player, depot(1))));
+
+    const founded = await asks(leader, path(leader), { name: "Porters" });
+    const allianceId = founded.id;
+    expect(leftIn(founded)).toEqual([30]);
+
+    await asks(asked, path(asked, "/request"), { allianceId });
+    expect(leftIn(await asks(leader, path(leader, "/approve"), { baseId: asked.id }))).toEqual(
+        Array(2).fill(30)
+    );
+    const policy = { joinPolicy: "open" };
+    expect(
+        leftIn(await asks(leader, path(leader, "/join-settings"), policy, "PATCH"))
+    ).toHaveLength(2);
+    expect(leftIn(await asks(opened, path(opened, "/join"), { allianceId }))).toEqual(
+        Array(3).fill(30)
+    );
+    await asks(leader, path(leader, "/sent-invites"), { baseId: invited.id });
+    expect(leftIn(await asks(invited, path(invited, "/invites/accept"), { allianceId }))).toEqual(
+        Array(4).fill(30)
+    );
+    expect(
+        leftIn(await asks(leader, path(leader, "/description"), { description: "hi" }, "PUT"))
+    ).toEqual(Array(4).fill(30));
+    expect(leftIn(await asks(leader, path(leader, "/leader"), { baseId: asked.id }))).toEqual(
+        Array(4).fill(30)
+    );
+    expect(leftIn(await asks(asked, path(asked, "/kick"), { baseId: invited.id }))).toEqual(
+        Array(3).fill(30)
+    );
+
+    // Not null, which would say that there is no limit: nothing at all.
+    for (const viewer of [invited, leader]) {
+        const shown = await asks(viewer, `/alliances/${allianceId}`);
+        expect(shown.members).toHaveLength(3);
+        expect(JSON.stringify(shown)).not.toContain("intakeLeft");
+    }
+    expect((await asks(invited, path(invited))).alliance).toBeNull();
+    for (const url of [`/bases/${leader.id}/profile`, `/bases/${invited.id}/alliances`]) {
+        expect(JSON.stringify(await asks(invited, url))).not.toContain("intake");
+    }
+});
+
+it("shows no roster to a base that is kicked while it reads it", async () => {
+    const { sender, receiver } = await allies(depot(1));
+    // The read has found the base's alliance, and waits for the alliance itself.
+    const { read } = await database.db.transaction(async (kick) => {
+        await kick.execute("lock table alliances in access exclusive mode");
+        const started = asks(sender, path(sender));
+        await expectSessions(
+            database.db,
+            `wait_event_type = 'Lock' and query like '%from "alliances"%'`,
+            1
+        );
+        await kick.execute(
+            `update alliance_memberships set left_at = now() where base_id = '${sender.id}'`
+        );
+        return { read: started };
+    });
+
+    expect((await read).alliance).toBeNull();
+    expect((await asks(receiver, path(receiver))).alliance.members).toHaveLength(1);
 });
 
 it.each([1, 2, 3])(

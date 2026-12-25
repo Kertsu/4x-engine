@@ -31,7 +31,7 @@ export function registerTransferRoutes({ app, callers, services }: RouteContext)
         const { baseId } = BaseParams.parse(request.params);
         const { after } = ListTransfersRequest.parse(request.query);
         const accountId = await callers.accountIdOf(request);
-        const { transfers, next } = await services.transfers.list(
+        const { transfers, next, intakeLeft } = await services.transfers.list(
             accountId,
             baseId,
             after && { sentAt: after[0], id: after[1] }
@@ -39,6 +39,7 @@ export function registerTransferRoutes({ app, callers, services }: RouteContext)
         return reply.header("Cache-Control", "no-store").send({
             transfers,
             next: next && `${next.sentAt.toISOString()}/${next.id}`,
+            intakeLeft,
         });
     });
 }

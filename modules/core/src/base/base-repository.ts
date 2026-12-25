@@ -36,6 +36,9 @@ export type TransferReceiver = Pick<Base, "mapWorldId" | "position"> & {
     grantState: GrantState;
 };
 
+/** A base as its allies see it, with what it may still receive today to be worked out. */
+export type IntakeProfile = ProfileParts & Pick<TransferReceiver, "intake" | "grantState">;
+
 /**
  * How long to wait for a lock, when not as long as for any other: once that has passed, the work
  * fails with `SERVER_BUSY` and saves nothing.
@@ -80,6 +83,14 @@ export type BaseRepository = {
     profilesByIds(ids: Array<string>): Promise<Array<ProfileParts>>;
     /** The same with the exact sum of their stored power, both as of one moment. */
     rosterByIds(ids: Array<string>): Promise<{ profiles: Array<ProfileParts>; power: number }>;
+    /**
+     * The same with what was sent to each base so far, and what `intakeParts` asks for to tell how
+     * much more it may receive (see intakeLeftAt), in the same one read without a lock.
+     */
+    rosterWithIntake(
+        ids: Array<string>,
+        intakeParts: GrantParts
+    ): Promise<{ profiles: Array<IntakeProfile>; power: number }>;
     /** Reads the identity in effect for each report time, falling back to current when unchanged. */
     profilesAt(moments: Array<ProfileMoment>): Promise<Array<ProfileAtMoment>>;
     /** Deletes every name and avatar the bases had before, so no report shows them again. */

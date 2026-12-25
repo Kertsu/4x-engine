@@ -77,6 +77,20 @@ import { allianceTagColumn, profileColumns } from "./profile-columns.js";
 /** Two bases may not share a tile of one map; see the bases table. */
 const POSITION_CONSTRAINT = "bases_position_key";
 
+/** The exact sum of the power of all selected bases, on each row; see withoutTotal. */
+const totalPower = sql<number>`sum(${schema.bases.power}) over ()`.mapWith(Number);
+
+/** The rows of a select with `totalPower` as `total`, with the sum once beside them. */
+function withoutTotal<Row extends { total: number }>(rows: ReadonlyArray<Row>) {
+    return {
+        profiles: rows.map((row) => {
+            const { total: _, ...profile } = row;
+            return profile;
+        }),
+        power: rows[0]?.total ?? 0,
+    };
+}
+
 const intakeColumns = {
     transferIntakeDay: schema.bases.transferIntakeDay,
     transferIntake: schema.bases.transferIntake,
@@ -249,18 +263,34 @@ export class PgBaseRepository implements BaseRepository {
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
                 power: bases.power,
-                total: sql<number>`sum(${bases.power}) over ()`.mapWith(Number),
+                total: totalPower,
             })
             .from(bases)
             .where(inArray(bases.id, ids));
 
-        return {
-            profiles: rows.map((row) => {
-                const { total: _, ...profile } = row;
-                return profile;
-            }),
-            power: rows[0]?.total ?? 0,
-        };
+        return withoutTotal(rows);
+    }
+
+    async rosterWithIntake(
+        ids: Array<string>,
+        intakeParts: GrantParts
+    ): ReturnType<BaseRepository["rosterWithIntake"]> {
+        const { bases } = schema;
+        const isListed = inArray(bases.id, ids);
+        const rows = await this.db
+            .select({
+                id: bases.id,
+                profile: profileColumns,
+                vipPoints: bases.vipPoints,
+                power: bases.power,
+                total: totalPower,
+                ...intakeColumns,
+                granting: grantColumns(intakeParts, isListed),
+            })
+            .from(bases)
+            .where(isListed);
+
+        return withoutTotal(withGrantStates(intakeParts, rows).map(withIntake));
     }
 
     profilesAt(moments: Array<ProfileMoment>): ReturnType<BaseRepository["profilesAt"]> {

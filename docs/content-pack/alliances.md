@@ -2,7 +2,7 @@
 
 An alliance member can lead or join a [rally](rallies.md). A rally uses membership at launch to decide who actually fights, not membership at the time it is read.
 
-The roster includes each current member's live [public profile](profiles.md), with the alliance's current tag. Pending join requests are not members.
+The roster includes each current member's live [public profile](profiles.md), with the alliance's current tag. To the members, and to nobody else, it also shows how much each of them may still receive today, `intakeLeft` (see [the daily limit](transfers.md#the-daily-limit)). Pending join requests are not members.
 
 Membership writes, a founding among them, lock the existing alliance before the bases that change. An attack or a rally that one of those is in needs no other lock: its [launch](rallies.md#the-launch) and its [landing](attacking-bases.md#when-it-lands) judge the alliances once, under the locks of everybody in it, and save every side. A disband also locks every base the alliance has invited. A departure also locks both ends of every active reinforcement it recalls, retrying if a send or recall changed that set while it waited.
 

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
     countIntake,
+    intakeLeftAt,
     intakeSourcesOf,
     startTransfer,
     transferArrival,
@@ -35,8 +36,11 @@ export class TransferService {
     /** Throws `NOT_FOUND` for an unowned base. Listing does not require a current alliance. */
     list(accountId: string, baseId: string, after?: TransferCursor): Promise<TransfersPage> {
         return this.unitOfWork.run(async (repositories) => {
-            requireOwnedBase(await repositories.bases.findById(baseId), accountId);
-            const transfers = await repositories.transfers.listInFlight(baseId, this.clock.now(), {
+            const base = requireOwnedBase(await repositories.bases.findById(baseId), accountId);
+            const now = this.clock.now();
+            const { pack, parts } = this.intakeSources;
+            const receiver = await repositories.bases.findReceiver(base.id, parts);
+            const transfers = await repositories.transfers.listInFlight(baseId, now, {
                 after,
                 limit: TRANSFER_PAGE_SIZE + 1,
             });
@@ -47,6 +51,7 @@ export class TransferService {
                     transfers.length > TRANSFER_PAGE_SIZE
                         ? { sentAt: last.sentAt, id: last.id }
                         : null,
+                intakeLeft: intakeLeftAt(pack, base, receiver?.intake ?? null, now),
             };
         });
     }

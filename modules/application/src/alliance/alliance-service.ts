@@ -47,8 +47,9 @@ import {
     type JoinRequestsView,
     type JoinRequestView,
     type MembershipView,
+    type OwnAllianceView,
 } from "./alliance-view.js";
-import { readAlliance } from "./read-alliance.js";
+import { AllianceReader } from "./read-alliance.js";
 
 /**
  * Responsible for alliances: founding, open joins, requests to join, leaving and kicking.
@@ -59,14 +60,18 @@ import { readAlliance } from "./read-alliance.js";
  * Every operation on a base throws `NOT_FOUND` for a base the account doesn't own.
  */
 export class AllianceService {
+    private readonly reader: AllianceReader;
+
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
         private readonly actions: PlayerActions
-    ) {}
+    ) {
+        this.reader = new AllianceReader(pack);
+    }
 
-    /** Throws `UNKNOWN_ALLIANCE` for an alliance that doesn't exist. */
+    /** As any player sees it. Throws `UNKNOWN_ALLIANCE` for an alliance that doesn't exist. */
     getAlliance(allianceId: string): Promise<AllianceView> {
         return this.unitOfWork.run(async (repositories) => {
             const alliance = await repositories.alliances.findById(allianceId);
@@ -74,7 +79,7 @@ export class AllianceService {
                 throw AllianceErrors.UNKNOWN_ALLIANCE();
             }
 
-            return this.allianceView(repositories, alliance);
+            return this.reader.forAnyone(repositories, alliance);
         });
     }
 
@@ -82,7 +87,10 @@ export class AllianceService {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const allianceId = await repositories.alliances.allianceOf(ownedId);
-            const alliance = allianceId ? await repositories.alliances.findById(allianceId) : null;
+            const found = allianceId ? await repositories.alliances.findById(allianceId) : null;
+            // A kick between the two reads makes the base an outsider.
+            const isMember = found?.members.some((member) => member.baseId === ownedId);
+            const alliance = isMember ? found : null;
             const request = await repositories.alliances.findRequest(ownedId);
 
             return {
@@ -104,7 +112,7 @@ export class AllianceService {
         accountId: string,
         baseId: string,
         identity: { name: string; tag?: string }
-    ): Promise<AllianceView> {
+    ): Promise<OwnAllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const owned = await this.ownedBase(repositories, accountId, baseId);
             const ownedId = owned.id;
@@ -140,7 +148,11 @@ export class AllianceService {
      * `ALLIANCE_COOLDOWN` while the base waits out a past stint, `ALLIANCE_FULL`, `RANK_FULL` and
      * `REQUIREMENTS_NOT_MET`.
      */
-    joinOpenAlliance(accountId: string, baseId: string, allianceId: string): Promise<AllianceView> {
+    joinOpenAlliance(
+        accountId: string,
+        baseId: string,
+        allianceId: string
+    ): Promise<OwnAllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const { alliances } = repositories;
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
@@ -263,7 +275,7 @@ export class AllianceService {
         accountId: string,
         baseId: string,
         requesterBaseId: string
-    ): Promise<AllianceView> {
+    ): Promise<OwnAllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await lockAllianceOf(repositories, ownedId);
@@ -332,7 +344,7 @@ export class AllianceService {
      *
      * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED` and `UNKNOWN_MEMBER`.
      */
-    kickMember(accountId: string, baseId: string, memberBaseId: string): Promise<AllianceView> {
+    kickMember(accountId: string, baseId: string, memberBaseId: string): Promise<OwnAllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const remaining = await this.removeMembers(
                 repositories,
@@ -355,7 +367,7 @@ export class AllianceService {
         baseId: string,
         memberBaseId: string,
         rankId: string
-    ): Promise<AllianceView> {
+    ): Promise<OwnAllianceView> {
         return this.changeAlliance(
             accountId,
             baseId,
@@ -376,7 +388,7 @@ export class AllianceService {
         baseId: string,
         memberBaseId: string,
         titleId: string | null
-    ): Promise<AllianceView> {
+    ): Promise<OwnAllianceView> {
         return this.changeAlliance(
             accountId,
             baseId,
@@ -395,7 +407,7 @@ export class AllianceService {
         accountId: string,
         baseId: string,
         memberBaseId: string
-    ): Promise<AllianceView> {
+    ): Promise<OwnAllianceView> {
         return this.changeAlliance(
             accountId,
             baseId,
@@ -409,7 +421,11 @@ export class AllianceService {
      *
      * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED` and `DESCRIPTION_TOO_LONG`.
      */
-    setDescription(accountId: string, baseId: string, description: string): Promise<AllianceView> {
+    setDescription(
+        accountId: string,
+        baseId: string,
+        description: string
+    ): Promise<OwnAllianceView> {
         return this.changeAlliance(accountId, baseId, (alliance, ownedId) =>
             setDescription(alliance, ownedId, description)
         );
@@ -428,7 +444,7 @@ export class AllianceService {
         accountId: string,
         baseId: string,
         changes: JoinSettingsChanges
-    ): Promise<AllianceView> {
+    ): Promise<OwnAllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const { alliances, bases, reports } = repositories;
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
@@ -476,7 +492,7 @@ export class AllianceService {
         accountId: string,
         baseId: string,
         changes: AllianceIdentityChanges
-    ): Promise<AllianceView> {
+    ): Promise<OwnAllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const { alliances, bases, reports } = repositories;
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
@@ -565,7 +581,7 @@ export class AllianceService {
         baseId: string,
         change: (alliance: Alliance, ownedId: string) => Alliance,
         lockAlso: ReadonlyArray<string> = []
-    ): Promise<AllianceView> {
+    ): Promise<OwnAllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await lockAllianceOf(repositories, ownedId);
@@ -588,8 +604,9 @@ export class AllianceService {
         });
     }
 
-    private allianceView(repositories: Repositories, alliance: Alliance): Promise<AllianceView> {
-        return readAlliance(this.pack, repositories, alliance);
+    /** For an answer to a base that is in the alliance now. */
+    private allianceView(repositories: Repositories, alliance: Alliance): Promise<OwnAllianceView> {
+        return this.reader.forMembers(repositories, alliance, this.clock.now());
     }
 
     private async requestViews(

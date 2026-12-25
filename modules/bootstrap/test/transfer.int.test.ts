@@ -273,12 +273,20 @@ it("dispatches taxed cargo, lists it for either side, and lands it after the rec
     for (const owner of [sender, receiver]) {
         const page = await read(owner, "/transfers");
         expect(page.statusCode).toBe(200);
-        expect(page.json()).toEqual({ transfers: [transfer], next: null });
+        expect(page.json()).toEqual({ transfers: [transfer], next: null, intakeLeft: null });
     }
 
     now = new Date(transfer.arrivesAt);
-    expect((await read(sender, "/transfers")).json()).toEqual({ transfers: [], next: null });
-    expect((await read(receiver, "/transfers")).json()).toEqual({ transfers: [], next: null });
+    expect((await read(sender, "/transfers")).json()).toEqual({
+        transfers: [],
+        next: null,
+        intakeLeft: null,
+    });
+    expect((await read(receiver, "/transfers")).json()).toEqual({
+        transfers: [],
+        next: null,
+        intakeLeft: null,
+    });
     expect((await read(receiver, "")).json().resources.beta.amount).toBe(215);
 });
 
@@ -361,7 +369,11 @@ it("enforces ownership and dispatch rules without debiting rejected requests", a
         expect(denied.statusCode, error).toBe(status);
         expect(denied.json().error).toBe(error);
     }
-    expect((await read(sender, "/transfers")).json()).toEqual({ transfers: [], next: null });
+    expect((await read(sender, "/transfers")).json()).toEqual({
+        transfers: [],
+        next: null,
+        intakeLeft: null,
+    });
     expect((await read(sender, "")).json().resources.beta.amount).toBe(200);
 });
 
@@ -386,6 +398,7 @@ it("only spends one slot and one load for concurrent dispatches and reuses the s
     expect((await read(sender, "/transfers")).json()).toEqual({
         transfers: [sent.json()],
         next: null,
+        intakeLeft: null,
     });
 
     now = new Date(sent.json().arrivesAt);
@@ -394,6 +407,7 @@ it("only spends one slot and one load for concurrent dispatches and reuses the s
     expect((await read(sender, "/transfers")).json()).toEqual({
         transfers: [next.json()],
         next: null,
+        intakeLeft: null,
     });
     expect((await read(sender, "/reports")).json().reports).toMatchObject([
         { id: sent.json().id, type: "transfer.sent" },

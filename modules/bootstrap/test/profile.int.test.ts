@@ -1,7 +1,12 @@
 import { rm } from "node:fs/promises";
 
 import { buildApi } from "@4x-engine/api";
-import { createServices, DomainEventBus, type Services } from "@4x-engine/application";
+import {
+    createServices,
+    DomainEventBus,
+    type AllianceView,
+    type Services,
+} from "@4x-engine/application";
 import {
     addSeconds,
     updateBaseProfile,
@@ -259,9 +264,15 @@ it("embeds live profiles in alliance rosters without changing membership order",
             profile: updated.json(),
         },
     ]);
-    expect((await get(member, "/alliance")).json().alliance).toEqual(roster.json());
+    // Only its members see what each of them may still receive.
+    const { members, ...alliance } = roster.json<AllianceView>();
+    const forMembers = members.map((listed) => ({ ...listed, intakeLeft: null }));
+    expect((await get(member, "/alliance")).json().alliance).toEqual({
+        ...alliance,
+        members: forMembers,
+    });
     expect((await post(leader, "/alliance/kick", { baseId: member.id })).json().members).toEqual(
-        roster.json().members.slice(0, 1)
+        forMembers.slice(0, 1)
     );
 });
 
