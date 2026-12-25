@@ -6,6 +6,7 @@ import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 
 import { registerAccountAdminRoutes, registerAccountRoutes } from "./account/account-routes.js";
 import { requireActionKeys } from "./action/action-keys.js";
+import { registerAdminAuditRoutes } from "./admin/admin-audit-routes.js";
 import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alliance-announcement-routes.js";
 import { registerAllianceBrowserRoutes } from "./alliance-browser/alliance-browser-routes.js";
 import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
@@ -89,8 +90,8 @@ export type ApiOptions = {
     pruneMarginMs?: number;
     /**
      * Enables the `/admin` routes (accounts, event windows and schedules, worlds, matches, seasons,
-     * arrivals) for callers that send it as a bearer token, with their name in `X-Admin-Actor`.
-     * Without it they don't exist.
+     * arrivals, the audit log) for callers that send it as a bearer token, with their name in
+     * `X-Admin-Actor`. Without it they don't exist.
      */
     adminToken?: string;
     /**
@@ -214,6 +215,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
         registerEventAdminRoutes(context);
         registerWorldAdminRoutes(context);
         registerArrivalAdminRoutes(context);
+        registerAdminAuditRoutes(context);
     }
 
     if (options.maintenanceToken) {

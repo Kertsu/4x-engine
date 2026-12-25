@@ -52,7 +52,9 @@ it("asks every admin route, reads too, for the token and then the operator's nam
     const routes = (await routesOf(app)).filter(
         (route) => route.includes(" /admin/") && !route.startsWith("HEAD ")
     );
-    expect(routes).toEqual(expect.arrayContaining(["GET /admin/seasons", "POST /admin/worlds"]));
+    expect(routes).toEqual(
+        expect.arrayContaining(["GET /admin/audit", "GET /admin/seasons", "POST /admin/worlds"])
+    );
 
     const authorization = "Bearer admin";
     for (const route of routes) {

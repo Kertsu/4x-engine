@@ -641,3 +641,139 @@ it("keeps its rows through maintenance, also of a deleted account, without a ban
     expect(kept).toHaveLength(2);
     expect(JSON.stringify(kept)).not.toContain("Bob");
 });
+
+type Page = { entries: Array<{ id: string; at: string }>; next: string | null };
+
+const listAudit = async (query: Record<string, string> = {}): Promise<Page> => {
+    const answer = await app.inject({ url: "/admin/audit", query, headers: ADMIN });
+    expect(answer.statusCode, answer.body).toBe(200);
+    return answer.json();
+};
+
+const auditRow = (
+    index: number,
+    change: Partial<typeof schema.adminAudit.$inferInsert> = {}
+): typeof schema.adminAudit.$inferInsert => ({
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    at: after(0),
+    actor: "Alice",
+    action: "world.open",
+    targetType: "world",
+    targetId: NOBODY,
+    details: { index },
+    ...change,
+});
+
+describe("GET /admin/audit", () => {
+    it("lists what operators changed, newest first, as it was recorded", async () => {
+        const id = await openWorld();
+        const world = (await rows())[0];
+        state.now = addMilliseconds(state.now, 1);
+        await succeed(ban(await accountId()));
+
+        const { entries, next } = await listAudit();
+
+        expect(entries).toMatchObject([{ action: "account.ban" }, { action: "world.open" }]);
+        expect(entries[1]).toEqual({ ...world, targetId: id, at: world.at.toISOString() });
+        expect(next).toBeNull();
+        // Reading leaves no row of its own.
+        expect(await rows()).toHaveLength(2);
+    });
+
+    it("finds an operator by a name outside ASCII, sent as UTF-8 or as Latin-1", async () => {
+        for (const header of [Buffer.from("José").toString("latin1"), "José"]) {
+            const { statusCode } = await send(post("/admin/worlds", {}), {
+                ...ADMIN,
+                "x-admin-actor": header,
+            });
+            expect(statusCode).toBe(201);
+        }
+
+        const { entries } = await listAudit({ actor: "José" });
+
+        expect(entries).toMatchObject([{ actor: "José" }, { actor: "José" }]);
+    });
+
+    it("pages across many rows of the same moment without skipping or repeating one", async () => {
+        const entries = Array.from({ length: 120 }, (_, index) =>
+            // The first 10 are older and the last 10 newer; the 100 between share a moment.
+            auditRow(index, { at: after(index < 10 ? index - 20 : index < 110 ? 0 : index) })
+        );
+        await state.database.insert(schema.adminAudit).values(entries);
+
+        const sizes: Array<number> = [];
+        const seen: Array<string> = [];
+        let next: string | null = null;
+        do {
+            const page: Page = await listAudit(next ? { after: next } : {});
+            sizes.push(page.entries.length);
+            seen.push(...page.entries.map(({ id }) => id));
+            next = page.next;
+            // One made meanwhile comes before all of them, and moves none.
+            const newer = auditRow(1_000 + sizes.length, { at: after(HOUR_MS) });
+            await state.database.insert(schema.adminAudit).values(newer);
+        } while (next);
+
+        expect(sizes).toEqual([50, 50, 20]);
+        expect(seen).toEqual(entries.map(({ id }) => id).toReversed());
+    });
+
+    it("has no next page when the last one is full", async () => {
+        const entries = Array.from({ length: 50 }, (_, index) => auditRow(index));
+        await state.database.insert(schema.adminAudit).values(entries);
+
+        const page = await listAudit();
+
+        expect([page.entries.length, page.next]).toEqual([50, null]);
+    });
+
+    it("filters by target type, target and actor, alone and together, on every page", async () => {
+        const target = randomUUID();
+        // Each of the 8 combinations of the three, 60 times over, all at one moment.
+        const entries = Array.from({ length: 480 }, (_, index) =>
+            auditRow(index, {
+                targetType: index & 1 ? "season" : "match",
+                targetId: index & 2 ? target : NOBODY,
+                actor: index & 4 ? "Bob" : "Alice",
+            })
+        );
+        await state.database.insert(schema.adminAudit).values(entries);
+
+        for (const mask of [1, 2, 3, 4, 5, 6, 7]) {
+            const filter = {
+                ...(mask & 1 && { targetType: "season" }),
+                // As an operator may paste it.
+                ...(mask & 2 && { targetId: target.toUpperCase() }),
+                ...(mask & 4 && { actor: " Bob " }),
+            };
+            const seen: Array<string> = [];
+            let next: string | null = null;
+            do {
+                const page: Page = await listAudit({ ...filter, ...(next && { after: next }) });
+                seen.push(...page.entries.map(({ id }) => id));
+                next = page.next;
+            } while (next);
+
+            const matching = entries.filter((_, index) => (index & mask) === mask);
+            expect(seen, JSON.stringify(filter)).toEqual(matching.map(({ id }) => id).toReversed());
+        }
+        expect((await listAudit({ actor: "bob" })).entries).toEqual([]);
+    });
+
+    it("refuses a target type it doesn't know and a cursor it didn't give", async () => {
+        for (const query of [
+            { targetType: "wolrd" },
+            { targetId: "" },
+            { actor: " " },
+            { after: "" },
+            { after: after(0).toISOString() },
+            { after: `yesterday/${NOBODY}` },
+            { after: `0000-01-01T00:00:00Z/${NOBODY}` },
+            { after: `${after(0).toISOString()}/1` },
+        ]) {
+            const answer = await app.inject({ url: "/admin/audit", query, headers: ADMIN });
+            expect(answer.statusCode, JSON.stringify(query)).toBe(400);
+            expect(answer.json().error).toBe("BAD_REQUEST");
+        }
+    });
+});
