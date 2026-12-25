@@ -1,6 +1,6 @@
 import type { Base } from "../base/base.js";
 import type { Army, CombatModifier } from "../combat/combat.js";
-import type { NodeArrival } from "../gather/node.js";
+import type { NodeVisitor } from "../gather/node.js";
 import type { Tile } from "../map/tile.js";
 import { defineErrors } from "../shared/domain-error.js";
 import type { MarchResult } from "./march-result.js";
@@ -19,10 +19,13 @@ export const MarchErrors = defineErrors({
 /** Returned marches kept on the base as battle reports; older ones are dropped. */
 export const KEPT_RETURNED_MARCHES = 5;
 
-/** What a node march keeps: its snapshot for its arrival row (see NodeArrival), and its reports. */
-export type GatherSnapshot = Pick<NodeArrival, "loadPercent" | "speedPercent" | "recalledAt"> & {
-    /** The attackers' march ids of the fights on the node this march has filed a report for. */
-    reportedAttackIds?: Array<string>;
+/** What a march to a node keeps for it, besides its army and modifiers. */
+export type GatherSnapshot = Pick<NodeVisitor, "loadPercent" | "speedPercent"> & {
+    /**
+     * Set while it holds the node. The database refuses a result for such a march, so a server from
+     * before nodes kept their state can neither call it back nor work out its end by itself.
+     */
+    holds?: true;
     /** The units it has lost on the node it holds; once it has left, they are in its result. */
     losses?: Army;
 };
@@ -33,10 +36,10 @@ export type GatherSnapshot = Pick<NodeArrival, "loadPercent" | "speedPercent" | 
  * A march has either `spawnId` (with `encounterId` and `level` copied from the spawn when it is
  * sent), `targetBaseId` or `nodeId`; `target` is the spawn's or node's tile or the base's
  * anchor tile. A march on a node has no result while it gathers, and its returnsAt is an estimate
- * until it leaves the node (see replayNode).
- * `result` is filled in when it arrives: at a spawn or a base when its arrival is processed (see
- * docs/arrivals.md), at a node when a settle finds it gone; `returned` once survivors (and the
- * reward, on a win) have been added back to the base.
+ * until it leaves the node (see landAtNode).
+ * `result` is filled in when its arrival is processed (see docs/arrivals.md), or for one that took a
+ * node when it leaves that; `returned` once survivors (and the reward, on a win) have been added
+ * back to the base.
  */
 export type March = {
     id: string;
@@ -116,22 +119,4 @@ export function marchLosses({ result, gather }: Pick<March, "result" | "gather">
 /** Whether a march is on its node now: arrived, not yet left, not recalled before arriving. */
 export function isGathering(march: March, now: Date): boolean {
     return march.nodeId !== null && !march.result && march.arrivesAt <= now;
-}
-
-/** A node march's arrival row, at the node on the march's map. */
-export function nodeArrivalOf(baseId: string, march: March): NodeArrival {
-    const { loadPercent, speedPercent, recalledAt } = march.gather!;
-
-    return {
-        worldId: march.worldId,
-        nodeId: march.nodeId!,
-        marchId: march.id,
-        baseId,
-        arrivesAt: march.arrivesAt,
-        army: march.army,
-        modifiers: march.modifiers,
-        loadPercent,
-        speedPercent,
-        recalledAt,
-    };
 }

@@ -1,12 +1,12 @@
 import {
-    alliesAt,
     anchorsOverlapping,
     areaOf,
     clampViewport,
     isInViewport,
     isShielded,
+    leftInNode,
     levelOf,
-    replayNode,
+    nodeMapPoint,
     requireValidViewport,
     requireViewportArea,
     shieldSourcesOf,
@@ -15,12 +15,10 @@ import {
     type Clock,
     type ContentPack,
     type NarrowedPack,
-    type SpawnDef,
     type UnitOfWork,
     type Viewport,
 } from "@4x-engine/core";
 
-import { settleSourcesOf } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
 import { getWorld } from "../world/get-world.js";
 import type { MapInfoView, MapView, NodeView, SpawnView } from "./map-view.js";
@@ -32,9 +30,8 @@ import type { MapInfoView, MapView, NodeView, SpawnView } from "./map-view.js";
 const MAX_LIGHT_BASES = 500;
 
 /**
- * Responsible for each world's map. Read-only: each spawn's state is what the last arrival there
- * saved, and a view waits for none that is overdue. Each node's is replayed on read from the
- * arrivals at it alone.
+ * Responsible for each world's map. Read-only: the state of each spawn and node is what the last
+ * arrival or recall there saved, and a view waits for none that is overdue.
  */
 export class MapService {
     private readonly shields: NarrowedPack;
@@ -95,19 +92,16 @@ export class MapService {
             const { width, height, baseSize } = this.pack.map;
             const spawns = this.pack.map.spawns.filter((spawn) => isInViewport(spawn, area));
             const nodes = this.pack.map.nodes.filter((node) => isInViewport(node, area));
-            const gone = await repositories.mapPoints.findGone(
+            const spawnPointId = (spawnId: string) => spawnMapPoint({ worldId, spawnId }).pointId;
+            const nodePointId = (nodeId: string) => nodeMapPoint({ worldId, nodeId }).pointId;
+            const changed = await repositories.mapPoints.findChanged(
                 worldId,
                 now,
-                viewport && spawns.map((spawn) => pointIdOf(worldId, spawn))
+                viewport && [
+                    ...spawns.map(({ id }) => spawnPointId(id)),
+                    ...nodes.map(({ id }) => nodePointId(id)),
+                ]
             );
-            const nodeArrivals = viewport
-                ? await repositories.nodes.arrivals(
-                      now,
-                      nodes.map((node) => ({ worldId, nodeId: node.id }))
-                  )
-                : await repositories.nodes.worldArrivals(worldId, now);
-            const sources = settleSourcesOf(repositories);
-            const allied = await alliesAt(sources, nodeArrivals);
             const anchors = viewport ? anchorsOverlapping(this.pack.map, area) : undefined;
             const bases =
                 anchors === null
@@ -115,7 +109,7 @@ export class MapService {
                     : await repositories.bases.mapBases(worldId, this.shields.parts, anchors);
 
             const spawnViews = spawns.map((spawn): SpawnView => {
-                const respawnsAt = gone.get(pointIdOf(worldId, spawn));
+                const respawnsAt = changed.get(spawnPointId(spawn.id))?.backAt;
 
                 return {
                     id: spawn.id,
@@ -130,17 +124,16 @@ export class MapService {
             });
 
             const nodeViews = nodes.map((node): NodeView => {
-                const point = { worldId, nodeId: node.id };
-                const state = replayNode(this.pack, point, nodeArrivals, now, allied);
+                const state = changed.get(nodePointId(node.id)) ?? null;
 
                 return {
                     id: node.id,
                     resource: node.resource,
                     x: node.x,
                     y: node.y,
-                    left: state.left,
-                    occupiedBy: state.occupant?.baseId ?? null,
-                    respawnsAt: state.respawnsAt?.toISOString() ?? null,
+                    left: leftInNode(node, state, now),
+                    occupiedBy: state?.holderBaseId ?? null,
+                    respawnsAt: state?.backAt?.toISOString() ?? null,
                 };
             });
 
@@ -163,8 +156,4 @@ export class MapService {
             };
         });
     }
-}
-
-function pointIdOf(worldId: string, spawn: SpawnDef): string {
-    return spawnMapPoint({ worldId, spawnId: spawn.id }).pointId;
 }

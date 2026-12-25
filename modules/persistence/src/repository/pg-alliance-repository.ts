@@ -57,7 +57,7 @@ type SeatStint = RoleSeat & Pick<RoleStintRow, "id" | "allianceId" | "startedAt"
 
 /**
  * Alliances, with members as the open rows of alliance_memberships. A membership row is never
- * deleted when a base leaves: its `left_at` is set, so replays can ask who was allied when.
+ * deleted when a base leaves: its `left_at` is set, so an arrival can ask who was allied at its time.
  */
 export class PgAllianceRepository implements AllianceRepository {
     constructor(private readonly db: Executor) {}

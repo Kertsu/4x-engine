@@ -1,20 +1,15 @@
-import type { Allied } from "../alliance/alliance.js";
 import { getMarch, replaceMarch, type Base } from "../base/base.js";
 import { creditResources } from "../base/economy.js";
 import { addItems } from "../base/inventory.js";
-import type { Army } from "../combat/combat.js";
 import type { ContentPack, EncounterLevel } from "../content/content-pack.js";
 import { recordBaseFact } from "../fact/record-fact.js";
-import { replayNode, type NodeArrival, type NodeDefence } from "../gather/node.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
 import { levelOf } from "../map/spawn.js";
 import { isWin } from "../march/march-landing.js";
 import type { MarchResult } from "../march/march-result.js";
-import { marchLosses, nodeArrivalOf, type March } from "../march/march.js";
+import { marchLosses, type March } from "../march/march.js";
 import { fileReport } from "../report/report.js";
-import { isEmpty, total, type Amounts } from "../shared/amounts.js";
-import { addMilliseconds } from "../shared/time.js";
-import type { Completion } from "./completion.js";
+import { isEmpty, type Amounts } from "../shared/amounts.js";
 
 /**
  * Survivors rejoin the base and some losses may be wounded (see admitWounded); a win adds the
@@ -120,126 +115,4 @@ function encounterLevelOf(pack: ContentPack, march: March): EncounterLevel | und
 
     const spawn = pack.map.spawns.find((candidate) => candidate.id === march.spawnId);
     return spawn && levelOf(pack, spawn);
-}
-
-/**
- * Files the holder's `march.attacked` report for a fight it defended on a node, dated the fight.
- * Its id is the attacker's march id.
- */
-function marchAttacked(base: Base, march: March, defence: NodeDefence): Base {
-    const reports = fileReport(base.reports, {
-        id: defence.attackerMarchId,
-        type: "march.attacked",
-        at: defence.at,
-        profileBaseIds: [defence.attackerBaseId],
-        payload: {
-            marchId: march.id,
-            attackerBaseId: defence.attackerBaseId,
-            nodeId: march.nodeId,
-            result: defence.result,
-            lost: defence.lost,
-        },
-    });
-
-    return { ...base, reports };
-}
-
-/**
- * A gathering march with the fights it reports now and what it has lost on its node. What is empty
- * is left out, so a march with nothing new stays as it is and its row isn't written again.
- */
-function withFights(march: March, defences: Array<NodeDefence>, losses: Army): March {
-    const { losses: _, ...gather } = march.gather!;
-    const reportedAttackIds = [
-        ...(gather.reportedAttackIds ?? []),
-        ...defences.map((defence) => defence.attackerMarchId),
-    ];
-
-    return {
-        ...march,
-        gather: {
-            ...gather,
-            ...(reportedAttackIds.length > 0 && { reportedAttackIds }),
-            ...(!isEmpty(losses) && { losses }),
-        },
-    };
-}
-
-/**
- * A node march that has arrived: replays its node to `now` (see replayNode). If it has left, its
- * result is final and its return is due one leg later; if it is still there, its returnsAt is
- * updated to the current estimate.
- *
- * A gathering march is replayed from its arrival on every settle, so it keeps which fights it has
- * reported. The time of the fight can't tell: an attacker doesn't lock the holder's base, so the
- * holder may have settled past a fight before the attacker's arrival row was committed.
- */
-export function nodeCompletions(
-    pack: ContentPack,
-    base: Base,
-    march: March,
-    now: Date,
-    otherArrivals: Array<NodeArrival>,
-    allied: Allied
-): Array<Completion> {
-    // Own rows first, so a recall not yet saved anywhere else wins the de-duplication. Only
-    // marches without a result: older ones come from the rows alone (see nodePruneBefore).
-    const ownArrivals = base.marches
-        .filter((candidate) => candidate.nodeId !== null && !candidate.result)
-        .map((candidate) => nodeArrivalOf(base.id, candidate));
-    const state = replayNode(
-        pack,
-        { worldId: march.worldId, nodeId: march.nodeId! },
-        [...ownArrivals, ...otherArrivals],
-        now,
-        allied
-    );
-    const legMs = march.arrivesAt.getTime() - march.startedAt.getTime();
-
-    const reportedAttackIds = march.gather!.reportedAttackIds ?? [];
-    const unreported = state.defences.filter(
-        (defence) =>
-            defence.marchId === march.id && !reportedAttackIds.includes(defence.attackerMarchId)
-    );
-    const attacked: Array<Completion> = unreported.map((defence) => ({
-        at: defence.at,
-        apply: (current) => marchAttacked(current, march, defence),
-    }));
-
-    const visit = state.visits.get(march.id);
-    if (!visit) {
-        const occupant = state.occupant?.marchId === march.id ? state.occupant : null;
-        const returnsAt = addMilliseconds(occupant?.departsAt ?? now, legMs);
-        // A server whose clock is behind replays the node to before the last save, which may have
-        // known a later fight. Losses only add up, so of the two counts the higher is the later.
-        const saved = marchLosses(march);
-        const replayed = occupant?.losses ?? saved;
-        const losses = now >= base.resourcesAt || total(replayed) > total(saved) ? replayed : saved;
-        // Once it has left, its result keeps it from being replayed, so nothing needs noting then.
-        const gathering = withFights(march, unreported, losses);
-
-        return [
-            ...attacked,
-            {
-                at: march.arrivesAt,
-                apply: (current) => replaceMarch(current, { ...gathering, returnsAt }),
-            },
-        ];
-    }
-
-    const left: March = {
-        ...march,
-        result: visit.result,
-        returnsAt: addMilliseconds(visit.departsAt, legMs),
-    };
-    const due: Array<Completion> = [
-        ...attacked,
-        { at: visit.departsAt, apply: (current) => replaceMarch(current, left) },
-    ];
-
-    if (left.returnsAt <= now) {
-        due.push({ at: left.returnsAt, apply: (current) => marchReturns(pack, current, march.id) });
-    }
-
-    return due;
 }

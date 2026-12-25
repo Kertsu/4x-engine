@@ -14,8 +14,6 @@ import {
     type AlliancePoints,
     type EventWindow,
 } from "../event/event.js";
-import type { NodeArrival, NodePoint } from "../gather/node.js";
-import type { March } from "../march/march.js";
 import type { Rally } from "../rally/rally.js";
 import { addSeconds } from "../shared/time.js";
 import { settle, type SettleInputs } from "./settle.js";
@@ -24,8 +22,6 @@ import { settle, type SettleInputs } from "./settle.js";
 export type SettleSources = {
     /** The rallies with these ids, with everyone in them. */
     rallies(ids: Array<string>): Promise<Array<Rally>>;
-    /** Arrivals at the given nodes, each on its world's map, at or before `upTo`. */
-    nodeArrivals(upTo: Date, points: Array<NodePoint>): Promise<Array<NodeArrival>>;
     /** Every alliance stint, past or current, of the given bases. */
     memberships(baseIds: Array<string>): Promise<Array<Membership>>;
     /** The recurring event schedules for the world, so its bases' facts can score in them. */
@@ -37,10 +33,10 @@ export type SettleSources = {
 };
 
 /**
- * Settles a base to `now` with everything its marches need besides the base: arrivals at the nodes
- * they target, and the rallies they are in. No other base is read: what a march or a rally does at
- * a spawn or to another base, and what the base's troops fought at a host, is saved for everybody
- * in it when its arrival is processed (see marchLanded and attackLandedAt).
+ * Settles a base to `now` with everything its marches need besides the base: the rallies they are
+ * in. No other base is read: what a march or a rally does at a spawn, at a node or to another base,
+ * and what the base's troops fought at a host, is saved for everybody in it when its arrival is
+ * processed (see marchLanded, landAtNode and attackLandedAt).
  *
  * `landing` is the attack on the base that lands in this settle, by its arrival's id (see
  * SettleInputs.landing).
@@ -57,24 +53,16 @@ export async function settleWith(
     { landing }: Pick<SettleInputs, "landing"> = {}
 ): Promise<Base> {
     const rallyIds = new Set([
-        ...unresolvedTargets(base, (march) => march.rally?.id ?? null),
+        ...base.marches.flatMap(({ rally, result }) => (rally && !result ? [rally.id] : [])),
         ...base.incoming.flatMap((attack) =>
             !attack.result && "rallyId" in attack ? [attack.rallyId] : []
         ),
     ]);
     const rallies = rallyIds.size > 0 ? await sources.rallies([...rallyIds]) : [];
 
-    const nodeArrivals = await nodeArrivalsFor(sources, base, now);
-
-    // Allies at the nodes, and an attacker that may have become one before landing.
-    const attackerIds = base.incoming
-        .filter(({ marchId }) => marchId === landing)
-        .map(({ attackerBaseId }) => attackerBaseId);
-    const allied = await alliesOf(sources, [
-        base.id,
-        ...attackerIds,
-        ...nodeArrivals.map((arrival) => arrival.baseId),
-    ]);
+    // An attacker may have become an ally before landing.
+    const attack = base.incoming.find(({ marchId }) => marchId === landing);
+    const allied = attack && (await alliesOf(sources, [base.id, attack.attackerBaseId]));
 
     const schedules = await sources.eventSchedules(base.homeWorldId);
     // In this order: a window finalised between the two reads then still counts its frozen totals.
@@ -84,7 +72,6 @@ export async function settleWith(
     return settle(pack, base, now, {
         rallies: new Map(rallies.map((rally) => [rally.id, rally])),
         landing,
-        nodeArrivals,
         allied,
         schedules,
         savedWindows,
@@ -143,57 +130,12 @@ function alliancePointsFor(
     });
 }
 
-/** Who is allied at each of `arrivals`: the history of every base that sent one. */
-export function alliesAt(
-    sources: Pick<SettleSources, "memberships">,
-    arrivals: Array<NodeArrival>
-): Promise<Allied> {
-    return alliesOf(
-        sources,
-        arrivals.map((arrival) => arrival.baseId)
-    );
-}
-
-/**
- * Every arrival up to `now` at the nodes where the base has marches without a result, each on the
- * map its march walks on.
- */
-export function nodeArrivalsFor(
-    sources: Pick<SettleSources, "nodeArrivals">,
-    base: Base,
-    now: Date
-): Promise<Array<NodeArrival>> {
-    const nodes = unresolvedTargets(base, (march) =>
-        march.nodeId === null ? null : { worldId: march.worldId, nodeId: march.nodeId }
-    );
-
-    return nodes.length > 0 ? sources.nodeArrivals(now, nodes) : Promise.resolve([]);
-}
-
 /** Who is allied among `baseIds`, at any moment: their membership history. */
-async function alliesOf(
+export async function alliesOf(
     sources: Pick<SettleSources, "memberships">,
-    baseIds: Array<string>
+    baseIds: ReadonlyArray<string>
 ): Promise<Allied> {
     const uniqueIds = [...new Set(baseIds)];
 
     return alliedBy(uniqueIds.length > 1 ? await sources.memberships(uniqueIds) : []);
-}
-
-/**
- * The distinct targets (rally ids, or nodes on their maps) of the base's marches without a result.
- */
-function unresolvedTargets<Target extends string | object>(
-    base: Base,
-    targetOf: (march: March) => Target | null
-): Array<Target> {
-    const targets = new Map<string, Target>();
-    for (const march of base.marches) {
-        const target = targetOf(march);
-        if (!march.result && target !== null) {
-            targets.set(JSON.stringify(target), target);
-        }
-    }
-
-    return [...targets.values()];
 }

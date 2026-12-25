@@ -29,8 +29,8 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 
-/** One spawn on one map has rows, and a step for each other table. */
-const STEPS = 1 + 6;
+/** A step for each table that requests may be reading. */
+const STEPS = 6;
 
 /** A session that waits for the work lock alone, as cleanup and refunds do. */
 const WAITS_ALONE = "wait_event = 'advisory' and query like '%pg_advisory_xact_lock(%'";
@@ -121,20 +121,20 @@ it("gives way to a slow request, then carries on with the later steps", async ()
 
     const pass = prune(app);
     await expectSessions(database, WAITS_ALONE, 1);
-    // It queues behind the first step, the one for node-1, so its answer means that gave up.
+    // It queues behind the first step, the one for old memberships, so its answer means that gave up.
     expect((await read()).statusCode).toBe(200);
     expect(slow.isRunning()).toBe(true);
     await slow.finish();
 
     const counts = await pass;
     expect(counts.statusCode).toBe(200);
-    expect(counts.json()).toMatchObject({ nodeArrivals: 0, memberships: 1 });
+    expect(counts.json()).toMatchObject({ memberships: 0, scouts: 1 });
     expect(counts.json().skippedSteps).toBeGreaterThanOrEqual(1);
     expect(counts.json().skippedSteps).toBeLessThan(STEPS);
 
     expect((await prune(app)).json()).toMatchObject({
-        nodeArrivals: 1,
-        memberships: 0,
+        memberships: 1,
+        scouts: 0,
         skippedSteps: 0,
     });
 });
@@ -151,8 +151,8 @@ it("finishes a pass that gave way at every step", async () => {
 
     expect(answer.statusCode).toBe(200);
     expect(answer.json()).toMatchObject({
-        nodeArrivals: 0,
         memberships: 0,
+        scouts: 0,
         skippedSteps: STEPS,
     });
 });

@@ -378,7 +378,7 @@ it("cuts an operator's pass short, also when the clock is right before its step 
         });
     // The pass sees these rows only once its step can go on.
     const { pass } = await database.transaction(async (transaction) => {
-        await transaction.execute("lock table node_arrivals in access exclusive mode");
+        await transaction.execute("lock table scouts in access exclusive mode");
         await insertOldRows(transaction, baseId);
         const answer = prune();
         await expectSessions(database, "wait_event_type = 'Lock'", 1);
@@ -393,9 +393,9 @@ it("cuts an operator's pass short, also when the clock is right before its step 
     });
 
     expect((await pass).json()).toMatchObject({ error: "CLOCK_WRONG" });
-    expect(await database.select().from(schema.allianceMemberships)).toHaveLength(1);
+    expect(await database.select().from(schema.prizes)).toHaveLength(1);
     expect((await prune()).statusCode).toBe(200);
-    expect(await database.select().from(schema.allianceMemberships)).toEqual([]);
+    expect(await database.select().from(schema.prizes)).toEqual([]);
 });
 
 it("stays outdated when its clock is right again", async () => {

@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import {
     foundBase,
     MAX_POWER,
-    nodeArrivalOf,
     parseContentPack,
     powerOf,
     recallReinforcement,
@@ -19,6 +18,7 @@ import {
     type MarchResult,
     type Reinforcement,
 } from "../src/index.js";
+import { NodeScene } from "./node-landings.js";
 
 const directory = new URL("../../../content/fixture/", import.meta.url);
 const load = (file: string) => JSON.parse(readFileSync(new URL(file, directory), "utf8"));
@@ -105,10 +105,6 @@ const defence = (lost: number) => ({
 /** The pack with only the guard, worth `value`. */
 const sized = (value: number) =>
     parseContentPack({ ...files, units: [{ ...files.units[0], power: value }] });
-
-/** The arrival rows of each base's first march. */
-const arrivalsOf = (...bases: Array<Base>) =>
-    bases.map((sender) => nodeArrivalOf(sender.id, sender.marches[0]));
 
 /** The power of `count` guards worth `value` each. */
 const powerWith = (value: number, count: number) =>
@@ -277,62 +273,41 @@ describe("a march that holds a node", () => {
             gatherer("second", 6, 5),
             gatherer("third", 30, 10),
         ];
-        const nodeArrivals = arrivalsOf(first, second, third);
-        const powerAt = (sender: Base, seconds: number) =>
-            powerOf(mapped, settle(mapped, sender, at(seconds), { nodeArrivals }));
+        const nodes = new NodeScene(mapped, [first, second, third]);
+        const powerAt = (id: string) => powerOf(mapped, nodes.base(id));
 
-        expect(powerAt(first, 64)).toBe(10);
-        const held = settle(mapped, first, at(66), { nodeArrivals });
+        nodes.runTo(at(64));
+        expect(powerAt("first")).toBe(10);
+        const held = nodes.runTo(at(66)).base("first");
         expect(held.marches[0]).toMatchObject({ result: null, gather: { losses: {} } });
         const lost = held.marches[0].gather!.losses!["unit-a"];
         expect(lost).toBeGreaterThan(0);
         expect(powerOf(mapped, held)).toBe(10 - lost);
-        expect(powerAt(second, 66)).toBe(0);
-        expect(powerAt(first, 71)).toBe(0);
+        expect(powerAt("second")).toBe(0);
+        nodes.runTo(at(71));
+        expect(powerAt("first")).toBe(0);
 
         // It took the node: what that cost is in no result yet.
-        const taken = settle(mapped, third, at(71), { nodeArrivals });
+        const taken = nodes.base("third");
         expect(taken.marches[0].result).toBeNull();
         const taking = taken.marches[0].gather!.losses!["unit-a"];
         expect(taking).toBeGreaterThan(0);
         expect(powerOf(mapped, taken)).toBe(30 - taking);
 
         // The units that come home are those it counted for.
-        const home = settle(mapped, taken, at(10_000), { nodeArrivals });
+        const home = nodes.runTo(at(10_000)).base("third");
         expect(home.marches[0].returned).toBe(true);
         expect(powerOf(mapped, home)).toBe(30 - taking);
     });
 
-    it("keeps a loss it was saved with on a server whose clock is behind", () => {
-        const [holder, raider] = [gatherer("holder", 10, 0), gatherer("raider", 6, 5)];
-        const nodeArrivals = arrivalsOf(holder, raider);
-        const saved = settle(mapped, holder, at(66), { nodeArrivals });
+    it("keeps what it lost through a settle, also by a clock that is behind", () => {
+        const nodes = new NodeScene(mapped, [gatherer("holder", 10, 0), gatherer("raider", 6, 5)]);
+        const saved = nodes.runTo(at(66)).base("holder");
 
-        const behind = settle(mapped, saved, at(64), { nodeArrivals });
-        expect(powerOf(mapped, behind)).toBe(powerOf(mapped, saved));
-        expect(behind.marches).toEqual(saved.marches);
-    });
-
-    it("counts what it lost before a last save that didn't know the march's fights", () => {
-        // The server ahead saved the holder at 70, then the one behind sent the march, which took
-        // the node at 60 and was attacked at 65. At 66 the one behind reports that fight.
-        const [holder, raider] = [gatherer("holder", 10, 0), gatherer("raider", 6, 5)];
-        const nodeArrivals = arrivalsOf(holder, raider);
-        const settled = settle(mapped, { ...holder, resourcesAt: at(70) }, at(66), {
-            nodeArrivals,
-        });
-        expect(settled.reports.map(({ type }) => type)).toEqual(["march.attacked"]);
-
-        const caughtUp = settle(mapped, settled, at(71), { nodeArrivals });
-        expect(powerOf(mapped, caughtUp)).toBeLessThan(10);
-        expect(powerOf(mapped, settled)).toBe(powerOf(mapped, caughtUp));
-    });
-
-    it("stays as it is without a fight, so its row isn't written again", () => {
-        const holder = gatherer("holder", 10, 0);
-        const nodeArrivals = arrivalsOf(holder);
-        const saved = settle(mapped, holder, at(61), { nodeArrivals });
-        expect(saved.marches[0].gather).toEqual(holder.marches[0].gather);
-        expect(settle(mapped, saved, at(62), { nodeArrivals }).marches).toEqual(saved.marches);
+        for (const seconds of [64, 67]) {
+            const settled = settle(mapped, saved, at(seconds));
+            expect(powerOf(mapped, settled)).toBe(powerOf(mapped, saved));
+            expect(settled.marches).toEqual(saved.marches);
+        }
     });
 });

@@ -414,7 +414,7 @@ describe("the map", () => {
 
     it("depletes a spawn on a win and brings it back exactly after respawnSeconds", () => {
         const { state } = landAtSpawn(pack, "spawn-1", null, hunters(5), at(60));
-        expect(state).toEqual({ asOf: at(60), backAt: at(360) });
+        expect(state).toEqual({ asOf: at(60), backAt: at(360), left: null, holder: null });
         expect(isThere(state, at(359))).toBe(false);
         expect(isThere(state, at(360))).toBe(true);
 
@@ -422,14 +422,14 @@ describe("the map", () => {
         expect(tooSoon.state).toBeNull();
         expect(tooSoon.results.get("c1")).toEqual({ outcome: "no-target" });
         const again = landAtSpawn(pack, "spawn-1", state, hunters(5), at(360));
-        expect(again.state).toEqual({ asOf: at(360), backAt: at(660) });
+        expect(again.state).toMatchObject({ asOf: at(360), backAt: at(660) });
         expect(foughtResult(again.results.get("c1")!).winner).toBe("attacker");
     });
 
     it("does not deplete on a loss, and says that something happened there", () => {
         const { results, state } = landAtSpawn(pack, "spawn-3", null, hunters(1), at(60));
         expect(foughtResult(results.get("c1")!).winner).toBe("defender");
-        expect(state).toEqual({ asOf: at(60), backAt: null });
+        expect(state).toEqual({ asOf: at(60), backAt: null, left: null, holder: null });
     });
 
     it("finds nothing at a spawn that the pack doesn't have any more", () => {

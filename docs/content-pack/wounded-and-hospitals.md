@@ -11,7 +11,7 @@ Every fight counts, and the hospital is the base's own, read when the wounded re
 - A [reinforcement](reinforcements.md)'s losses at its host come home with it and are admitted by the sender's hospital at `returnsAt`, even when it was wiped out.
 - A [rally](rallies.md) has separate losses and return times per owner. Each owner uses their own hospital capacity and wounded rate on return.
 
-A node fight's losses are the march's `result` from replaying the node's rows, so its wounded are the same whichever base is read first. The `march.<outcome>` and `base.attacked` reports carry `wounded` (`{ unitId: count }`) when any unit was admitted; it's left out otherwise.
+A march that fell or lost units on a [node](gathering.md) brings its losses home in its `result`, and its wounded are admitted then. The `march.<outcome>` and `base.attacked` reports carry `wounded` (`{ unitId: count }`) when any unit was admitted; it's left out otherwise.
 
 ## Healing
 

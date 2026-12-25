@@ -18,7 +18,6 @@ import {
 } from "../event/event.js";
 import type { Fact, FactKind } from "../fact/fact.js";
 import { recordBaseFact } from "../fact/record-fact.js";
-import type { NodeArrival } from "../gather/node.js";
 import { activePerks } from "../item/perk.js";
 import type { March } from "../march/march.js";
 import { dueQuestResets } from "../quest/quest-delivery.js";
@@ -32,7 +31,7 @@ import {
 import { compareDates } from "../shared/time.js";
 import { attackLands } from "./attack-landing.js";
 import type { Completion } from "./completion.js";
-import { marchReturns, nodeCompletions } from "./march-completions.js";
+import { marchReturns } from "./march-completions.js";
 import { reinforcementDefences, reinforcementReturns } from "./reinforcement-returns.js";
 
 /** What a settle needs from outside the base; see settle. */
@@ -44,9 +43,7 @@ export type SettleInputs = {
      * once, when that is processed, so a settle leaves every other one alone, however late it is.
      */
     landing?: string;
-    /** Every arrival, up to `now`, at the nodes this base's marches gather from. */
-    nodeArrivals?: Array<NodeArrival>;
-    /** Who is on the same side, at nodes and for attacks landing; see alliedBy. */
+    /** Who is on the same side, for the attack that lands; see alliedBy. */
     allied?: Allied;
     /** Recurring event schedules; their windows that can take facts up to `now` are added. */
     schedules?: Array<EventSchedule>;
@@ -61,13 +58,10 @@ export type SettleInputs = {
  * at the rates in force between them, so a finished build changes rates from its endsAt onward.
  *
  * A march to a spawn or another base, alone or in a rally, gets its result when its arrival is
- * processed (see marchLanded), and so do the base's troops at a host that was attacked (see
- * attackLandedAt). Until then such a march stays unresolved; one whose return is due must have a
- * result. `rallies` say which of them turned back instead.
- *
- * `nodeArrivals` are every arrival, up to `now`, at the nodes this base's marches gather from.
- * Without them, marches that have reached a node are left as they are, so re-settling a base
- * that was settled with them never undoes their progress.
+ * processed (see marchLanded), one to a node then or when it leaves the node (see landAtNode), and
+ * so do the base's troops at a host that was attacked (see attackLandedAt). Until then such a march
+ * stays unresolved; one whose return is due must have a result. `rallies` say which of them turned
+ * back instead.
  *
  * `schedules` are the recurring event schedules: the base gains their windows that end after
  * its last settle and start by `now`, so facts landing in them score. A window in `savedWindows`
@@ -233,14 +227,13 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
     return due;
 }
 
-/** Marches that turn back with their rally, reach or leave their node, or come home by `now`. */
+/** Marches that turn back with their rally, or come home by `now`. */
 function marchCompletions(
     pack: ContentPack,
     base: Base,
     now: Date,
-    inputs: SettleInputs
+    { rallies }: SettleInputs
 ): Array<Completion> {
-    const { rallies, nodeArrivals, allied = sameBase } = inputs;
     const due: Array<Completion> = [];
 
     for (const march of base.marches) {
@@ -250,13 +243,6 @@ function marchCompletions(
             }
             continue;
         }
-        if (march.nodeId !== null && !march.result && march.arrivesAt <= now) {
-            if (nodeArrivals) {
-                due.push(...nodeCompletions(pack, base, march, now, nodeArrivals, allied));
-            }
-            continue;
-        }
-
         if (!march.returned && march.returnsAt <= now) {
             due.push({
                 at: march.returnsAt,

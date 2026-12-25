@@ -54,7 +54,6 @@ let rallies: Map<string, Rally>;
 let stints: Array<Membership>;
 const sources: SettleSources = {
     rallies: async (ids) => ids.flatMap((id) => rallies.get(id) ?? []),
-    nodeArrivals: async () => [],
     memberships: async (baseIds) => stints.filter(({ baseId }) => baseIds.includes(baseId)),
     eventSchedules: async () => [],
     alliancePoints: async () => [],

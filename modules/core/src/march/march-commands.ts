@@ -1,4 +1,3 @@
-import { sameBase, type Allied } from "../alliance/alliance.js";
 import type { SoloBaseAttack } from "../attack/incoming-attack.js";
 import { replaceMarch, type Base } from "../base/base.js";
 import { baseEffectPercent } from "../base/effects.js";
@@ -9,7 +8,7 @@ import { requireValidArmy } from "../combat/army.js";
 import { CombatErrors } from "../combat/combat-errors.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
-import { GatherErrors, type NodeArrival } from "../gather/node.js";
+import { GatherErrors } from "../gather/node.js";
 import { requireSameMap } from "../map/same-map.js";
 import { levelOf } from "../map/spawn.js";
 import { baseCentre, travelSeconds, type Tile } from "../map/tile.js";
@@ -18,6 +17,7 @@ import { settle } from "../settle/settle.js";
 import { total } from "../shared/amounts.js";
 import { CommonErrors } from "../shared/domain-error.js";
 import { addMilliseconds, MS_PER_SECOND } from "../shared/time.js";
+import type { MarchResult } from "./march-result.js";
 import {
     isGathering,
     KEPT_RETURNED_MARCHES,
@@ -27,6 +27,7 @@ import {
     type MarchDestination,
     type RecallMode,
 } from "./march.js";
+import { marchLeavesNode } from "./node-arrival.js";
 
 /** A march's way back takes as long as its way out. */
 const LEGS_PER_ROUND_TRIP = 2;
@@ -160,8 +161,7 @@ export function attackOf(pack: ContentPack, attacker: Base, march: March): SoloB
 /**
  * Sends units from a base to gather at a resource node, like startMarch. The march carries the
  * base's `load` percent and its `gatherSpeed` percent for the node's resource at `now` with it
- * (see baseEffectPercent), so levels that finish later don't change them. The caller records
- * `nodeArrivalOf` for it.
+ * (see baseEffectPercent), so levels that finish later don't change them.
  *
  * Throws `UNKNOWN_NODE` for a node the map doesn't have, and what launch throws.
  */
@@ -188,7 +188,6 @@ export function startGather(
         gather: {
             loadPercent: baseEffectPercent(pack, settled, "load"),
             speedPercent: baseEffectPercent(pack, settled, "gatherSpeed", node.resource),
-            recalledAt: null,
         },
         target: { x: node.x, y: node.y },
     };
@@ -301,10 +300,9 @@ function keptMarches(marches: Array<March>): Array<March> {
  * - `instant`: the march is home now, outbound or already returning. An outbound march becomes
  *   `recalled` as with `walk`; a returning one keeps its result. The hook for a future teleport.
  *
- * A march gathering at a node leaves it now with what it has gathered and walks home one leg
- * (`instant`: is home now); `nodeArrivals` must hold every arrival at its node up to now, and the
- * caller records `recalledAt` on its arrival row. The caller must forget the march's spawn or node
- * arrival when the result becomes `recalled`.
+ * A march gathering at a node leaves it now with `gathered`, what leaveNode gives it, and walks home
+ * one leg (`instant`: is home now); the caller saves the node. The caller must take the march's
+ * arrival off the scheduled list, or that of the end of its gathering.
  *
  * Throws `NOT_FOUND` for an unknown march, and `MARCH_NOT_RECALLABLE` for one already home, or
  * for `walk` once the march has arrived (except while it gathers).
@@ -315,8 +313,7 @@ export function recallMarch(
     marchId: string,
     now: Date,
     mode: RecallMode,
-    nodeArrivals: Array<NodeArrival> = [],
-    allied: Allied = sameBase
+    gathered: MarchResult | null = null
 ): Base {
     const settled = settle(pack, base, now);
     const march = settled.marches.find((candidate) => candidate.id === marchId);
@@ -329,11 +326,10 @@ export function recallMarch(
     }
 
     if (isGathering(march, now)) {
-        const recalledOnNode = replaceMarch(settled, {
-            ...march,
-            gather: { ...march.gather!, recalledAt: now },
-        });
-        const leftNode = settle(pack, recalledOnNode, now, { nodeArrivals, allied });
+        if (!gathered) {
+            throw new Error(`march ${march.id} is called back without what it gathered`);
+        }
+        const leftNode = marchLeavesNode(settled, march, gathered, now);
 
         return mode === "walk" ? leftNode : recallMarch(pack, leftNode, marchId, now, "instant");
     }
