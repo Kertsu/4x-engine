@@ -12,7 +12,7 @@ import {
     type ContentPack,
     type ListedArrival,
     type Repositories,
-    type UnitOfWork,
+    type NotingUnitOfWork,
 } from "@4x-engine/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -155,7 +155,8 @@ function memoryList(
         async recordFailure(id, seen, { counted, timedOut, retryAt, ...note }) {
             const row = rows.get(id);
             const last = row?.failure;
-            if (!row || locked.has(id) || last?.failedAt.getTime() !== seen.failedAt?.getTime()) {
+            const passedOver = locked.has(id) && !held.has(id);
+            if (!row || passedOver || last?.failedAt.getTime() !== seen.failedAt?.getTime()) {
                 return false;
             }
             const failure = {
@@ -169,26 +170,34 @@ function memoryList(
         },
     });
 
-    return partOf<UnitOfWork>({
-        async run<T>(work: (repositories: Repositories) => Promise<T>): Promise<T> {
-            const held = new Set<string>();
-            try {
-                return await work(
-                    partOf<Repositories>({
-                        arrivals: arrivalsOf(held),
-                        bases: {
-                            lockByIds: async () => {},
-                            lockAttacksOn: async () => {},
-                            lockReinforcementsOf: async () => {},
-                        },
-                        events: { limitSnapshotWait: () => {} },
-                        rallies: {},
-                    })
-                );
-            } finally {
-                held.forEach((id) => locked.delete(id));
+    const runNoting: NotingUnitOfWork["runNoting"] = async (work, note) => {
+        const held = new Set<string>();
+        const repositories = partOf<Repositories>({
+            arrivals: arrivalsOf(held),
+            bases: {
+                lockByIds: async () => {},
+                lockAttacksOn: async () => {},
+                lockReinforcementsOf: async () => {},
+            },
+            events: { limitSnapshotWait: () => {} },
+            rallies: {},
+        });
+        let keeps = false;
+        try {
+            return await work(repositories, async () => void (keeps = true));
+        } catch (error) {
+            if (!keeps) {
+                throw error;
             }
-        },
+            return await note(error, repositories);
+        } finally {
+            held.forEach((id) => locked.delete(id));
+        }
+    };
+
+    return partOf<NotingUnitOfWork>({
+        run: (work) => runNoting(work, (error) => Promise.reject(error)),
+        runNoting,
     });
 }
 

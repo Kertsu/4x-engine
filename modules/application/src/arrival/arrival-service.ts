@@ -23,6 +23,7 @@ import {
     type ContentPack,
     type Involvement,
     type ListedArrival,
+    type NotingUnitOfWork,
     type ScheduledArrival,
     type UnitOfWork,
 } from "@4x-engine/core";
@@ -315,7 +316,7 @@ export class ArrivalService {
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         /** The worker's: the prompt lane, which no long background work holds up (see app.ts). */
-        private readonly unitOfWork: UnitOfWork,
+        private readonly unitOfWork: NotingUnitOfWork,
         /** Where the kinds publish their domain events: the server's, with its listeners. */
         private readonly domainEvents: DomainEventBus,
         kinds: ReadonlyArray<ArrivalKind>,
@@ -627,7 +628,14 @@ export class ArrivalService {
         const trace: Trace = { ...newTrace(null), ending: true };
         const outcome = await this.domainEvents
             .run(this.unitOfWork, (repositories, domainEvents) =>
-                this.process(id, { ...repositories, domainEvents }, { type: "cancel" }, trace)
+                // Its failure is told to the operator, not noted: it needs no locks after it.
+                this.process(
+                    id,
+                    { ...repositories, domainEvents },
+                    { type: "cancel" },
+                    trace,
+                    async () => {}
+                )
             )
             .catch((error: unknown): Outcome => {
                 // Its kind read a base that has an earlier arrival to process first.
@@ -758,6 +766,11 @@ export class ArrivalService {
     /**
      * Processes one arrival in a unit of work of its own. A failure of its kind is saved with it,
      * and a database problem that passes by itself comes back as `temporary`.
+     *
+     * The failure is noted in the same transaction, which undoes the try and still holds its locks,
+     * so nobody begins the next try before: not one of many requests that wait for its bases, nor
+     * does the note need a second connection while they hold them all. Only when that transaction
+     * is gone, or the try failed before it held the arrival's row, it is noted in one of its own.
      */
     private async tryToProcess(
         arrival: ListedArrival,
@@ -765,52 +778,79 @@ export class ArrivalService {
         trace: Trace
     ): Promise<Outcome> {
         try {
-            return await this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) => {
-                trace.started = true;
-                trace.next.length = 0;
-                return this.process(
-                    arrival.id,
-                    { ...repositories, domainEvents },
-                    purpose,
-                    trace
-                ).catch((error: unknown) => {
-                    // It starts again from the beginning, unless it is refused by then.
-                    trace.started = !(error instanceof RetryWork);
-                    throw error;
-                });
-            });
+            return await this.domainEvents.runNoting<Outcome>(
+                this.unitOfWork,
+                (repositories, domainEvents, keepLocks) => {
+                    trace.started = true;
+                    trace.next.length = 0;
+                    return this.process(
+                        arrival.id,
+                        { ...repositories, domainEvents },
+                        purpose,
+                        trace,
+                        keepLocks
+                    ).catch((error: unknown) => {
+                        // It starts again from the beginning, unless it is refused by then.
+                        trace.started = !(error instanceof RetryWork);
+                        throw error;
+                    });
+                },
+                async (error, repositories) => {
+                    if (!this.isItsFailure(error)) {
+                        throw error;
+                    }
+                    try {
+                        const failure = await this.failed(arrival, error, trace, (note) =>
+                            note(repositories)
+                        );
+                        return { type: "failed", failure };
+                    } catch {
+                        // It couldn't be noted here, so it is below, in a transaction of its own.
+                        throw error;
+                    }
+                }
+            );
         } catch (error) {
             if (error instanceof CatchUpNeeded) {
                 // Its kind read a base that has an earlier arrival to process first.
                 return { type: "waiting", blocker: error.first };
             }
-            // Before the work started, or with the database out of reach, it is no arrival's
-            // fault: the pass ends, and the next one tries again.
+            if (trace.started && this.isItsFailure(error)) {
+                const failure = await this.failed(arrival, error, trace, (note) =>
+                    this.unitOfWork.run(note)
+                );
+                return { type: "failed", failure };
+            }
+            // A request catching up waited as long as for any lock: it gets SERVER_BUSY.
             if (
                 error instanceof ServerBusy &&
-                (!trace.started || !ARRIVAL_LIMITS.has(error.reason))
+                error.reason === "lock_limit" &&
+                trace.started &&
+                this.settings.lockWaitMs !== undefined
             ) {
-                throw error;
-            }
-            if (error instanceof ServerBusy && error.reason === "lock_limit") {
-                // A request catching up waited as long as for any lock: it gets SERVER_BUSY.
-                if (this.settings.lockWaitMs === undefined) {
-                    throw error;
-                }
                 return { type: "busy" };
             }
             // A deadlock, a serialisation failure, a commit whose connection was lost: no try.
             if (!(error instanceof ServerBusy) && this.settings.isTemporary?.(error)) {
                 return { type: "temporary", error };
             }
-            // Refused: the server stopped working, maybe only for a while.
-            if (!trace.started) {
-                throw error;
-            }
-
-            // A kind that throws, or a time limit its work ran past: noted, and tried again later.
-            return { type: "failed", failure: await this.failed(arrival, error, trace) };
+            // Before the work started, or with the database out of reach, it is no arrival's
+            // fault: the pass ends, and the next one tries again. Or it was refused: the server
+            // stopped working, maybe only for a while.
+            throw error;
         }
+    }
+
+    /**
+     * Whether what a try threw once its work had started is noted as the arrival's failure: a kind
+     * that throws, or a time limit its work ran past, but no lock that wasn't free, no database
+     * problem that passes by itself, and no earlier arrival to process first.
+     */
+    private isItsFailure(error: unknown): boolean {
+        if (error instanceof ServerBusy) {
+            return ARRIVAL_LIMITS.has(error.reason) && error.reason !== "lock_limit";
+        }
+        return !(error instanceof CatchUpNeeded) && !this.settings.isTemporary?.(error);
     }
 
     /**
@@ -818,14 +858,16 @@ export class ArrivalService {
      * under its own lock, and processes it if nothing earlier waits: settles its bases to its
      * time, lets its kind apply it (or end it: right after the try that decided so, or by an
      * operator's hand), saves them and takes it off the list, and puts the next ones of its bases
-     * and point in `trace.next`. Throws RetryWork when the bases it involves, or where, changed
-     * meanwhile.
+     * and point in `trace.next`. Calls `keepLocks` once it holds the arrival's row, the last of
+     * its locks before it changes anything. Throws RetryWork when the bases it involves, or where,
+     * changed meanwhile.
      */
     private async process(
         id: string,
         repositories: ActionRepositories,
         purpose: Purpose,
-        trace: Trace
+        trace: Trace,
+        keepLocks: () => Promise<void>
     ): Promise<Outcome> {
         const { arrivals, bases, events } = repositories;
         const { lockWaitMs } = this.settings;
@@ -868,6 +910,7 @@ export class ArrivalService {
             return { type: "gone" };
         }
         trace.failure = arrival.failure;
+        await keepLocks();
         const baseIdsNow = await involvedBaseIds(kind, arrival, repositories);
         if (
             !samePlace(arrival, read) ||
@@ -1018,7 +1061,7 @@ export class ArrivalService {
     }
 
     /**
-     * Saves a failure with the arrival, in a transaction of its own, and says when it is tried
+     * Saves a failure with the arrival, in the transaction of `run`, and says when it is tried
      * again: after 1 second, then 2, 4 and so on, at most LONGEST_RETRY_MS.
      *
      * A time limit never counts as a try, nor as a failure of its kind: it is tried again, after as
@@ -1034,7 +1077,8 @@ export class ArrivalService {
     private async failed(
         arrival: ListedArrival,
         error: unknown,
-        trace: Trace
+        trace: Trace,
+        run: UnitOfWork["run"]
     ): Promise<ArrivalFailure> {
         const timedOut = error instanceof ServerBusy;
         const failedAt = this.clock.now();
@@ -1046,13 +1090,14 @@ export class ArrivalService {
         const failingForMs = failedAt.getTime() - firstFailedAt.getTime();
         const lastError = `${ending ? "ending: " : ""}${describe(error)}`;
 
-        return this.unitOfWork.run(async ({ arrivals }) => {
+        return run(async ({ arrivals }) => {
             // The others, and itself once, whoever noted its failures so far.
             const failing = (await arrivals.countFailing(arrival.kind, arrival.id)) + 1;
             if (failing >= PAUSE_AT_FAILING) {
                 await arrivals.holdPause(arrival.kind, addMilliseconds(failedAt, PAUSE_HOLD_MS));
             }
-            // Locked before the arrival's row: a wake-up of its kind comes before or after this.
+            // A wake-up of its kind comes before or after this. Whoever holds the pause waits for
+            // no arrival's row, so a try that holds its own may wait for the pause.
             const pausedUntil = await arrivals.lockPause(arrival.kind);
             const paused = pausedUntil !== null && pausedUntil > failedAt;
             if (paused) {

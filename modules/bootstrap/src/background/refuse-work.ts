@@ -1,4 +1,4 @@
-import type { UnitOfWork, Work } from "@4x-engine/core";
+import type { NotingUnitOfWork } from "@4x-engine/core";
 
 /**
  * `unitOfWork`, but each unit first asks `refusal`, once it has its connection, and throws the
@@ -10,24 +10,25 @@ import type { UnitOfWork, Work } from "@4x-engine/core";
  * unit waits in, not what the lane runs, or the wait counts as before the unit was asked for.
  */
 export function refuseWork(
-    unitOfWork: UnitOfWork,
+    unitOfWork: NotingUnitOfWork,
     refusal: () => Error | undefined,
     pauseSignal?: () => AbortSignal
-): UnitOfWork {
-    const unlessRefused = <T>(work: Work<T>): Work<T> => {
+): NotingUnitOfWork {
+    const unlessRefused = <Args extends Array<unknown>, T>(work: (...args: Args) => Promise<T>) => {
         const paused = pauseSignal?.();
-        return async (repositories) => {
+        return async (...args: Args): Promise<T> => {
             const error = refusal() ?? (paused?.aborted ? paused.reason : undefined);
             if (error) {
                 throw error;
             }
 
-            return work(repositories);
+            return work(...args);
         };
     };
 
     return {
         run: (work) => unitOfWork.run(unlessRefused(work)),
+        runNoting: (work, note) => unitOfWork.runNoting(unlessRefused(work), note),
         runWithoutWorkLock: (work) => unitOfWork.runWithoutWorkLock(unlessRefused(work)),
         runLong: (work) => unitOfWork.runLong(unlessRefused(work)),
         runAlone: (work) => unitOfWork.runAlone(unlessRefused(work)),

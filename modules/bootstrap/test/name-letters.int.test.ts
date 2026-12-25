@@ -8,7 +8,7 @@ import {
     type BaseView,
     type Services,
 } from "@4x-engine/application";
-import { foundBase, type Base, type UnitOfWork } from "@4x-engine/core";
+import { foundBase, type Base, type NotingUnitOfWork } from "@4x-engine/core";
 import {
     connect,
     openFirstWorld,
@@ -98,7 +98,7 @@ function serve(
     connection = 0
 ): FastifyInstance {
     const transactions = new PgUnitOfWork(databases[connection].db);
-    const unitOfWork: UnitOfWork = {
+    const unitOfWork: NotingUnitOfWork = {
         run: (work) =>
             transactions.run((repositories) => {
                 transactionCount += 1;
@@ -109,6 +109,7 @@ function serve(
                 };
                 return work(repositories);
             }),
+        runNoting: (work, note) => transactions.runNoting(work, note),
         runWithoutWorkLock: (work) => transactions.runWithoutWorkLock(work),
         runLong: (work) => transactions.runLong(work),
         runAlone: (work) => transactions.runAlone(work),

@@ -17,7 +17,7 @@ import {
     type Clock,
     type MapPoint,
     type Repositories,
-    type UnitOfWork,
+    type NotingUnitOfWork,
 } from "@4x-engine/core";
 import {
     openFirstWorld,
@@ -100,7 +100,7 @@ function startWorker(
     });
     // Counts the searches of the whole list.
     let dueCalls = 0;
-    const counting: UnitOfWork = {
+    const counting: NotingUnitOfWork = {
         run: (work) =>
             unitOfWork.run((repositories) => {
                 const arrivals = new Proxy(repositories.arrivals, {
@@ -113,6 +113,7 @@ function startWorker(
                 });
                 return work({ ...repositories, arrivals });
             }),
+        runNoting: (work, note) => unitOfWork.runNoting(work, note),
         runWithoutWorkLock: (work) => unitOfWork.runWithoutWorkLock(work),
         runLong: (work) => unitOfWork.runLong(work),
         runAlone: (work) => unitOfWork.runAlone(work),

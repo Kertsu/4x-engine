@@ -110,3 +110,28 @@ export type UnitOfWork = {
      */
     tryAlone<T>(work: Work<T>): Promise<T | null>;
 };
+
+/** Work that may keep its locks when it fails; see NotingUnitOfWork. */
+export type NotedWork<T> = (
+    repositories: Repositories,
+    keepLocks: () => Promise<void>
+) => Promise<T>;
+
+/** What to save of work that failed with `error`, in place of what it did. */
+export type FailureNote<T> = (error: unknown, repositories: Repositories) => Promise<T>;
+
+/** A unit of work that can also save that its work failed, before anyone else gets its locks. */
+export type NotingUnitOfWork = UnitOfWork & {
+    /**
+     * Like run, for work whose failure has to be saved before anyone else can begin the same work.
+     * The work calls `keepLocks` once, when it holds its locks and has changed nothing yet. When it
+     * fails after that, all it did since is undone, and `note` runs in the same transaction, which
+     * still holds those locks: what it writes is committed, and what it returns is the result. It
+     * gets the error as run would throw it, so a time limit as `SERVER_BUSY`. When it throws,
+     * nothing is saved, and that is thrown.
+     *
+     * Work that fails before `keepLocks`, or whose transaction is gone (its connection was lost, or
+     * a limit on the transaction itself ended it), throws as in run, without a note.
+     */
+    runNoting<T>(work: NotedWork<T>, note: FailureNote<T>): Promise<T>;
+};

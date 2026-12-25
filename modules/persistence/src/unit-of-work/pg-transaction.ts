@@ -78,6 +78,10 @@ export async function inTransaction<T>(
         return result;
     } catch (error) {
         usable = await rollBack(executor);
+        // Told already, to the note of work that failed (see NotingUnitOfWork).
+        if (error instanceof ServerBusy) {
+            throw error;
+        }
 
         const reason = busyReason(error, { disconnection, committing, silent });
         throw reason ? new ServerBusy(reason, error) : error;
@@ -85,6 +89,35 @@ export async function inTransaction<T>(
         clearTimeout(silence);
         client.off("error", onDisconnect);
         client.release(!usable);
+    }
+}
+
+/**
+ * A point in the running transaction to go back to: what came before it stays, with its locks, and
+ * what came after it is undone, also when a failed query stopped the transaction.
+ */
+export class Savepoint {
+    private isSet = false;
+
+    constructor(private readonly executor: Executor) {}
+
+    async set(): Promise<void> {
+        await this.executor.execute(sql`savepoint work`);
+        this.isSet = true;
+    }
+
+    /** Returns false when it was never set, or the transaction is gone. */
+    async goBack(): Promise<boolean> {
+        if (!this.isSet) {
+            return false;
+        }
+        try {
+            await this.executor.execute(sql`rollback to savepoint work`);
+
+            return true;
+        } catch {
+            return false;
+        }
     }
 }
 
