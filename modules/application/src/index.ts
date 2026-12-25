@@ -3,6 +3,7 @@ import {
     enabledNotificationTriggers,
     MS_PER_DAY,
     type Authenticator,
+    type UnitOfWork,
 } from "@4x-engine/core";
 
 import { AccountAdminService } from "./account/account-admin-service.js";
@@ -217,6 +218,7 @@ export function createServices({
     clock,
     random,
     unitOfWork: anyWork,
+    heavyReads: anyHeavyReads = anyWork,
     domainEvents,
     auth,
     eventHistoryMs = DEFAULT_EVENT_HISTORY_MS,
@@ -240,11 +242,12 @@ export function createServices({
         kinds,
         { isTemporary }
     );
-    const caughtUpWork = catchingUp(anyWork, { clock, kinds, arrivals });
-    const actions = new PlayerActions(pack, clock, caughtUpWork, domainEvents);
+    const caughtUp = (work: UnitOfWork) => catchingUp(work, { clock, kinds, arrivals });
+    const actions = new PlayerActions(pack, clock, caughtUp(anyWork), domainEvents);
     const unitOfWork = actions.otherWork;
+    const heavyReads = actions.notInAnAction(caughtUp(anyHeavyReads));
     const commands = new BaseCommandRunner(pack, clock, actions);
-    const events = new EventService(pack, clock, unitOfWork, actions, eventHistoryMs);
+    const events = new EventService(pack, clock, unitOfWork, heavyReads, actions, eventHistoryMs);
     const accessTokens = new AccessTokens(auth.secret);
     const sessions = new SessionService(clock, unitOfWork, domainEvents, accessTokens, auth);
     const accountDeletions = new AccountDeletionService(
@@ -316,10 +319,10 @@ export function createServices({
         scouts: new ScoutService(pack, clock, unitOfWork, commands),
         reports: new ReportService(pack, clock, unitOfWork, actions),
         gameTime: new GameTimeService(pack, clock),
-        map: new MapService(pack, clock, unitOfWork),
+        map: new MapService(pack, clock, unitOfWork, heavyReads),
         alliances: new AllianceService(pack, clock, unitOfWork, actions),
         allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork, actions),
-        allianceBrowser: new AllianceBrowserService(pack, unitOfWork),
+        allianceBrowser: new AllianceBrowserService(pack, heavyReads),
         allianceBuildHelp: new AllianceBuildHelpService(pack, clock, unitOfWork, actions),
         allianceInvites: new AllianceInviteService(pack, clock, unitOfWork, actions),
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork, actions),
@@ -338,10 +341,10 @@ export function createServices({
             : null,
         events,
         freezer,
-        powerLeaderboard: new PowerLeaderboardService(pack, unitOfWork),
+        powerLeaderboard: new PowerLeaderboardService(pack, heavyReads),
         prizes: new PrizeService(pack, clock, unitOfWork, actions),
         quests: new QuestService(pack, clock, unitOfWork, actions),
-        worlds: new WorldService(pack, clock, unitOfWork, events, freezer),
+        worlds: new WorldService(pack, clock, unitOfWork, heavyReads, events, freezer),
         store: new StoreService(pack, clock, unitOfWork, commands),
         drops: new DropService(pack, unitOfWork),
         vip: new VipService(pack, clock, unitOfWork, commands),

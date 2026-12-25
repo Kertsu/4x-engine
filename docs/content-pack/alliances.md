@@ -126,4 +126,6 @@ The alliances with the most power come first. Among equals, those with room come
 
 A page has 20 alliances and a cursor to the next one, which belongs to its search. The cursor is a place in the order, not an alliance, so it works on when that alliance disbands or its power changes. An alliance that gains or loses power or members between two pages can show up twice or not at all.
 
+Every page works out the power of every alliance in the world, or of every one the search finds, so it is a [heavy read](power.md#what-a-page-costs): only a few run at once on a server, and the others wait for their turn, at most 5 seconds by default, before they get `503 SERVER_BUSY`. A search that finds few alliances is fast by itself, but waits in the same line.
+
 A server of the version before power knows neither the number nor the order. Its cursor holds no power, so the pages after it keep to the order without power up to the last one: a list that began on such a server shows every alliance once, whichever servers answer. It takes a cursor of a new server too, and goes on from that alliance in its own order, so a list that began by power and meets such a server on the way can miss alliances, or show some twice, until it is read again from the start.

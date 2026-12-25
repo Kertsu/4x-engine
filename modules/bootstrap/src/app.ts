@@ -38,6 +38,7 @@ import {
     activatePack,
     connect,
     DEFAULT_DATABASE_LIMITS,
+    DEFAULT_POOL_SIZE,
     openActivePackCheck,
     openFirstWorld,
     isTemporaryDatabaseError,
@@ -51,13 +52,14 @@ import type { FastifyInstance } from "fastify";
 
 import { arrivalLog } from "./arrival/arrival-log.js";
 import { startLoop, type LoopPass } from "./background/background-loop.js";
-import { oneAtATime } from "./background/one-at-a-time.js";
+import { oneAtATime, takingTurns } from "./background/one-at-a-time.js";
 import { refuseWork } from "./background/refuse-work.js";
 import { WorkPause } from "./background/work-pause.js";
 import { systemClock } from "./clock/system-clock.js";
 import type { AnalyticsConfig, AppConfig } from "./config/app-config.js";
 import { loadPack } from "./content/content-pack-loader.js";
 import { freezeLog } from "./event/freeze-log.js";
+import { HeavyReadLine, heavyReadPlaces } from "./heavy-read/heavy-read-line.js";
 import { FakeIdentityProvider } from "./identity/fake-identity-provider.js";
 import { GuestIdentityProvider } from "./identity/guest-identity-provider.js";
 import { idTokenIdentityProvider, type KeysFetchFailed } from "./identity/id-token-providers.js";
@@ -72,6 +74,7 @@ import { AppStoreReceiptProvider } from "./receipt/app-store-receipt-provider.js
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
 import { GooglePlayReceiptProvider } from "./receipt/google-play-receipt-provider.js";
 import { refundLog } from "./receipt/refund-log.js";
+import { Slots } from "./shared/slots.js";
 import { drainConnections } from "./shutdown/connection-drain.js";
 
 export { systemClock } from "./clock/system-clock.js";
@@ -135,8 +138,9 @@ function budgetOf(
  *
  * Background work holds at most two connections of the pool at a time, one in each of two lanes: the
  * prompt lane, for the short steps that have to be on time (arrivals, and the claims and saves of
- * push notifications), and one for every other loop. The rest is left for requests; the check of the
- * active pack has one of its own.
+ * push notifications), and one for every other loop. The rest is left for requests, of which those
+ * for heavy reads hold only a few (see heavyReadPlaces); the check of the active pack has one of its
+ * own.
  *
  * Throws for a key of a store or of FCM that can't be used, before it reaches for the database.
  * Throws `MIGRATION_SKIPPED` when the database missed a migration, the codes of `loadPack` for a
@@ -199,8 +203,9 @@ export async function createApp(
         ? { clock, maxDifferenceMs: config.maxClockDifferenceMs }
         : undefined;
     let app: FastifyInstance | undefined;
+    const poolSize = config.databasePoolSize ?? DEFAULT_POOL_SIZE;
     const { db, close } = connect(config.databaseUrl, {
-        poolSize: config.databasePoolSize,
+        poolSize,
         connectionMs: limits.connectionMs,
         // Only the message: the error also carries the whole client.
         onIdleConnectionLost: ({ message }) =>
@@ -256,6 +261,15 @@ export async function createApp(
     const anyWork = new PgUnitOfWork(db, limits, analytics, pack.content);
     const refusing = (unit: UnitOfWork) => refuseWork(unit, refusal, work.pauseSignal);
     const unitOfWork = refusing(anyWork);
+    // The slot of the background's lane (below), which every loop outside the prompt lane shares.
+    const laneSlot = new Slots(1);
+    // Heavy reads wait in one line for a few places, so they leave connections for other requests.
+    // The smallest pool has no place for them besides the two lanes: there they wait for this one.
+    const heavyPlaces = heavyReadPlaces(poolSize);
+    const heavyLine = new HeavyReadLine(
+        heavyPlaces > 0 ? new Slots(heavyPlaces) : laneSlot,
+        limits.connectionMs
+    );
     const arrivalKinds = [...ARRIVAL_KINDS, ...(config.arrivalKinds ?? [])];
     const dependencies = {
         pack: pack.content,
@@ -263,6 +277,7 @@ export async function createApp(
         clock,
         random: config.random ?? cryptoRandom,
         unitOfWork,
+        heavyReads: refusing(takingTurns(anyWork, heavyLine.inTurn)),
         domainEvents,
         auth: {
             secret: config.authSecret,
@@ -302,10 +317,11 @@ export async function createApp(
     const backgroundEvents = new DomainEventBus((error, type) =>
         app?.log.error({ err: error, type }, "after-commit work failed")
     );
-    const lane = refusing(oneAtATime(anyWork));
+    const lane = refusing(oneAtATime(anyWork, laneSlot));
     const background = createServices({
         ...dependencies,
         unitOfWork: lane,
+        heavyReads: lane,
         domainEvents: backgroundEvents,
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
@@ -385,6 +401,7 @@ export async function createApp(
               }
             : undefined,
     });
+    heavyLine.follow(app);
 
     const loops: Array<() => Promise<void>> = [];
     const { log } = app;

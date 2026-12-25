@@ -63,7 +63,12 @@ export class PlayerActions {
         private readonly unitOfWork: UnitOfWork,
         private readonly domainEvents: DomainEventBus
     ) {
-        this.otherWork = {
+        this.otherWork = this.notInAnAction(unitOfWork);
+    }
+
+    /** `unitOfWork` for work that isn't an action: inside one, each unit fails before it starts. */
+    notInAnAction(unitOfWork: UnitOfWork): UnitOfWork {
+        return {
             run: (work) => this.outsideAnAction(() => unitOfWork.run(work)),
             runWithoutWorkLock: (work) =>
                 this.outsideAnAction(() => unitOfWork.runWithoutWorkLock(work)),

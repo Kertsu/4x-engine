@@ -19,7 +19,7 @@ const ALLIANCE_BROWSER_PAGE_SIZE = 20;
 export class AllianceBrowserService {
     constructor(
         private readonly pack: ContentPack,
-        private readonly unitOfWork: UnitOfWork
+        private readonly heavyReads: UnitOfWork
     ) {}
 
     /**
@@ -34,7 +34,7 @@ export class AllianceBrowserService {
         baseId: string,
         { query, after }: { query?: string; after?: AllianceBrowserPageCursor }
     ): Promise<AllianceBrowserPage> {
-        return this.unitOfWork.run(async ({ allianceBrowser, bases }) => {
+        return this.heavyReads.run(async ({ allianceBrowser, bases }) => {
             const { homeWorldId } = requireOwnedBase(await bases.findIdentity(baseId), accountId);
             const search = allianceSearch(query);
             if (after) {

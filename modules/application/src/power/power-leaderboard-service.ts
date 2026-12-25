@@ -14,7 +14,7 @@ import {
 export class PowerLeaderboardService {
     constructor(
         private readonly pack: ContentPack,
-        private readonly unitOfWork: UnitOfWork
+        private readonly heavyReads: UnitOfWork
     ) {}
 
     /**
@@ -27,7 +27,7 @@ export class PowerLeaderboardService {
         baseId: string,
         after?: PowerPlace
     ): Promise<PowerLeaderboardView<BasePowerEntryView>> {
-        return this.unitOfWork.run(async ({ bases, powerLeaderboard }) => {
+        return this.heavyReads.run(async ({ bases, powerLeaderboard }) => {
             const base = requireOwnedBase(await bases.findIdentity(baseId), accountId);
             const { entries, own } = await powerLeaderboard.bases({
                 worldId: base.homeWorldId,
@@ -56,7 +56,7 @@ export class PowerLeaderboardService {
         baseId: string,
         after?: PowerPlace
     ): Promise<PowerLeaderboardView<AlliancePowerEntryView>> {
-        return this.unitOfWork.run(async ({ alliances, bases, powerLeaderboard }) => {
+        return this.heavyReads.run(async ({ alliances, bases, powerLeaderboard }) => {
             const base = requireOwnedBase(await bases.findIdentity(baseId), accountId);
             const { entries, own } = await powerLeaderboard.alliances({
                 worldId: base.homeWorldId,

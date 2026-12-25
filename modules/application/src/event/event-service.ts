@@ -105,6 +105,7 @@ export class EventService {
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
+        private readonly heavyReads: UnitOfWork,
         private readonly actions: PlayerActions,
         private readonly historyMs: number
     ) {}
@@ -202,7 +203,7 @@ export class EventService {
         eventId: string,
         { after, baseId, ...ranking }: LeaderboardRequest
     ): Promise<LeaderboardView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.heavyReads.run(async (repositories) => {
             const { window, result } = await this.getReadableWindow(repositories, eventId);
             const key: RankingKey =
                 ranking.scope === "world"
@@ -239,10 +240,10 @@ export class EventService {
     /**
      * The window's whole world ranking, for a match: frozen once the freeze has saved it, live
      * before. Unlike a leaderboard it has no end: the worlds' points of a match's windows are
-     * kept.
+     * kept. Read on `reads`.
      */
-    worldBoard(window: EventWindow): Promise<WorldBoard> {
-        return this.unitOfWork.run(async ({ events }) => {
+    worldBoard(window: EventWindow, reads: UnitOfWork): Promise<WorldBoard> {
+        return reads.run(async ({ events }) => {
             const final = (await events.findResult(window.id)) !== null;
             const { entries } = await events.ranking({
                 window,
