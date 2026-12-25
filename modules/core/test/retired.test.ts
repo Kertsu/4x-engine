@@ -182,6 +182,8 @@ describe("what a base holds of retired entries", () => {
         const commanders = ["beetle", "warden"].map((commanderId) => ({
             commanderId,
             unlockedAt: t0,
+            xp: 0,
+            stars: 1,
         }));
         const holder = chooseRole(
             before,

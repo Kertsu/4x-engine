@@ -30,10 +30,13 @@ const UseItemRequest = z
     .object({
         count: z.number().int().positive().max(MAX_COUNT_PER_REQUEST).optional(),
         target: z
-            .object({
-                queue: z.enum(["build", "training", "heal", "research"]),
-                jobId: UuidOrTextSchema,
-            })
+            .union([
+                z.object({
+                    queue: z.enum(["build", "training", "heal", "research"]),
+                    jobId: UuidOrTextSchema,
+                }),
+                z.object({ commanderId: IdSchema }),
+            ])
             .optional(),
     })
     .optional();

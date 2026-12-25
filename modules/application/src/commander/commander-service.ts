@@ -1,4 +1,4 @@
-import { synthesizeCommander, type ContentPack } from "@4x-engine/core";
+import { addCommanderStar, synthesizeCommander, type ContentPack } from "@4x-engine/core";
 
 import type { BaseCommandRunner } from "../base/base-commands.js";
 import type { BaseView } from "../base/base-view.js";
@@ -14,6 +14,18 @@ export class CommanderService {
     synthesize(accountId: string, baseId: string, commanderId: string): Promise<BaseView> {
         return this.commands.run(accountId, baseId, (settled, now) =>
             synthesizeCommander(this.pack, settled, commanderId, now)
+        );
+    }
+
+    /** Throws `NOT_FOUND` for an unowned base and the errors from addCommanderStar. */
+    addStar(
+        accountId: string,
+        baseId: string,
+        commanderId: string,
+        star: number
+    ): Promise<BaseView> {
+        return this.commands.run(accountId, baseId, (settled, now) =>
+            addCommanderStar(this.pack, settled, { commanderId, star }, now)
         );
     }
 }

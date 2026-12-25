@@ -6,6 +6,7 @@ import {
     grantsAt,
     hospitalFor,
     marchPhase,
+    commanderLevel,
     ownedCommanders,
     retiredHoldings,
     SECONDS_PER_HOUR,
@@ -50,7 +51,15 @@ export type ResearchJobView = JobView & { researchId: string; targetLevel: numbe
 
 export type PerkView = TimesView & { itemId: string };
 
-export type CommanderView = { id: string; unlockedAt: string };
+/** `maxLevel` is the highest level its stars allow; `xp` is its experience in all. */
+export type CommanderView = {
+    id: string;
+    unlockedAt: string;
+    level: number;
+    maxLevel: number;
+    xp: number;
+    stars: number;
+};
 
 /** How many jobs each queue may run at once, from grants; `training` is per training building. */
 export type QueueLimits = { build: number; training: number; research: number };
@@ -232,6 +241,9 @@ export function toBaseView(pack: ContentPack, base: Base, unclaimedPrizes: numbe
         commanders: ownedCommanders(pack, base).map(({ commander, owned }) => ({
             id: commander.id,
             unlockedAt: owned.unlockedAt.toISOString(),
+            ...commanderLevel(commander, owned),
+            xp: owned.xp,
+            stars: owned.stars,
         })),
         beginnerProtection: toBeginnerProtectionView(beginnerProtectionAt(pack, base, asOf)),
         queueLimits: {

@@ -161,7 +161,11 @@ export class PgBaseRepository implements BaseRepository {
     async findById(id: string): Promise<Base | null> {
         const { bases, reinforcements } = schema;
         const rows = await this.db
-            .select({ base: bases, commanders: commandersColumn(), reinforcement: reinforcements })
+            .select({
+                base: bases,
+                commanders: commandersColumn(id),
+                reinforcement: reinforcements,
+            })
             .from(bases)
             .leftJoin(reinforcements, reinforcementsForBase(bases.id, bases.resourcesAt))
             .where(eq(bases.id, id))
@@ -1190,18 +1194,27 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     /**
-     * Adds the commanders that are new; nothing of one the base keeps ever changes, and none is
-     * ever deleted here, so a base built without them loses none (see deleteCommanders). The update
-     * of the base's row read `saved` under the base's lock, so this needs no query to compare with.
+     * Writes the commanders that are new, or whose experience or stars changed, in one query. None
+     * is ever deleted here, so a base built without them loses none (see deleteCommanders). The
+     * update of the base's row read `saved` under the base's lock, so this needs no query to compare
+     * with.
      */
     private async saveCommanders(base: Base, saved: ReadonlyArray<OwnedCommander>) {
-        const savedIds = new Set(saved.map(({ commanderId }) => commanderId));
-        const inserted = base.commanders.filter(({ commanderId }) => !savedIds.has(commanderId));
+        const { baseCommanders } = schema;
+        const savedById = new Map(saved.map((owned) => [owned.commanderId, owned]));
+        const written = base.commanders.filter(({ commanderId, xp, stars }) => {
+            const before = savedById.get(commanderId);
+            return before?.xp !== xp || before.stars !== stars;
+        });
 
-        if (inserted.length > 0) {
+        if (written.length > 0) {
             await this.db
-                .insert(schema.baseCommanders)
-                .values(inserted.map((owned) => ({ baseId: base.id, ...owned })));
+                .insert(baseCommanders)
+                .values(written.map((owned) => ({ baseId: base.id, ...owned })))
+                .onConflictDoUpdate({
+                    target: [baseCommanders.baseId, baseCommanders.commanderId],
+                    set: { xp: sql`excluded.xp`, stars: sql`excluded.stars` },
+                });
         }
     }
 }
