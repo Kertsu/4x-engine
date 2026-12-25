@@ -78,6 +78,7 @@ export class WorldService {
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
+        private readonly heavyReads: UnitOfWork,
         private readonly events: EventService,
         private readonly freezer: EventFreezeService
     ) {}
@@ -125,13 +126,15 @@ export class WorldService {
      * until the freeze, also past the window's due time. A window that no longer exists has an
      * empty, final board. Throws `UNKNOWN_MATCH` for an unknown match.
      */
-    async matchStandings(matchId: string): Promise<MatchStandingsView> {
+    async matchStandings(matchId: string, reads = this.heavyReads): Promise<MatchStandingsView> {
         const match = await this.getMatch(matchId);
         const windows = await this.events.findWindows(match.windowIds);
 
         const boards: Array<WorldBoard> = [];
         for (const window of windows) {
-            boards.push(window ? await this.events.worldBoard(window) : REMOVED_WINDOW_BOARD);
+            boards.push(
+                window ? await this.events.worldBoard(window, reads) : REMOVED_WINDOW_BOARD
+            );
         }
 
         return { ...toMatchView(match), ...matchStandings(this.pack, match, boards) };
@@ -170,7 +173,9 @@ export class WorldService {
     async seasonStandings(seasonId: string): Promise<SeasonStandingsView> {
         const season = await this.getSeason(seasonId);
 
-        return { ...toSeasonView(season), standings: (await this.standingsOf(season)).tiers };
+        const { tiers } = await this.standingsOf(season, this.heavyReads);
+
+        return { ...toSeasonView(season), standings: tiers };
     }
 
     /**
@@ -195,7 +200,8 @@ export class WorldService {
             }
         }
         requireFrozen(await this.freezer.freezeWindows(windows));
-        const standings = await this.standingsOf(open);
+        // Not on the heavy reads: players' lists never hold up an operator.
+        const standings = await this.standingsOf(open, this.unitOfWork);
 
         return this.unitOfWork.run(async (repositories) => {
             const season = await repositories.seasons.findForUpdate(seasonId);
@@ -210,12 +216,12 @@ export class WorldService {
     }
 
     /** The season's standings from every window of its matches. */
-    private async standingsOf(season: Season): Promise<SeasonStandings> {
+    private async standingsOf(season: Season, reads: UnitOfWork): Promise<SeasonStandings> {
         const windows: Array<SeasonWindow> = [];
         for (const matchId of season.matchIds) {
             const match = await this.getMatch(matchId);
             const starts = await this.events.findWindows(match.windowIds);
-            const { windows: played } = await this.matchStandings(matchId);
+            const { windows: played } = await this.matchStandings(matchId, reads);
             // A window that no longer exists is won by nobody, so it counts for no phase.
             played.forEach((window, index) => {
                 const startsAt = starts[index]?.startsAt;

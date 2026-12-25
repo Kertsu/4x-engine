@@ -203,6 +203,8 @@ Each [world](worlds.md) has rankings of its own in a window: its bases are ranke
 
 Until its rankings freeze, a window's ranking is live and provisional (`final: false`): it counts what bases have saved, so a member whose march landed but who hasn't settled since is missing from it. Reading a leaderboard, a [match or a season](worlds.md#matches) freezes nothing, also past the due time.
 
+A live ranking is worked out anew from all points of its world, or of all the window's worlds, on every read. So a leaderboard is a [heavy read](power.md#what-a-page-costs), which may wait for its turn before it gets `503 SERVER_BUSY`; a frozen one is fast, but waits in the same line.
+
 Set a nonzero `settleSeconds` for spending leaderboards (for example, `172800` for 48 hours). This gives provider voids time to arrive before rankings and prizes freeze. Frozen rankings and their prizes are never adjusted for a refund. Only the receipt's recorded contributions can be removed; later `purchase.made` facts from spending a shared balance are not attributable to a receipt.
 
 ### When rankings freeze

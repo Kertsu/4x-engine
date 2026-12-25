@@ -30,6 +30,11 @@ export type ServiceDependencies = {
     /** Where every roll of luck comes from: a cryptographically secure source in production. */
     random: RandomSource;
     unitOfWork: UnitOfWork;
+    /**
+     * Runs the heavy reads: those whose time grows with a world, such as a ranking that is worked
+     * out anew. The server lets only a few at once hold a connection. Default `unitOfWork`.
+     */
+    heavyReads?: UnitOfWork;
     /** Delivers the domain events of every player's action. Listeners are registered on it. */
     domainEvents: DomainEventBus;
     /** How sessions and their tokens work. */

@@ -64,6 +64,8 @@ The index, `bases_home_world_power_idx`, has the world, the power, most first, a
 
 Every read of the alliances sums all of them up, wherever the page is. The sum reads the members' power from that index (hence the id in it), not from their rows: about 90 ms for 5,000 alliances of 20 members each, and up to about 0.35 seconds right after every member was saved. The browser's list costs the same.
 
+So both scopes are heavy reads: a server runs only a few of those at once, all kinds together, such as the browser and the live leaderboards of events (4 with the default pool of 10 connections), and the others wait for their turn in one line. So however many players open such a list at once, saves and other reads still find a connection. A page that is fast by itself waits in that line too: at worst for `DATABASE_CONNECTION_TIMEOUT_SECONDS` (5 by default), and then it gets [`503 SERVER_BUSY`](../getting-started.md#busy-server). Once it has its turn, it may wait that long again for a connection, like any request.
+
 ## An alliance's power
 
 An alliance's `power` is the sum of its current members' power, each as that base's last save stored it. The alliance itself (`GET /alliances/:id`, a base's own alliance, and the answer to a change of the alliance) shows it, and so does the [browser](alliances.md#browser), which lists the strongest first, and the [leaderboard](#leaderboard). It is always there, and 0 in a pack that gives none.
