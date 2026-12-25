@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 
 import { DomainEventBus, type ArrivalContext } from "@4x-engine/application";
-import { addMilliseconds, MAX_TRIES, scheduleArrival } from "@4x-engine/core";
+import {
+    addMilliseconds,
+    ArrivalPending,
+    endOf,
+    MAX_TRIES,
+    scheduleArrival,
+} from "@4x-engine/core";
 import type { FastifyInstance } from "fastify";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -15,6 +21,7 @@ import {
     listed,
     settledAt,
     slowDown,
+    speedUp,
     start,
     startWorker,
     testReports,
@@ -197,6 +204,124 @@ describe("a try that failed", () => {
         expect(pass.failures).toMatchObject([{ arrival: { id }, tries: 1 }]);
         expect(await listed(state, id)).toMatchObject({ tries: 1, lastError: "Error: broken" });
     });
+});
+
+/** Queries that each take a moment, for `ms`. */
+async function shortQueries({ arrival, repositories }: ArrivalContext, ms: number) {
+    const until = performance.now() + ms;
+    while (performance.now() < until) {
+        await repositories.arrivals.findById(arrival.id);
+    }
+}
+
+describe("a try that would lose its transaction to a time limit", () => {
+    const LIMITS = { queryMs: 3_000, transactionMs: 6_000, idleTransactionMs: 4_000, lockMs: 500 };
+    const REQUESTS = 3;
+
+    it.each([1, 2])(
+        "is noted before the next begins, while requests for its base keep coming to %i server(s)",
+        async (servers) => {
+            let slow = true;
+            const tries: Array<string> = [];
+            const late = Promise.withResolvers<unknown>();
+            const cases = {
+                "many short queries": {
+                    work: (context: ArrivalContext) => shortQueries(context, 60_000),
+                    lastError: "SERVER_BUSY: transaction_limit",
+                },
+                // Its report hangs (see slowDown), after half of the time.
+                "a query that hangs": {
+                    work: (context: ArrivalContext) => shortQueries(context, 3_000),
+                    lastError: "SERVER_BUSY: transaction_limit",
+                },
+                "an idle moment": {
+                    work: async ({ arrival, repositories }: ArrivalContext) => {
+                        // Past its idle limit of 3 seconds, with some of its 4.5 left.
+                        await new Promise((resolve) => setTimeout(resolve, 3_500));
+                        const removing = repositories.arrivals.remove(arrival.id);
+                        late.resolve(removing.catch((error: unknown) => error));
+                        await removing;
+                    },
+                    lastError: "SERVER_BUSY: idle_transaction_limit",
+                },
+            };
+            const names = Object.keys(cases);
+            const kinds = Object.entries(cases).map(([name, { work }]) =>
+                testKind({
+                    kind: name,
+                    beforeApply: async (context) => {
+                        if (slow) {
+                            tries.push(name);
+                            await work(context);
+                        }
+                    },
+                })
+            );
+            const baseIds = await insertBases(state, names.length);
+            const ids = await Promise.all(
+                names.map((kind, index) =>
+                    add(state, { kind, dueAt: after(1), baseIds: [baseIds[index]] })
+                )
+            );
+            await slowDown(state, [ids[names.indexOf("a query that hangs")]], 30);
+            const all = Array.from({ length: servers }, () =>
+                startWorker(state, kinds, {
+                    limits: LIMITS,
+                    lockWaitMs: LIMITS.lockMs,
+                    poolSize: REQUESTS * names.length,
+                })
+            );
+
+            // Each asks again as soon as it has its answer, until the failure is noted.
+            const ask = async (service: (typeof all)[number], index: number) => {
+                for (;;) {
+                    const answer: unknown = await service
+                        .catchUp([baseIds[index]], endOf(state.now), { left: 1 })
+                        .catch((error: unknown) => error);
+                    expect(answer).toBeInstanceOf(ArrivalPending);
+                    // No second try of any of them.
+                    expect(tries).toEqual([...new Set(tries)]);
+                    if ((await listed(state, ids[index]))?.failedAt) {
+                        return;
+                    }
+                }
+            };
+            await Promise.all(
+                all.flatMap((service) =>
+                    names.flatMap((_, index) =>
+                        Array.from({ length: REQUESTS }, () => ask(service, index))
+                    )
+                )
+            );
+
+            expect(tries).toHaveLength(names.length);
+            // What an abandoned try still asks for never reaches the database.
+            expect(await late.promise).toBeInstanceOf(Error);
+            const rows = await Promise.all(ids.map((id) => listed(state, id)));
+            expect(rows).toEqual(
+                Object.values(cases).map(({ lastError }) => ({
+                    lastError,
+                    tries: 0,
+                    failures: 0,
+                    failedAt: state.now,
+                    retryAt: addMilliseconds(state.now, 1_000),
+                }))
+            );
+            expect(await testReports(state)).toEqual([]);
+
+            // One that works clears it, once its next try has come.
+            slow = false;
+            await speedUp(state);
+            expect((await all[0].processDue()).applied).toBe(0);
+            state.now = addMilliseconds(state.now, 1_000);
+            expect(await all.at(-1)!.processDue()).toMatchObject({
+                applied: names.length,
+                failures: [],
+            });
+            expect(await waitingIds(state)).toEqual([]);
+            expect(await testReports(state)).toHaveLength(names.length);
+        }
+    );
 });
 
 const POOL_SIZE = 10;

@@ -200,6 +200,86 @@ it("ends a transaction that sits idle, whose connection then leaves the pool", a
     expect(await transactions.run(running("select 1 as one"))).toEqual([{ one: 1 }]);
 });
 
+describe("work that notes its failure", () => {
+    const pid = "select pg_backend_pid() as pid";
+    const hang = `select pg_sleep(${FOREVER})`;
+    const never = new Promise<never>(() => {});
+
+    it.each([
+        ["a query hangs", { transactionMs: 4_000 }, () => running(hang), "transaction_limit"],
+        [
+            "it goes on after its time",
+            { transactionMs: 4_000 },
+            () => async (repositories: Repositories) => {
+                for (;;) {
+                    await running("select 1")(repositories);
+                }
+            },
+            "transaction_limit",
+        ],
+        [
+            "it hides that its time is over",
+            { transactionMs: 4_000 },
+            () => (repositories: Repositories) => running(hang)(repositories).catch(() => []),
+            "transaction_limit",
+        ],
+        ["it sits idle", { idleTransactionMs: 4_000 }, () => () => never, "idle_transaction_limit"],
+        ["a query is too long", { queryMs: 500 }, () => running(hang), "query_limit"],
+    ] as const)(
+        "notes it in the same transaction, before that is over, when %s",
+        async (_when, limits, work, reason) => {
+            await database.execute("create table notes (note text)");
+            const pool = connectForTest(databaseUrl, { poolSize: 1 });
+            const transactions = new PgUnitOfWork(pool, { ...PATIENT, ...limits });
+            let before: unknown;
+
+            const noted = await transactions.runNoting(
+                async (repositories, keepLocks) => {
+                    before = await running(pid)(repositories);
+                    await keepLocks();
+                    await running("insert into notes values ('work')")(repositories);
+                    return work()(repositories);
+                },
+                async (error, repositories) => {
+                    expect(error).toMatchObject({ code: "SERVER_BUSY", reason });
+                    await running("insert into notes values ('failure')")(repositories);
+                    return running(pid)(repositories);
+                }
+            );
+
+            expect(noted).toEqual(before);
+            expect(pool.$client.totalCount).toBe(1);
+            expect((await database.execute("select note from notes")).rows).toEqual([
+                { note: "failure" },
+            ]);
+        }
+    );
+
+    it("has limits of its own only from its savepoint on, and other work none", async () => {
+        const limit = running(
+            "select setting::int as ms from pg_settings where name = 'statement_timeout'"
+        );
+        const transactions = new PgUnitOfWork(database, { ...PATIENT, transactionMs: 40_000 });
+        const ordinary = [{ ms: PATIENT.queryMs }];
+
+        expect(await transactions.run(limit)).toEqual(ordinary);
+        await transactions.runNoting(
+            async (repositories, keepLocks) => {
+                expect(await limit(repositories)).toEqual(ordinary);
+                await keepLocks();
+                const [{ ms }] = await limit(repositories);
+                // Two of the 40 seconds are for its note.
+                expect(ms).toBeLessThanOrEqual(38_000);
+                throw new Error("told to fail");
+            },
+            async (_error, repositories) => {
+                expect(await limit(repositories)).toEqual(ordinary);
+                return [];
+            }
+        );
+    });
+});
+
 describe("long work", () => {
     const limits = { ...PATIENT, transactionMs: 300 };
     const sleep = running("select pg_sleep(1)");
