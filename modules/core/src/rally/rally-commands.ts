@@ -20,7 +20,7 @@ import { total } from "../shared/amounts.js";
 import { addSeconds } from "../shared/time.js";
 import { RallyErrors } from "./rally-errors.js";
 import {
-    rallyParticipantsAt,
+    rallyParticipants,
     rallyTargetCentre,
     type Rally,
     type RallyDeployment,
@@ -215,7 +215,7 @@ export function joinRally(
             ),
         }
     );
-    const committed = rallyParticipantsAt(rally, now).reduce(
+    const committed = rallyParticipants(rally).reduce(
         (size, participant) => size + total(participant.army),
         0
     );
@@ -233,7 +233,7 @@ export function recallRally(rally: Rally, baseId: string, now: Date): Rally {
         throw MarchErrors.MARCH_NOT_RECALLABLE();
     }
 
-    const caller = rallyParticipantsAt(rally, now).find((entry) => entry.baseId === baseId);
+    const caller = rallyParticipants(rally).find((entry) => entry.baseId === baseId);
     if (!caller) {
         throw MarchErrors.MARCH_NOT_RECALLABLE();
     }

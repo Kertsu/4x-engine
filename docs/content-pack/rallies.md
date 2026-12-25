@@ -26,7 +26,7 @@ A launch that keeps failing, or that an operator cancels, [ends safely](../arriv
 
 Rally writes lock the alliance first, then the affected bases in id order: the leader, the joiners who haven't turned back, and the defender for a base rally. A membership change locks nobody in a rally but the changing base, as the launch and the landing on a base take that lock too, and judge once who is in which alliance. Writes take effect at the clock time after locking. Concurrent joins cannot both claim the last space.
 
-With several servers, a rally or a join may start a little later than another server's clock says it is. It counts there from the moment it is saved, as it stands at its start: in the list and in the defender's view, for the capacity and for a recall. Troops recalled before their start are home at once.
+With several servers, a rally or a join may start a little later than another server's clock says it is. It counts there from the moment it is saved, as it stands at its start: in the list and in the defender's view, for the capacity and for a recall. Troops recalled before their start are home at once. A recall counts from the moment it is saved too, whatever the other clocks say: the roster is without those troops, and their space is free.
 
 A server whose clock is ahead also launches a rally a little early. From then on it has launched for everybody: a join is `RALLY_NOT_GATHERING`, a joiner's recall `MARCH_NOT_RECALLABLE`, the leader's recall counts from `launchAt`, and a base that leaves or joins the rally's alliance does so after the launch. So has a rally that still gathers once a base that such a server has saved past `launchAt` asks to join it: that base would come to the launch too late, so the launch is processed first.
 

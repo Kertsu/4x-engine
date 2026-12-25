@@ -225,6 +225,8 @@ describe("spawn rallies", () => {
             expect(roster(recalled, seconds)).toEqual(["leader"]);
             expect(roster(cancelled, seconds)).toBeUndefined();
         }
+        // One that a server ahead dated later than now counts at once, too.
+        expect(roster(recallRally(rally, "joiner", at(9)), 6)).toEqual(["leader"]);
         // The leader's recall may also fall between their start and the join's.
         const between = recallRally(rally, "leader", at(4));
         for (const turned of [recalled, cancelled, between]) {

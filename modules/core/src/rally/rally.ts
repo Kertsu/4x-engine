@@ -69,7 +69,7 @@ export function rallyStatusAt(rally: Rally, at: Date): RallyStatus | undefined {
     if (rally.arrivesAt <= at) {
         return undefined;
     }
-    const participants = rallyParticipantsAt(rally, at);
+    const participants = rallyParticipants(rally);
     if (participants.length === 0) {
         return undefined;
     }
@@ -91,16 +91,19 @@ export function getRallyReplay(replays: RallyReplays, id: string): Rally {
     return rally;
 }
 
-/** The roster its launch saved, or the live gathering one before; nobody once recalled by `at`. */
-export function rallyParticipantsAt(rally: Rally, at: Date): Array<RallyDeployment> {
-    const { leader, joins, roster } = rally;
-    if (!outAt(leader, at)) {
+/**
+ * Who is in the rally: the roster its launch saved, or whoever gathers before; nobody once its
+ * leader has called it off or back. A recall or a join counts from the moment it is saved, also when
+ * a server whose clock is ahead dated it later than now.
+ */
+export function rallyParticipants({ leader, joins, roster }: Rally): Array<RallyDeployment> {
+    if (leader.recalledAt) {
         return [];
     }
 
-    return roster
-        ? [leader, ...joins].filter(({ baseId }) => roster.includes(baseId))
-        : [leader, ...joins.filter((join) => outAt(join, at))];
+    return [leader, ...joins].filter(({ baseId, recalledAt }) =>
+        roster ? roster.includes(baseId) : !recalledAt
+    );
 }
 
 /**
@@ -111,7 +114,7 @@ export function rallyLandingParticipants(rally: Rally): Array<RallyDeployment> {
     if (!rally.roster && !rally.leader.recalledAt) {
         throw new Error(`rally ${rally.id} lands before its launch is processed`);
     }
-    return rallyParticipantsAt(rally, rally.arrivesAt);
+    return rallyParticipants(rally);
 }
 
 /**
@@ -123,18 +126,10 @@ export function rallyLaunchRoster(
     memberships: Array<Membership>
 ): Array<string> {
     const setsOut = (deployment: RallyDeployment) =>
-        outAt(deployment, launchAt) &&
+        !deployment.recalledAt &&
         allianceAt(memberships, deployment.baseId, launchAt) === allianceId;
 
     return setsOut(leader) ? [leader, ...joins.filter(setsOut)].map(({ baseId }) => baseId) : [];
-}
-
-/**
- * A deployment is out from the moment it is committed. One that starts after `at` was sent by a
- * server whose clock is ahead, so it counts as it stands at its start.
- */
-function outAt({ startedAt, recalledAt }: RallyDeployment, at: Date): boolean {
-    return !recalledAt || (at < recalledAt && startedAt < recalledAt);
 }
 
 /**
