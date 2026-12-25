@@ -1,28 +1,20 @@
 import type { UnitOfWork, Work } from "@4x-engine/core";
 
-/** Starts each piece of work once the one queued before it has ended, failed or not. */
+import { Slots } from "../shared/slots.js";
+
+/** Starts each piece of work when it is its turn. */
 export type Queue = <T>(start: () => Promise<T>) => Promise<T>;
 
-export function queue(): Queue {
-    let last: Promise<unknown> = Promise.resolve();
-
-    return <T>(start: () => Promise<T>) => {
-        const next = last.then(start);
-        last = next.catch(() => undefined);
-
-        return next;
-    };
+/**
+ * Starts each piece of work once the one queued before it has ended, failed or not. Whatever else
+ * takes the one slot of `slot` waits in the same line.
+ */
+export function queue(slot = new Slots(1)): Queue {
+    return (start) => slot.run(undefined, start);
 }
 
-/**
- * The server's background work: `unitOfWork`, but each unit waits until the one before it has
- * ended, whichever loop started it. So the loops that share it hold at most one database connection
- * together, and the rest of the pool is left for requests. Work that shares `inTurn` waits in the
- * same line.
- *
- * Never start a unit inside another here: it would wait for itself.
- */
-export function oneAtATime(unitOfWork: UnitOfWork, inTurn = queue()): UnitOfWork {
+/** `unitOfWork`, but each unit starts when it is its turn in `inTurn`. */
+export function takingTurns(unitOfWork: UnitOfWork, inTurn: Queue): UnitOfWork {
     return {
         run: <T>(work: Work<T>) => inTurn(() => unitOfWork.run(work)),
         runWithoutWorkLock: <T>(work: Work<T>) => inTurn(() => unitOfWork.runWithoutWorkLock(work)),
@@ -30,4 +22,15 @@ export function oneAtATime(unitOfWork: UnitOfWork, inTurn = queue()): UnitOfWork
         runAlone: <T>(work: Work<T>) => inTurn(() => unitOfWork.runAlone(work)),
         tryAlone: <T>(work: Work<T>) => inTurn(() => unitOfWork.tryAlone(work)),
     };
+}
+
+/**
+ * The server's background work: `unitOfWork`, but each unit waits until the one before it has
+ * ended, whichever loop started it. So the loops that share it hold at most one database connection
+ * together, and the rest of the pool is left for requests.
+ *
+ * Never start a unit inside another here: it would wait for itself.
+ */
+export function oneAtATime(unitOfWork: UnitOfWork, slot?: Slots): UnitOfWork {
+    return takingTurns(unitOfWork, queue(slot));
 }

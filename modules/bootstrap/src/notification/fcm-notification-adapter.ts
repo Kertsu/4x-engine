@@ -10,9 +10,9 @@ import {
 import { z } from "zod";
 
 import { GOOGLE_TOKEN_URL, GoogleServiceAccount } from "../google/google-service-account.js";
+import { Slots } from "../shared/slots.js";
 import type { FcmProblem } from "./fcm-log.js";
 import { fcmRequest } from "./fcm-message.js";
-import { RequestSlots } from "./request-slots.js";
 import { SendPauses } from "./send-pauses.js";
 
 const FCM_ENDPOINTS = { fcmOrigin: "https://fcm.googleapis.com", tokenUrl: GOOGLE_TOKEN_URL };
@@ -119,7 +119,7 @@ class FcmSendFailed extends Error {
 export class FcmNotificationAdapter implements NotificationAdapter {
     private readonly serviceAccount: GoogleServiceAccount;
     private readonly sendUrl: string;
-    private readonly slots = new RequestSlots(MAX_FCM_REQUESTS);
+    private readonly slots = new Slots(MAX_FCM_REQUESTS);
     private readonly pauses: SendPauses;
 
     constructor(
