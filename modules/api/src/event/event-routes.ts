@@ -1,9 +1,9 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
+import { rankingPlaceSchema } from "../shared/ranking-place-schema.js";
 import {
     BaseParams,
-    CursorTimeSchema,
     EventIdSchema,
     TimeSchema,
     UuidOrTextSchema,
@@ -18,24 +18,13 @@ const EventsQuery = z.object({ worldId: UuidSchema.optional() });
 
 const LeaderboardParams = z.object({ eventId: EventIdSchema });
 
-/**
- * The `next` of a leaderboard page, `<points>/<reachedAt or nothing>/<id>`. The id may hold any
- * character but the one Postgres can't store.
- */
-const RankingCursor = z
-    .string()
-    .regex(/^\d{1,15}\/[^/]*\/[^\0]+$/)
-    .transform((cursor) => {
-        const [points, reachedAt, ...id] = cursor.split("/");
-        return { points: Number(points), reachedAt: reachedAt || null, id: id.join("/") };
-    })
-    .pipe(
-        z.object({
-            points: z.number(),
-            reachedAt: CursorTimeSchema.nullable(),
-            id: UuidOrTextSchema,
-        })
-    );
+const RankingCursor = rankingPlaceSchema({
+    points: z
+        .string()
+        .regex(/^\d{1,15}$/)
+        .transform(Number),
+    id: UuidOrTextSchema,
+});
 
 /** Bases and alliances are ranked in their own world, so these need one; the worlds together. */
 const LeaderboardQuery = z

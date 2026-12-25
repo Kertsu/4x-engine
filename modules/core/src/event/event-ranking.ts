@@ -1,6 +1,7 @@
 import type { ContentPack, EventTemplate, RankReward, Reward } from "../content/content-pack.js";
 import type { Prize } from "../prize/prize.js";
 import { addAmounts } from "../shared/amounts.js";
+import type { RankingPlace } from "../shared/ranking-place.js";
 import { addMilliseconds, addSeconds, capTime, MS_PER_DAY, MS_PER_SECOND } from "../shared/time.js";
 import { templateOf, type EventWindow } from "./event.js";
 
@@ -16,14 +17,11 @@ export type Standing = { id: string; points: number };
 export type RankedStanding = Standing & { rank: number };
 
 /**
- * A place in a ranking's order, between two entries. It names what the order goes by, not a rank:
- * ranks move while others score, but an entry whose points stay the same never changes sides.
- *
- * `reachedAt` is when the points were reached: the moment of the last fact that scored (for an
- * alliance or world, the latest of its bases'). Null for points saved before that was kept, which
- * come last among equal points.
+ * A place in a window's ranking. `reachedAt` is when the points were reached: the moment of the
+ * last fact that scored (for an alliance or world, the latest of its bases'). Null for points
+ * saved before that was kept.
  */
-export type RankingCursor = Standing & { reachedAt: Date | null };
+export type RankingCursor = RankingPlace;
 
 /**
  * A window whose rankings are frozen, saved once and for good, so a window is never frozen a
