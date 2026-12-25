@@ -89,6 +89,8 @@ export const GrantsSchema = z.strictObject({
     garrisonCapacity: z.number().int().nonnegative().optional(),
     transfers: z.number().int().nonnegative().optional(),
     transferLoad: z.number().int().nonnegative().optional(),
+    /** Most resources in total, after tax, that may be sent to the base on one game day. */
+    transferIntake: z.number().int().nonnegative().optional(),
     scouts: z.number().int().nonnegative().optional(),
     scoutDetail: z.number().int().nonnegative().optional(),
     antiScout: z.number().int().nonnegative().optional(),

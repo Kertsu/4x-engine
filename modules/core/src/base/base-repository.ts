@@ -3,6 +3,7 @@ import type { SpawnPoint } from "../map/spawn.js";
 import type { Tile } from "../map/tile.js";
 import type { AnchorRange } from "../map/viewport.js";
 import type { BaseProfile, ProfileIdentity } from "../profile/base-profile.js";
+import type { TransferIntake } from "../transfer/transfer-intake.js";
 import type { World } from "../world/world.js";
 import type { Base } from "./base.js";
 import type { GrantParts } from "./grant-sources.js";
@@ -25,6 +26,15 @@ export type PublicProfile = ProfileParts & {
 export type MapBase = PublicProfile &
     BasePosition &
     Pick<Base, "homeWorldId"> & { allianceTag: string | null };
+
+/**
+ * Where a shipment to a base goes, what was sent to it so far (null when nothing ever was), and
+ * what its limit is to be worked out from.
+ */
+export type TransferReceiver = Pick<Base, "mapWorldId" | "position"> & {
+    intake: TransferIntake | null;
+    grantState: GrantState;
+};
 
 /**
  * How long to wait for a lock, when not as long as for any other: once that has passed, the work
@@ -76,8 +86,17 @@ export type BaseRepository = {
     forgetProfileHistory(baseIds: ReadonlyArray<string>): Promise<void>;
     /** Keep the previous identity through this instant; ties retain the first replacement. */
     recordProfileReplacement(baseId: string, at: Date, previous: ProfileIdentity): Promise<void>;
-    /** The base's map and tile without loading its private state. */
-    findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null>;
+    /**
+     * What a shipment to the base needs of it, and what `intakeParts` asks for to tell how much
+     * more it may receive (see intakeLeftAt), without loading or settling the base.
+     */
+    findReceiver(id: string, intakeParts: GrantParts): Promise<TransferReceiver | null>;
+    /**
+     * Saves what was sent to the base today, and nothing else of it: no version, no settle. Work
+     * that calls it holds the base's lock since before it read the intake. No other save of a base
+     * writes it.
+     */
+    saveIntake(id: string, intake: TransferIntake): Promise<void>;
     /**
      * Locks these rows in ascending id order, without loading them. With `wait`, gives up on them
      * after its time instead of the ordinary limit. Returns the moment each locked base has been

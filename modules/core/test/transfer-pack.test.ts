@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { foundBase, grantsFor, parseContentPack } from "../src/index.js";
 
 const files = { resources: [{ id: "wood", defaultStorage: 100 }], buildings: [] };
-const grants = { transfers: 1, transferLoad: 10 };
+const grants = { transfers: 1, transferLoad: 10, transferIntake: 20 };
 const sources = {
     base: { base: { grants } },
     role: { roles: [{ id: "carrier", grants }] },
@@ -14,7 +14,7 @@ const sources = {
     perk: { items: [{ id: "permit", effect: { type: "perk", seconds: 10, grants } }] },
 };
 
-it("leaves transfers off and uncapped by default", () => {
+it("leaves transfers off and both amounts uncapped by default", () => {
     const pack = parseContentPack(files);
     const base = foundBase(
         pack,
@@ -22,7 +22,11 @@ it("leaves transfers off and uncapped by default", () => {
         new Date(0)
     );
 
-    expect(grantsFor(pack, base)).toMatchObject({ transfers: 0, transferLoad: null });
+    expect(grantsFor(pack, base)).toMatchObject({
+        transfers: 0,
+        transferLoad: null,
+        transferIntake: null,
+    });
     expect(pack.base.transferTaxPercent).toBe(0);
     expect(
         parseContentPack({ ...files, base: { grants: { transfers: 0 } } }).base.transferSpeed
@@ -38,13 +42,13 @@ it.each(Object.entries(sources))(
     }
 );
 
-it("sums transfer grants across active sources, preserving an explicit zero cap", () => {
+it("sums transfer grants across active sources, preserving explicit zero caps", () => {
     const pack = parseContentPack({
         ...files,
         ...sources.role,
         ...sources.building,
         ...sources.research,
-        base: { grants: { transferLoad: 0 }, transferSpeed: 1 },
+        base: { grants: { transferLoad: 0, transferIntake: 0 }, transferSpeed: 1 },
     });
     const base = foundBase(
         pack,
@@ -52,14 +56,18 @@ it("sums transfer grants across active sources, preserving an explicit zero cap"
         new Date(0)
     );
 
-    expect(grantsFor(pack, base)).toMatchObject({ transfers: 0, transferLoad: 0 });
+    expect(grantsFor(pack, base)).toMatchObject({
+        transfers: 0,
+        transferLoad: 0,
+        transferIntake: 0,
+    });
     expect(
         grantsFor(
             pack,
             { ...base, role: "carrier", buildings: { depot: [2] }, research: { shipping: 1 } },
             [grants]
         )
-    ).toMatchObject({ transfers: 4, transferLoad: 40 });
+    ).toMatchObject({ transfers: 4, transferLoad: 40, transferIntake: 80 });
 });
 
 it.each([
@@ -69,6 +77,8 @@ it.each([
     { transferTaxPercent: 101 },
     { grants: { transfers: 0.5 } },
     { grants: { transferLoad: -1 } },
+    { grants: { transferIntake: -1 } },
+    { grants: { transferIntake: 0.5 } },
 ])("rejects invalid transfer settings %j", (base) => {
     expect(() => parseContentPack({ ...files, base })).toThrow(
         expect.objectContaining({ code: "INVALID_CONTENT_PACK" })

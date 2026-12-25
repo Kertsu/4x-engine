@@ -250,6 +250,7 @@ export * from "./reinforcement/reinforcement-repository.js";
 export * from "./transfer/transfer.js";
 export * from "./transfer/transfer-commands.js";
 export * from "./transfer/transfer-errors.js";
+export * from "./transfer/transfer-intake.js";
 export * from "./transfer/transfer-landing.js";
 export * from "./transfer/transfer-repository.js";
 

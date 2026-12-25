@@ -4,7 +4,8 @@ Transfers are shipments of regular resources between allies. Packs opt in with [
 
 - `transfers` is the maximum outgoing shipments in flight at once. It defaults to 0. To let only a particular role send, give only that role the grant.
 - `transferLoad` caps the sum of resources sent in one shipment, before tax. It is uncapped if no source sets it; an explicit 0 permits no load. The sender's `transferLoad` [effects](roles.md) scale the summed grant at dispatch: `floor(load × (100 + Σ percent) / 100)`, never below 0. They leave an uncapped load uncapped and a 0 at 0.
-- Both grants add across base settings, the sender's role, current building and research levels, and active perks or other extra grants.
+- `transferIntake` caps what a base may receive on one [game day](time.md): see [the daily limit](#the-daily-limit). No source, no limit; an explicit 0 lets it receive nothing. No effect scales it.
+- All three add across base settings, the role, VIP, current building and research levels, and active perks or other extra grants: the sender's for the first two, the receiver's for `transferIntake`.
 
 In `base.json`, `transferSpeed` is a positive number in tiles per hour. A pack must set it if any authored source grants a positive `transfers`. `transferTaxPercent` ranges from 0 to 100 and defaults to 0. The sender's [effects](roles.md) can change both.
 
@@ -12,9 +13,9 @@ In `base.json`, `transferSpeed` is a positive number in tiles per hour. A pack m
 
 ## Dispatch
 
-The receiver must be another base in the sender's current alliance, on the same [world's map](worlds.md#maps). It needs no grant or role. Each shipment carries at least one regular resource in positive whole amounts; no premium resources or items. The sender pays the full load at dispatch, including amounts protected from plunder. The shipment fixes `delivered` per resource as `sent - floor(sent × tax / 100)`; tax includes the sender's effects and is clamped to 0–100 %.
+The receiver must be another base in the sender's current alliance, on the same [world's map](worlds.md#maps). It needs no grant or role, but may have a [daily limit](#the-daily-limit). Each shipment carries at least one regular resource in positive whole amounts; no premium resources or items. The sender pays the full load at dispatch, including amounts protected from plunder. The shipment fixes `delivered` per resource as `sent - floor(sent × tax / 100)`; tax includes the sender's effects and is clamped to 0–100 %.
 
-Dispatch locks the sender and receiver in id order. It checks the sender's slots, and adds the shipment and its landing on the [list of arrivals](../arrivals.md) in one transaction, before either base can be saved past it.
+Dispatch locks the sender and receiver in id order. It checks the sender's slots and the receiver's daily limit, and adds the shipment, what the receiver has received and the landing on the [list of arrivals](../arrivals.md) in one transaction, before either base can be saved past it.
 
 Travel uses straight-line distance between base centres divided by effective speed. As with [marches](map-encounters-marches.md#marches), one leg is rounded up to whole seconds with a minimum of one second. Transfers use their own speed and slots, not units or march slots. A slot frees at `arrivesAt`, also if the landing is late. Shipments cannot be attacked or recalled.
 
@@ -29,6 +30,21 @@ Travel uses straight-line distance between base centres divided by effective spe
 | `INVALID_TRANSFER_RESOURCES` | 400    | The load is empty or an amount isn't a positive safe integer.    |
 | `RESOURCE_NOT_TRANSFERABLE`  | 400    | A resource is premium or unknown.                                |
 | `INSUFFICIENT_RESOURCES`     | 409    | The sender can't pay the full load.                              |
+| `RECEIVER_INTAKE_REACHED`    | 409    | More would arrive than the receiver may still receive today.     |
+
+### The daily limit
+
+`transferIntake` is the most a base may receive on one [game day](time.md), all resources together. It counts what will arrive, so after tax, on the day it is sent: a shipment on its way is in it already. Exactly the limit passes. One more is `RECEIVER_INTAKE_REACHED`, whose `intakeLeft` says how much could still arrive, and nothing is sent, paid or counted. There are no partial shipments.
+
+- **It is checked last.** A sender hears it only for an ally, and only when everything else about the shipment is right. So it tells nothing about a base outside the alliance.
+- **The receiver's grants now** decide, as if it had just been read: a build that finished or a perk that ended counts, also when nobody has saved the base since. A limit that falls below what the base has received takes nothing back.
+- **Counted without a limit too**, in every pack: a base that gets a limit during the day, by a building, a role or a new pack, has what came before it counted.
+- **A shipment that [goes back](#going-back) still counts** for the day it was sent. It may come back on a later day, and ends that way only when something is broken or an operator steps in, so the limit is never passed, and the receiver has its full limit again the next day.
+- **Clocks that differ.** Once a server has counted for a base's new day, that day counts on every server, as for a [store limit](time.md#servers-whose-clocks-differ). A shipment that a server still in the old day sends to it then starts with the new day, at most seconds later than its clock says. So by their `sentAt`, no more than the limit is ever sent to a base on one game day.
+
+The count is on the receiver's row (`transfer_intake`, for the day that began at `transfer_intake_day`), written under its lock. The dispatch saves nothing else of the receiver: it gets no new `version`, report or live message before the landing. It doesn't load or settle the receiver either: it reads only the parts of it that can give the limit in this pack, and counts a build that finished or a perk that ended as a settle would. So nothing [overdue](../arrivals.md#catch-up) there holds a shipment up.
+
+**Deploying.** A server from before this limit neither counts what it sends nor changes the count. So what it sends while it runs beside newer ones isn't in that day's count. It doesn't know the grant either, so it can't boot with a pack that sets one, and takes no more requests once it notices that one is active ([within seconds](versioning.md#deploying-a-new-pack)). So activate such a pack once all servers are new.
 
 ## Landing
 
@@ -47,6 +63,6 @@ The [transfer endpoints](../getting-started.md#transfers) show shipments to eith
 A shipment whose landing keeps failing, or that an operator cancels, [ends safely](../arrivals.md#failures): it goes back to its sender in one step, dated `arrivesAt`.
 
 - The sender gets the full load, `sent`, so the tax too. Like other gains it pays debt first. The rest is kept in full, also above the storage cap: production of that resource then stops until there is room, and nothing is lost.
-- The receiver gets nothing and loses nothing. Its base is settled to `arrivesAt` as for a landing.
+- The receiver gets nothing and loses nothing. Its base is settled to `arrivesAt` as for a landing. The shipment still counts towards its [daily limit](#the-daily-limit) for the day it was sent.
 - Both get a `transfer.returned` report with `{ transferId, fromBaseId, toBaseId, returned }`, where `returned` is the full load. No fact is recorded. Nobody is pushed anything.
 - Bases are never deleted. The base of a [deleted account](accounts.md#when-it-is-carried-out) stays on the map, so it receives and gets shipments back like any other.

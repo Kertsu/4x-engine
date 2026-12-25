@@ -16,6 +16,8 @@ import {
     scheduleIdOf,
     type SpawnPoint,
     type Tile,
+    type TransferIntake,
+    type TransferReceiver,
     type EventProgress,
     type QuestProgress,
     type ContentPack,
@@ -53,6 +55,7 @@ import {
     toJobRows,
     toMarchRow,
     type BaseRow,
+    type SavedBaseRow,
 } from "../mapper/base-mapper.js";
 import {
     fromReinforcementRow,
@@ -73,6 +76,20 @@ import { allianceTagColumn, profileColumns } from "./profile-columns.js";
 
 /** Two bases may not share a tile of one map; see the bases table. */
 const POSITION_CONSTRAINT = "bases_position_key";
+
+const intakeColumns = {
+    transferIntakeDay: schema.bases.transferIntakeDay,
+    transferIntake: schema.bases.transferIntake,
+};
+
+/** A row that selected `intakeColumns`, with the intake they hold in their place. */
+function withIntake<Row extends Pick<BaseRow, keyof typeof intakeColumns>>({
+    transferIntakeDay: day,
+    transferIntake: received,
+    ...row
+}: Row) {
+    return { ...row, intake: day && { day, received } };
+}
 
 /** The key of a block's lock, within BASE_BLOCK_LOCK_CLASS. */
 function blockLockKey(mapWorldId: string, { x, y }: Tile): SQL {
@@ -398,7 +415,7 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     /** The one way to a row that `insert` and `update` write, so every save stores the power. */
-    private rowOf(base: Base): BaseRow {
+    private rowOf(base: Base): SavedBaseRow {
         return toBaseRow(this.pack ? withPower(this.pack, base) : base);
     }
 
@@ -567,13 +584,29 @@ export class PgBaseRepository implements BaseRepository {
         return withGrantStates(shieldParts, rows);
     }
 
-    async findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null> {
+    async findReceiver(id: string, intakeParts: GrantParts): Promise<TransferReceiver | null> {
         const { bases } = schema;
-        const [location] = await this.db
-            .select({ mapWorldId: bases.mapWorldId, x: bases.x, y: bases.y })
+        const isBase = eq(bases.id, id);
+        const rows = await this.db
+            .select({
+                id: bases.id,
+                vipPoints: bases.vipPoints,
+                mapWorldId: bases.mapWorldId,
+                position: { x: bases.x, y: bases.y },
+                ...intakeColumns,
+                granting: grantColumns(intakeParts, isBase),
+            })
             .from(bases)
-            .where(eq(bases.id, id));
-        return location ? { mapWorldId: location.mapWorldId, position: location } : null;
+            .where(isBase);
+        const [receiver] = withGrantStates(intakeParts, rows);
+        return receiver ? withIntake(receiver) : null;
+    }
+
+    async saveIntake(id: string, { day, received }: TransferIntake): Promise<void> {
+        await this.db
+            .update(schema.bases)
+            .set({ transferIntakeDay: day, transferIntake: received })
+            .where(eq(schema.bases.id, id));
     }
 
     async pruneQuestProgress(before: Date): Promise<number> {

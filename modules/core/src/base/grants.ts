@@ -32,6 +32,7 @@ export function sumGrants(sources: Array<GrantSource>): Grants {
         garrisonCapacity: null,
         transfers: 0,
         transferLoad: null,
+        transferIntake: null,
         scouts: 0,
         scoutDetail: 0,
         antiScout: 0,
@@ -66,6 +67,9 @@ export function sumGrants(sources: Array<GrantSource>): Grants {
         }
         if (source.transferLoad !== undefined) {
             total.transferLoad = (total.transferLoad ?? 0) + source.transferLoad;
+        }
+        if (source.transferIntake !== undefined) {
+            total.transferIntake = (total.transferIntake ?? 0) + source.transferIntake;
         }
     }
 

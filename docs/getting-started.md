@@ -465,7 +465,7 @@ See [Reinforcements](content-pack/reinforcements.md). `GET /bases/:id` lists `ga
 | `POST` | `/bases/:id/transfers` | `{ toBaseId, resources }` sends resources to an allied base and returns `{ id, fromBaseId, toBaseId, sent, delivered, sentAt, arrivesAt }` (201).                                            |
 | `GET`  | `/bases/:id/transfers` | `{ transfers, next }`: up to 20 incoming and outgoing shipments in flight, newest dispatch first (ties by descending id). Pass `?after=<next>` for the next page; `next` is null at the end. |
 
-Both routes are owner-only (404 `NOT_FOUND` otherwise). Listing does not require a current alliance or transfer grant. Dispatch follows the [transfer rules and errors](content-pack/transfers.md#dispatch); an unknown receiver also returns 409 `NOT_SAME_ALLIANCE`. `delivered` is after dispatch tax and before any overflow; timestamps are ISO 8601.
+Both routes are owner-only (404 `NOT_FOUND` otherwise). Listing does not require a current alliance or transfer grant. Dispatch follows the [transfer rules and errors](content-pack/transfers.md#dispatch); an unknown receiver also returns 409 `NOT_SAME_ALLIANCE`. A shipment over the receiver's [daily limit](content-pack/transfers.md#the-daily-limit) returns 409 `RECEIVER_INTAKE_REACHED` with `intakeLeft`, how much could still arrive today. `delivered` is after dispatch tax and before any overflow; timestamps are ISO 8601.
 
 ### Scouting
 

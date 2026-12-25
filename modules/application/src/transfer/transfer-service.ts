@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 
 import {
+    countIntake,
+    intakeSourcesOf,
     startTransfer,
     transferArrival,
     TransferErrors,
     type Amounts,
     type Clock,
     type ContentPack,
+    type NarrowedPack,
     type TransferCursor,
     type UnitOfWork,
 } from "@4x-engine/core";
@@ -18,12 +21,16 @@ import { toTransferView, type TransfersPage, type TransferView } from "./transfe
 const TRANSFER_PAGE_SIZE = 20;
 
 export class TransferService {
+    private readonly intakeSources: NarrowedPack;
+
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
         private readonly commands: BaseCommandRunner
-    ) {}
+    ) {
+        this.intakeSources = intakeSourcesOf(pack);
+    }
 
     /** Throws `NOT_FOUND` for an unowned base. Listing does not require a current alliance. */
     list(accountId: string, baseId: string, after?: TransferCursor): Promise<TransfersPage> {
@@ -46,9 +53,15 @@ export class TransferService {
 
     /**
      * Sends a shipment, and puts its landing on the list of arrivals in the same transaction. Both
-     * bases are locked, so neither can be saved past an arrival that isn't published yet.
+     * bases are locked, so neither can be saved past an arrival that isn't published yet, and two
+     * shipments to one receiver are counted one after the other.
+     *
+     * The receiver is neither loaded nor settled: its limit comes from the few parts that can give
+     * one, and only what it has received is saved. It is asked last, so only an ally whose shipment
+     * is right in every other way hears of its limit.
+     *
      * Throws `NOT_FOUND` for an unowned sender, `NOT_SAME_ALLIANCE` for a missing receiver,
-     * and what `startTransfer` throws.
+     * what `startTransfer` throws, and then `RECEIVER_INTAKE_REACHED`.
      */
     send(
         accountId: string,
@@ -60,7 +73,10 @@ export class TransferService {
             accountId,
             baseId,
             async (sender, now, repositories) => {
-                const receiver = await repositories.bases.findLocation(toBaseId);
+                const receiver = await repositories.bases.findReceiver(
+                    toBaseId,
+                    this.intakeSources.parts
+                );
                 if (!receiver) {
                     throw TransferErrors.NOT_SAME_ALLIANCE();
                 }
@@ -81,6 +97,13 @@ export class TransferService {
                     resources,
                     now
                 );
+                const intake = countIntake(
+                    this.intakeSources.pack,
+                    { base: receiver.grantState, counted: receiver.intake },
+                    sent.transfer
+                );
+
+                await repositories.bases.saveIntake(toBaseId, intake);
                 await repositories.transfers.insert(sent.transfer);
                 await repositories.arrivals.add(transferArrival(sent.transfer));
                 return { base: sent.base, result: toTransferView(sent.transfer) };

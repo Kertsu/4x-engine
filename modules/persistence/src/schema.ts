@@ -385,6 +385,14 @@ export const bases = pgTable(
         power: numeric("power", { mode: "number" }).notNull().default(0),
         /** The `resources_at` of that save; null for a base not saved since the column exists. */
         powerAsOf: timestamp("power_as_of", { withTimezone: true, mode: "date" }),
+        /**
+         * The start of the game day that `transfer_intake` counts for; null while nothing was ever
+         * sent to the base. A dispatch writes both, and no save of the base does: a server of the
+         * version before leaves them as they are too.
+         */
+        transferIntakeDay: timestamp("transfer_intake_day", { withTimezone: true, mode: "date" }),
+        /** What was sent to the base that day, after tax, all resources together. */
+        transferIntake: numeric("transfer_intake", { mode: "number" }).notNull().default(0),
     },
     // One base per tile of a map; two bases founded at once on the same tile: one fails, retries.
     (t) => [

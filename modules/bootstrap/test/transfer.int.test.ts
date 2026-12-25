@@ -6,6 +6,7 @@ import { DEFAULT_FREEZE_DELAY_MS } from "@4x-engine/application";
 import {
     addMilliseconds,
     addSeconds,
+    intakeSourcesOf,
     startTransfer,
     transferArrival,
     type Amounts,
@@ -260,6 +261,11 @@ it("dispatches taxed cargo, lists it for either side, and lands it after the rec
         sentAt: now.toISOString(),
         arrivesAt: expect.any(String),
     });
+    // This pack limits nobody, but one that does may follow on the same day.
+    const counted = await transactions.run(({ bases }) =>
+        bases.findReceiver(receiver.id, intakeSourcesOf(pack).parts)
+    );
+    expect(counted?.intake?.received).toBe(22);
     expect((await read(sender, "")).json().resources.beta.amount).toBe(180);
     expect((await read(receiver, "")).json().resources.beta.amount).toBe(200);
     expect((await post(receiver, "/alliance/leave")).statusCode).toBe(200);
