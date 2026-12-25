@@ -31,6 +31,7 @@ Each file covers one topic, so read only the one you need.
 | Research                                               | [docs/content-pack/research.md](docs/content-pack/research.md)                             |
 | Items                                                  | [docs/content-pack/items.md](docs/content-pack/items.md)                                   |
 | Drop tables and their chances                          | [docs/content-pack/drops.md](docs/content-pack/drops.md)                                   |
+| Commanders and owning them                             | [docs/content-pack/commanders.md](docs/content-pack/commanders.md)                         |
 | Base profiles                                          | [docs/content-pack/profiles.md](docs/content-pack/profiles.md)                             |
 | Power                                                  | [docs/content-pack/power.md](docs/content-pack/power.md)                                   |
 | Roles                                                  | [docs/content-pack/roles.md](docs/content-pack/roles.md)                                   |

@@ -47,7 +47,14 @@ beforeEach(async () => {
             return null;
         end $$;
     `);
-    for (const table of ["bases", "marches", "queue_jobs", "reports", "analytics_events"]) {
+    for (const table of [
+        "bases",
+        "marches",
+        "queue_jobs",
+        "base_commanders",
+        "reports",
+        "analytics_events",
+    ]) {
         // After the write, so a row an insert leaves alone because it exists doesn't count.
         await database.execute(`
             create trigger record_write after insert or update or delete on ${table}
@@ -170,13 +177,14 @@ it("writes one job row and no report row when a build starts with a full inbox",
     expect(await base.inbox()).toHaveLength(KEPT_REPORTS);
 });
 
-it("writes no march, job, report or analytics row when a save changes none", async () => {
+it("writes no march, job, commander, report or analytics row when a save changes none", async () => {
     const base = await player();
     await addReports(base.id, reports(3));
     await change(base.id, (loaded) => ({
         ...loaded,
         marches: [{ ...march(0), rally: undefined }],
         trainingQueue: [job("unit-a", 600)],
+        commanders: [{ commanderId: "warden", unlockedAt: start }],
     }));
     now = addSeconds(start, 10);
 
@@ -547,6 +555,68 @@ it("keeps when a base was founded, and when it first acted against another", asy
         await bases.update({ ...base, beginnerProtectionForfeitedAt });
     });
     expect(await savedBase()).toMatchObject({ foundedAt: start, beginnerProtectionForfeitedAt });
+});
+
+/** What a query does, and to which table when it changes one: `update bases`. */
+const kindOf = (query: string) =>
+    /select|(update|insert into|delete from) \\"\w+/.exec(query)?.[0].replace('\\"', "");
+
+const own = (commanders: Base["commanders"]) => (base: Base) => ({ ...base, commanders });
+
+it("writes only the commanders that are new, with no query to read them, and never deletes one", async () => {
+    const { id } = await player();
+    const [warden, beetle, moth] = ["warden", "beetle", "moth"].map((commanderId, index) => ({
+        commanderId,
+        unlockedAt: addSeconds(start, index),
+    }));
+    expect((await load(id)).commanders).toEqual([]);
+
+    expect(await writesOf(() => change(id, own([warden, beetle])))).toEqual([
+        "base_commanders insert",
+        "base_commanders insert",
+        "bases update",
+    ]);
+    expect((await load(id)).commanders).toEqual([warden, beetle]);
+
+    // The pool gives out the connection that came back last.
+    const client = await database.$client.connect();
+    const queries = vi.spyOn(client, "query");
+    client.release();
+    const onCommanders = async (work: () => Promise<unknown>) => {
+        queries.mockClear();
+        await work();
+        return queries.mock.calls
+            .map(([query]: Array<unknown>) => JSON.stringify(query))
+            .flatMap((query) => (query.includes("base_commanders") ? [kindOf(query)] : []));
+    };
+    // Beside the base's own row, in the query that locks and the one that saves it.
+    expect(await onCommanders(() => load(id))).toEqual(["select"]);
+    expect(await onCommanders(() => change(id, (base) => base))).toEqual([
+        "select",
+        "update bases",
+    ]);
+    expect(await onCommanders(() => change(id, own([warden, beetle, moth])))).toEqual([
+        "select",
+        "update bases",
+        "insert into base_commanders",
+    ]);
+
+    // Only an account's deletion takes one away.
+    expect(await writesOf(() => change(id, own([])))).toEqual(["bases update"]);
+    expect((await load(id)).commanders).toEqual([warden, beetle, moth]);
+});
+
+it("saves a commander once when the base that got it is saved twice", async () => {
+    const { id } = await player();
+    const warden = { commanderId: "warden", unlockedAt: start };
+
+    await unitOfWork.run(async ({ bases }) => {
+        const base = { ...(await bases.findByIdForUpdate(id))!, commanders: [warden] };
+        await bases.update(base);
+        await bases.update({ ...base, version: base.version + 1 });
+    });
+
+    expect((await load(id)).commanders).toEqual([warden]);
 });
 
 it("compares with the saved rows, not with the base it was given to change", async () => {

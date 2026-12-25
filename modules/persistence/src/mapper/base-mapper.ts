@@ -18,6 +18,7 @@ export type BaseChildren =
     | "reinforcements"
     | "reports"
     | "analytics"
+    | "commanders"
     | "buildQueue"
     | "trainingQueue"
     | "healQueue"

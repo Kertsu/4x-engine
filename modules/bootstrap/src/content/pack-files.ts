@@ -40,6 +40,7 @@ const LIST_KINDS = [
     "research",
     "items",
     "roles",
+    "commanders",
     "events",
     "quests",
     "store",

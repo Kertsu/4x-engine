@@ -1154,6 +1154,22 @@ export const queueJobs = pgTable(
     ]
 );
 
+/**
+ * The commanders each base owns, a row each; loaded and saved with their base (see
+ * `commander-columns.ts`). Nothing takes one away but the deletion of the base's account.
+ */
+export const baseCommanders = pgTable(
+    "base_commanders",
+    {
+        baseId: uuid("base_id")
+            .notNull()
+            .references(() => bases.id, { onDelete: "cascade" }),
+        commanderId: text("commander_id").notNull(),
+        unlockedAt: timestamp("unlocked_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [primaryKey({ columns: [t.baseId, t.commanderId] })]
+);
+
 export const ALLIANCE_NAME_INDEX = "alliances_name_key";
 export const ALLIANCE_TAG_INDEX = "alliances_tag_key";
 

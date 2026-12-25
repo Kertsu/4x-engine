@@ -15,11 +15,12 @@ type Gives = { resources: Amounts; items: Amounts };
  *
  * Starts from what is sold: the rewards of every real-money product and of every store offer
  * priced in a premium resource. From each item it follows the table it rolls on and what that
- * table's entries give, and the resources a `resources` item gives. From each item or resource it
- * follows the offers priced in it (a ticket bought with gems, an egg bought with gold bought with
- * money). It goes on until nothing new is found, so it ends in circles too, and it keeps one way to
- * buy each table. Rewards for having paid, such as event tiers, quests, VIP points and VIP rewards,
- * are not followed.
+ * table's entries give, the resources a `resources` item gives, and what an item that unlocks a
+ * commander gives a base that owns it already. From each item or resource it follows the offers
+ * priced in it (a ticket bought with gems, an egg bought with gold bought with money). It goes on
+ * until nothing new is found, so it ends in circles too, and it keeps one way to buy each table.
+ * Rewards for having paid, such as event tiers, quests, VIP points and VIP rewards, are not
+ * followed.
  *
  * Throws `HIDDEN_ODDS_FOR_SALE`, naming each such table and one way to buy it, when one hides its
  * chances.
@@ -29,6 +30,9 @@ export function requireOddsShownForSale(pack: ContentPack): void {
         pack.resources.filter((resource) => resource.premium).map(({ id }) => id)
     );
     const effectOf = new Map(pack.items.map((item) => [item.id, item.effect]));
+    const duplicateItemsOf = new Map(
+        pack.commanders.map(({ id, duplicateItems = {} }) => [id, duplicateItems])
+    );
     const tableOf = new Map(pack.drops.map((table) => [table.id, table]));
 
     const reached = new Map<string, Chain>();
@@ -73,6 +77,12 @@ export function requireOddsShownForSale(pack: ContentPack): void {
         }
         if (effect?.type === "resources") {
             reachAll({ resources: effect.amounts, items: {} }, chain, `item "${id}"`);
+        }
+
+        if (effect?.type === "unlock" && effect.slot === "commander") {
+            const items = duplicateItemsOf.get(effect.id) ?? {};
+            const step = `item "${id}", used for owned commander "${effect.id}",`;
+            reachAll({ resources: {}, items }, chain, step);
         }
 
         for (const offer of pack.store.filter(({ currency }) => currency === id)) {

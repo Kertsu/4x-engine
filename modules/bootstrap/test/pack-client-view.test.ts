@@ -46,6 +46,7 @@ it("lists every file clients may get, and nothing a pack hides", async () => {
     const directory = await packWith(
         {
             "items.json": [crate],
+            "commanders/warden.json": { id: "warden", slots: ["leader"] },
             "units/a.json": [],
             "units/b.json": [],
             "drops/eggs.json": [table("egg")],
@@ -60,13 +61,14 @@ it("lists every file clients may get, and nothing a pack hides", async () => {
 
     expect(Object.keys(manifest.files).toSorted()).toEqual([
         "buildings.json",
+        "commanders/warden.json",
         "items.json",
         "pack.json",
         "resources.json",
         "units/a.json",
     ]);
     // units/a.json and buildings.json are both `[]`: one text, one key.
-    expect(files.size).toBe(4);
+    expect(files.size).toBe(5);
     expect([...files.values()].join()).not.toMatch(/egg|secret|units\/b/);
 });
 

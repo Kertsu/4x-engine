@@ -834,6 +834,13 @@
       "when": 1798189051715,
       "tag": "20261225085731_hunts_on_time",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1798190930766,
+      "tag": "20261225092850_add_base_commanders",
+      "breakpoints": true
     }
   ]
 }

@@ -9,14 +9,14 @@ An item is an id plus one `effect` from a fixed set the engine understands; an u
 
 A [retired](versioning.md#retiring-an-entry) item is never granted anew: live content may not grant it or cost it. Bases keep their stacks and can use them, and a perk already running runs to its end.
 
-| Effect      | Fields                                                                      | Using it                                                                                   |
-| ----------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `resources` | `amounts`                                                                   | Adds `amounts`, up to each resource's [storage cap](README.md#resources).                  |
-| `vipPoints` | `amount` (positive integer)                                                 | Adds permanent [VIP](vip.md) points; requires `vip.json`.                                  |
-| `speedup`   | `seconds`, `queue` (`build`, `training`, `heal`, `research` or `any`)       | Ends one running job in `queue` `seconds` sooner, but no earlier than now.                 |
-| `perk`      | `seconds`; optional `group`, `grants`, `modifiers`, `buildHelpBonusSeconds` | Starts a timed perk. At least one grant, combat modifier, or build help bonus is required. |
-| `unlock`    | Exactly one `avatar` or `frame` ID from [`profile.json`](profiles.md)       | Permanently unlocks that cosmetic for the base.                                            |
-| `drop`      | `drop`, a table of [`drops.json`](drops.md)                                 | Rolls once on the table for each item used, and credits what the rolls give.               |
+| Effect      | Fields                                                                                                                              | Using it                                                                                   |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `resources` | `amounts`                                                                                                                           | Adds `amounts`, up to each resource's [storage cap](README.md#resources).                  |
+| `vipPoints` | `amount` (positive integer)                                                                                                         | Adds permanent [VIP](vip.md) points; requires `vip.json`.                                  |
+| `speedup`   | `seconds`, `queue` (`build`, `training`, `heal`, `research` or `any`)                                                               | Ends one running job in `queue` `seconds` sooner, but no earlier than now.                 |
+| `perk`      | `seconds`; optional `group`, `grants`, `modifiers`, `buildHelpBonusSeconds`                                                         | Starts a timed perk. At least one grant, combat modifier, or build help bonus is required. |
+| `unlock`    | Exactly one: an `avatar` or `frame` ID from [`profile.json`](profiles.md), or a `commander` from [`commanders.json`](commanders.md) | Permanently unlocks that cosmetic or commander for the base.                               |
+| `drop`      | `drop`, a table of [`drops.json`](drops.md)                                                                                         | Rolls once on the table for each item used, and credits what the rolls give.               |
 
 A speed-up needs a `target`, `{ queue, jobId }`: the queue (`build`, `training`, `heal` or `research`) and the job's `id` in that queue, as the base view shows it. A job keeps its id until it ends, while its place in the queue changes when another one ends, so a late tap can't speed up the wrong job. A missing target, a job that has ended or never existed, or a queue the item doesn't cover is `INVALID_TARGET` and spends nothing. Using `count` speed-ups at once ends the job `count × seconds` sooner, still no earlier than now, and spends all of them even if fewer would have done. Only `endsAt` changes, and completion stays lazy: a job whose new end is now finishes at once, and any other finishes at the next settle after it.
 
@@ -24,6 +24,6 @@ A perk is stored as `{ itemId, startedAt, endsAt }`. While it is active its `gra
 
 Building levels, research levels and units take an optional `itemCost`, `{ itemId: count }`, deducted together with `cost` (per unit for training, like `trainCost`); without enough items the job is refused with `INSUFFICIENT_ITEMS` and nothing is spent.
 
-Use unlock items one at a time (`INVALID_COUNT` otherwise). A default or previously unlocked cosmetic returns `ALREADY_UNLOCKED` without consuming the item. Unlocks do not equip the cosmetic.
+Use unlock items one at a time (`INVALID_COUNT` otherwise). A default or previously unlocked cosmetic returns `ALREADY_UNLOCKED` without consuming the item. Unlocks do not equip the cosmetic. A [commander](commanders.md#getting-them) the base owns already gives its `duplicateItems` instead; without those it is `ALREADY_UNLOCKED` too.
 
-Items come from encounter rewards (see below), event rewards, the [store](store.md) and [drop tables](drops.md). Trading is not part of the engine yet.
+Items come from encounter rewards (see below), event rewards, the [store](store.md), [drop tables](drops.md) and second [commanders](commanders.md#getting-them). Trading is not part of the engine yet.

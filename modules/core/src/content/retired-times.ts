@@ -21,6 +21,7 @@ export function retiredKeys(pack: ContentPack): Array<string> {
         quests: pack.quests.quests,
         events: pack.events,
         roles: pack.roles,
+        commanders: pack.commanders,
     } satisfies Record<string, ReadonlyArray<{ id: string; retired?: boolean }>>;
 
     return Object.entries(kinds).flatMap(([kind, entries]) =>

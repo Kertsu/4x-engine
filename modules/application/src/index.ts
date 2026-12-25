@@ -24,6 +24,7 @@ import { BaseCommandRunner } from "./base/base-commands.js";
 import { BaseService } from "./base/base-service.js";
 import { listenForChat } from "./chat/chat-listeners.js";
 import { ChatService } from "./chat/chat-service.js";
+import { CommanderService } from "./commander/commander-service.js";
 import { DropService } from "./drop/drop-service.js";
 import { EventFreezeService } from "./event/event-freeze-service.js";
 import { DEFAULT_EVENT_HISTORY_MS, EventService } from "./event/event-service.js";
@@ -160,6 +161,7 @@ export * from "./store/store-view.js";
 export * from "./transfer/transfer-arrivals.js";
 export * from "./transfer/transfer-service.js";
 export * from "./transfer/transfer-view.js";
+export * from "./commander/commander-service.js";
 export * from "./vip/vip-service.js";
 export * from "./vip/vip-view.js";
 
@@ -209,6 +211,7 @@ export type Services = {
     worlds: WorldService;
     store: StoreService;
     drops: DropService;
+    commanders: CommanderService;
     vip: VipService;
     signIn: SignInService;
     receipts: ReceiptService;
@@ -353,6 +356,7 @@ export function createServices({
         worlds: new WorldService(pack, clock, unitOfWork, heavyReads, events, freezer),
         store: new StoreService(pack, clock, unitOfWork, commands),
         drops: new DropService(pack, unitOfWork),
+        commanders: new CommanderService(pack, commands),
         vip: new VipService(pack, clock, unitOfWork, commands),
         signIn: new SignInService(pack, clock, unitOfWork, commands),
         receipts: new ReceiptService(pack, clock, unitOfWork, commands, receiptProviders),

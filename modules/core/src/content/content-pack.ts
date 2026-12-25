@@ -24,6 +24,7 @@ import {
     BuildingDefSchema,
     BaseSettingsSchema,
     ChatPackSchema,
+    CommanderDefSchema,
     DEFAULT_MAP,
     DropTableSchema,
     EncounterDefSchema,
@@ -68,6 +69,7 @@ export const ContentPackSchema = z
         research: z.array(ResearchDefSchema).default([]),
         items: z.array(ItemDefSchema).default([]),
         roles: z.array(RoleDefSchema).default([]),
+        commanders: z.array(CommanderDefSchema).default([]),
         vip: VipPackSchema.optional(),
         signIn: SignInPackSchema.optional(),
         chat: ChatPackSchema.optional(),
@@ -118,6 +120,7 @@ export type AlliancePermission = (typeof ALLIANCE_PERMISSIONS)[number];
 export type ItemEffect = z.infer<typeof ItemEffectSchema>;
 export type ItemDef = z.infer<typeof ItemDefSchema>;
 export type RoleDef = z.infer<typeof RoleDefSchema>;
+export type CommanderDef = z.infer<typeof CommanderDefSchema>;
 export type BaseEffect = z.infer<typeof BaseEffectSchema>;
 export type TimeSettings = z.infer<typeof TimeSettingsSchema>;
 export type VipPack = z.infer<typeof VipPackSchema>;
@@ -170,6 +173,8 @@ export type ContentPackFiles = {
     items?: unknown;
     /** Optional: a pack without roles.json passes undefined. */
     roles?: unknown;
+    /** Optional: a pack without commanders.json has no commanders. */
+    commanders?: unknown;
     vip?: unknown;
     signIn?: unknown;
     /** Optional: a pack without chat.json has no chat. */

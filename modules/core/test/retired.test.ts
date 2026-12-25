@@ -53,6 +53,10 @@ const packFiles = (retire: boolean) => {
         items: [...load("items.json"), { ...oldCrate, ...retired }],
         research: [...load("research.json"), { ...lore, ...retired }],
         roles: mark(load("roles.json"), ["role-a"]),
+        commanders: [
+            { id: "warden", slots: ["leader"], ...retired },
+            { id: "beetle", slots: ["companion"] },
+        ],
     };
 };
 const before = parseContentPack(packFiles(false));
@@ -175,7 +179,16 @@ describe("what a base holds of retired entries", () => {
             { id: "j", unitId: "veteran", count: 1 },
             t0
         );
-        const holder = chooseRole(before, { ...training, items: { "old-crate": 1 } }, "role-a", t0);
+        const commanders = ["beetle", "warden"].map((commanderId) => ({
+            commanderId,
+            unlockedAt: t0,
+        }));
+        const holder = chooseRole(
+            before,
+            { ...training, items: { "old-crate": 1 }, commanders },
+            "role-a",
+            t0
+        );
         expect(
             retiredHoldings(
                 after,
@@ -188,6 +201,7 @@ describe("what a base holds of retired entries", () => {
             research: ["lore"],
             items: ["old-crate"],
             roles: ["role-a"],
+            commanders: ["warden"],
         });
         expect(retiredHoldings(before, holder)).toEqual({});
     });

@@ -29,6 +29,7 @@ import type {
     BuildingDefSchema,
     BaseSettingsSchema,
     CombatModifierSchema,
+    CommanderDefSchema,
     EncounterDefSchema,
     ItemDefSchema,
     MapDefSchema,
@@ -50,6 +51,7 @@ export type UncheckedPack = {
     research: Array<z.infer<typeof ResearchDefSchema>>;
     items: Array<z.infer<typeof ItemDefSchema>>;
     roles: Array<z.infer<typeof RoleDefSchema>>;
+    commanders: Array<z.infer<typeof CommanderDefSchema>>;
     vip?: VipPack;
     signIn?: SignInPack;
     chat?: ChatPack;
@@ -112,6 +114,7 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     known.items = validateItems(pack, known, report);
     validateProfile(pack.profile, known, report);
     validateRoles(pack, known, report);
+    validateCommanders(pack, known, report);
     if (pack.vip) {
         validateVip(pack.vip, known, report);
     }
@@ -883,8 +886,12 @@ function validateItems(pack: UncheckedPack, known: KnownIds, report: ReportIssue
         }
         if (effect.type === "unlock") {
             const { slot, id } = effect;
-            const catalog = slot === "avatar" ? pack.profile.avatars : pack.profile.frames;
-            if (!catalog.some((entry) => entry.id === id)) {
+            const catalogs = {
+                avatar: pack.profile.avatars,
+                frame: pack.profile.frames,
+                commander: pack.commanders,
+            };
+            if (!catalogs[slot].some((entry) => entry.id === id)) {
                 report(["items", itemIndex, "effect", slot], `unknown ${slot} "${id}"`);
             }
         }
@@ -917,6 +924,37 @@ function validateRoles(pack: UncheckedPack, known: KnownIds, report: ReportIssue
         trackId(roleIds, role.id, "role", ["roles", roleIndex], report);
         requireKnownClasses(role.modifiers, known, ["roles", roleIndex, "modifiers"], report);
         validateEffects(role.effects, known, ["roles", roleIndex, "effects"], report);
+    });
+}
+
+/**
+ * Commander ids are unique, and what one costs and what a second one gives name known items. A
+ * second one doesn't give an item that unlocks the same commander, or its owner could use that one
+ * without end.
+ */
+function validateCommanders(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    const commanderIds = new Set<string>();
+
+    pack.commanders.forEach(({ id, synthesize, duplicateItems }, index) => {
+        const path = ["commanders", index];
+        trackId(commanderIds, id, "commander", path, report);
+        requireKnownItems(
+            synthesize?.itemCost ?? {},
+            known,
+            [...path, "synthesize", "itemCost"],
+            report
+        );
+        requireKnownItems(duplicateItems ?? {}, known, [...path, "duplicateItems"], report);
+        for (const { id: itemId, effect } of pack.items) {
+            const unlocksIt =
+                effect.type === "unlock" && effect.slot === "commander" && effect.id === id;
+            if (unlocksIt && Object.hasOwn(duplicateItems ?? {}, itemId)) {
+                report(
+                    [...path, "duplicateItems", itemId],
+                    `item "${itemId}" unlocks this commander itself`
+                );
+            }
+        }
     });
 }
 

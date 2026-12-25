@@ -369,6 +369,7 @@ It takes one account at a time, each in a transaction of its own, so a failure, 
 
 - **Every base of the account, in every world, leaves its alliance** by the rules of a player's [leave](alliances.md): a leader's alliance passes to the highest-ranked member left, the last member's alliance disbands, its reinforcements at allies and the allies' reinforcements at it go home, and rallies use membership at launch, as after any leave. A leave refuses nothing a deletion could meet, so the deletion never waits for a rally or a march. A base's request to join an alliance goes too, and so do the invites it has.
 - **Each base gets its fallback name** (`Base-<start of its id>`), by the rules of an operator's reset of a profile: no motto, the reset's report in its own inbox. The names and avatars it had before are forgotten, so no report filed later shows them, and the messages it posted in chat show the fallback name as their author. The bases it had [direct threads](chat.md#direct-threads) with still read them, and can't post there any more (`CANNOT_MESSAGE`).
+- **Each base's [commanders](commanders.md) go.**
 - **Each base's [notification settings](notifications.md#settings-of-a-base) go**, and the [pushes](notifications.md#the-outbox) about it, sent or not.
 - **A direct thread whose other account is deleted already goes**, with all of its messages: nobody can read it any more. The others [stay](#direct-messages-stay).
 - **What its bases have [read](chat.md#unread) in chat goes**, in every channel.
@@ -399,6 +400,7 @@ This is what an operator can tell a player, and what the game's privacy page can
 | Reports in other players' inboxes                            | Kept as they were filed, with the names of that moment, until the inbox's newest 50 push them out.                                  |
 | Event rankings and alliance history                          | Kept; they name the bases by id, which now show the fallback name.                                                                  |
 | The bases, their buildings, armies and map tiles             | Kept, inert, on their maps.                                                                                                         |
+| The commanders the bases own                                 | Deleted.                                                                                                                            |
 | Receipts of purchases                                        | Kept, with the account's id, for the stores' refunds and the accounts of the game.                                                  |
 | The account's row: id, creation time, refunds, its deletion  | Kept, with `deletedAt`.                                                                                                             |
 | Bans, with the operator's note and name                      | Kept, as the account's history. A note may name the player: write notes without personal data.                                      |

@@ -3,6 +3,7 @@ import type { Membership } from "../alliance/alliance.js";
 import type { IncomingAttack } from "../attack/incoming-attack.js";
 import { slotCount, withSlotLevel } from "../building/building-slots.js";
 import type { Army } from "../combat/combat.js";
+import type { OwnedCommander } from "../commander/commander.js";
 import type { ContentPack } from "../content/content-pack.js";
 import type { DropCount } from "../drop/drop-count.js";
 import type { EventProgress } from "../event/event.js";
@@ -107,6 +108,8 @@ export type Base = {
     items: Record<string, number>;
     /** Perks in use. Expired ones are ignored on read and dropped by the next settle. */
     perks: Array<Perk>;
+    /** The commanders it owns, each once, in the order it unlocked them. */
+    commanders: Array<OwnedCommander>;
     /** How many times the base has bought each store offer, ever: `{ offerId: count }`. */
     purchases: Record<string, number>;
     /** Each offer's purchases in the game period it was last bought in (see offerPurchases). */
@@ -205,6 +208,7 @@ export function foundBase(
         researchQueue: [],
         items: {},
         perks: [],
+        commanders: [],
         purchases: {},
         periodPurchases: {},
         dropCounts: [],

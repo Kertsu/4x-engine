@@ -61,11 +61,21 @@ const everyPath = {
         { id: "old-chest", effect: { type: "speedup", seconds: 1, queue: "any" }, retired: true },
         { id: "crate", effect: { type: "resources", amounts: { old: 5 } } },
         { id: "box", effect: { type: "drop", drop: "loot" } },
+        { id: "relic-call", effect: { type: "unlock", commander: "old-warden" } },
     ],
     drops: [
         { id: "loot", entries: [{ id: "e1", weight: 1, reward: chest }] },
         // No item rolls on it, so it grants nothing.
         { id: "spare", entries: [{ id: "e1", weight: 1, reward: chest }] },
+    ],
+    commanders: [
+        {
+            id: "warden",
+            slots: ["leader"],
+            synthesize: { itemCost: chest.items },
+            duplicateItems: chest.items,
+        },
+        { id: "old-warden", slots: ["leader"], retired: true },
     ],
     vip: { levels: [{ points: 0 }, { points: 10, dailyReward: chest }] },
     signIn: { days: [{ reward: old }] },
@@ -164,6 +174,7 @@ const withRequires = (requires: Array<object>) => ({
     research: [],
     items: [],
     drops: [],
+    commanders: [],
     vip: undefined,
     signIn: undefined,
     base: {},
@@ -209,7 +220,10 @@ describe("live content that depends on retired content", () => {
             "research.study.levels[0].itemCost → items.old-chest",
             "research.study.levels[0].requires[0] → buildings.relic",
             "items.crate.effect.amounts → resources.old",
+            "items.relic-call.effect.commander → commanders.old-warden",
             "drops.loot.entries.e1.reward.items → items.old-chest",
+            "commanders.warden.synthesize.itemCost → items.old-chest",
+            "commanders.warden.duplicateItems → items.old-chest",
             "vip.levels[1].dailyReward.items → items.old-chest",
             "signIn.days[0].reward.resources → resources.old",
             "base.scoutCost → resources.old",
@@ -259,6 +273,7 @@ describe("live content that depends on retired content", () => {
                 buildings: unretire(everyPath.buildings),
                 research: unretire(everyPath.research),
                 items: unretire(everyPath.items),
+                commanders: unretire(everyPath.commanders),
                 quests: { quests: unretire(everyPath.quests.quests) },
             })
         ).toEqual([]);
@@ -294,8 +309,18 @@ describe("live content that depends on retired content", () => {
                     retired: true,
                 },
                 { id: "old-box", effect: { type: "drop", drop: "loot" }, retired: true },
+                { id: "old-call", effect: { type: "unlock", commander: "warden" }, retired: true },
             ],
             drops: [{ id: "loot", entries: [{ id: "e1", weight: 1, reward: chest }] }],
+            commanders: [
+                {
+                    id: "warden",
+                    slots: ["leader"],
+                    synthesize: { itemCost: chest.items },
+                    duplicateItems: chest.items,
+                    retired: true,
+                },
+            ],
             quests: {
                 quests: [
                     {

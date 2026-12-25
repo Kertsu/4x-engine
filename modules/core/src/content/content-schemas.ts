@@ -516,18 +516,26 @@ export const UnitDefSchema = z.object({
  */
 export const ItemEffectSchema = z.discriminatedUnion("type", [
     z
-        .strictObject({ type: z.literal("unlock"), avatar: id.optional(), frame: id.optional() })
-        .transform(({ type, avatar, frame }, ctx) => {
-            if (avatar !== undefined && frame === undefined) {
-                return { type, slot: "avatar", id: avatar } as const;
-            }
-            if (frame !== undefined && avatar === undefined) {
-                return { type, slot: "frame", id: frame } as const;
+        .strictObject({
+            type: z.literal("unlock"),
+            avatar: id.optional(),
+            frame: id.optional(),
+            commander: id.optional(),
+        })
+        .transform(({ type, ...unlocks }, ctx) => {
+            const [unlock, ...others] = (["avatar", "frame", "commander"] as const).flatMap(
+                (slot) => {
+                    const unlocked = unlocks[slot];
+                    return unlocked === undefined ? [] : [{ type, slot, id: unlocked }];
+                }
+            );
+            if (unlock && others.length === 0) {
+                return unlock;
             }
             ctx.issues.push({
                 code: "custom",
-                message: "an unlock needs exactly one avatar or frame",
-                input: { avatar, frame },
+                message: "an unlock needs exactly one avatar, frame or commander",
+                input: unlocks,
             });
             return z.NEVER;
         }),
@@ -624,6 +632,28 @@ export const DropTableSchema = z.strictObject({
     showOdds: z.boolean().default(true),
     entries: z.array(DropEntrySchema).min(1, "a drop table needs at least one entry"),
     guarantee: DropGuaranteeSchema.optional(),
+});
+
+/** The places in a march that a commander can take. */
+export const COMMANDER_SLOTS = ["leader", "companion"] as const;
+
+/** `{ itemId: count }` with at least one item. */
+const someItems = z
+    .record(id, z.number().int().positive())
+    .refine((items) => Object.keys(items).length > 0, "at least one item is required");
+
+/** A commander that bases can own, each at most once. */
+export const CommanderDefSchema = z.strictObject({
+    id,
+    slots: z
+        .array(z.enum(COMMANDER_SLOTS))
+        .min(1, "a commander needs at least one slot")
+        .refine((slots) => new Set(slots).size === slots.length, "a slot is named twice"),
+    /** Lets a player unlock it for these items. */
+    synthesize: z.strictObject({ itemCost: someItems }).optional(),
+    /** What a base that owns it already gets when it uses an item that unlocks it. */
+    duplicateItems: someItems.optional(),
+    retired,
 });
 
 const VipLevelSchema = z.strictObject({

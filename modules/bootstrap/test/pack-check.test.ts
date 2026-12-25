@@ -226,6 +226,23 @@ it("reports every rule the previous pack shows, and exits with 1", async () => {
     ]);
 });
 
+it("refuses to lose a commander, and lists one that is added or retired", async () => {
+    const warden = { id: "warden", slots: ["leader"] };
+    const before = await packOf({ ...files, commanders: [warden] });
+
+    const lost = await check(await packOf(), "--against", before);
+    expect(lost.exitCode).toBe(1);
+    expect(lost.report.violations).toMatchObject([
+        { code: "PACK_ID_REMOVED", message: "PACK_ID_REMOVED: commanders.warden" },
+    ]);
+
+    const beetle = { id: "beetle", slots: ["companion"] };
+    const after = await packOf({ ...files, commanders: [{ ...warden, retired: true }, beetle] });
+    expect((await changesOf(before, after)).files).toEqual([
+        only("commanders.json", { added: ["beetle"], retired: ["warden"] }),
+    ]);
+});
+
 it("refuses the pack of another game", async () => {
     const { exitCode, report } = await check(
         await packOf(files, { id: "other" }),

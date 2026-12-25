@@ -196,6 +196,10 @@ export * from "./vip/vip.js";
 export * from "./vip/vip-errors.js";
 export { claimVipDaily } from "./vip/vip-commands.js";
 
+export * from "./commander/commander.js";
+export * from "./commander/commander-commands.js";
+export * from "./commander/commander-errors.js";
+
 export * from "./item/item-errors.js";
 export * from "./item/perk.js";
 export * from "./item/item-commands.js";

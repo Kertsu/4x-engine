@@ -24,7 +24,8 @@ type ReferencedKind =
     | "items"
     | "store"
     | "products"
-    | "quests";
+    | "quests"
+    | "commanders";
 
 /**
  * The kinds of the ids a fact attribute holds, for the filters of a quest's count steps. `currency`
@@ -66,6 +67,7 @@ export function findRetiredReferences(pack: ContentPack): Array<RetiredReference
         store: retiredIds(pack.store),
         products: retiredIds(pack.products),
         quests: retiredIds(pack.quests.quests),
+        commanders: retiredIds(pack.commanders),
     };
     const found: Array<RetiredReference> = [];
 
@@ -174,6 +176,8 @@ export function findRetiredReferences(pack: ContentPack): Array<RetiredReference
     for (const { id, effect } of live(pack.items)) {
         if (effect.type === "resources") {
             amounts(`items.${id}.effect.amounts`, "resources", effect.amounts);
+        } else if (effect.type === "unlock" && effect.slot === "commander") {
+            name(`items.${id}.effect.commander`, "commanders", effect.id);
         } else if (effect.type === "drop") {
             rolledTables.add(effect.drop);
         }
@@ -182,6 +186,10 @@ export function findRetiredReferences(pack: ContentPack): Array<RetiredReference
         for (const entry of table.entries) {
             reward(`drops.${table.id}.entries.${entry.id}.reward`, entry.reward);
         }
+    }
+    for (const { id, synthesize, duplicateItems } of live(pack.commanders)) {
+        amounts(`commanders.${id}.synthesize.itemCost`, "items", synthesize?.itemCost ?? {});
+        amounts(`commanders.${id}.duplicateItems`, "items", duplicateItems ?? {});
     }
 
     pack.vip?.levels.forEach((level, index) =>

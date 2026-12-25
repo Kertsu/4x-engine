@@ -6,7 +6,7 @@ import { defineErrors } from "../shared/domain-error.js";
  * keeps working. Live content may not depend on it (see `findRetiredReferences`).
  */
 export const RetiredErrors = defineErrors({
-    /** A building, unit, research, role or event template the pack has retired. */
+    /** A building, unit, research, role, event template or commander the pack has retired. */
     RETIRED: "conflict",
 });
 
