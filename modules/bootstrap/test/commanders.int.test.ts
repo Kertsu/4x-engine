@@ -22,10 +22,14 @@ const call = (commander: string) => ({
     effect: { type: "unlock", commander },
 });
 
-/** Levels 1 to 3; the second star costs 4 fragments and 50 food, and allows level 3. */
+/** One star allows level 2. Each after it costs 4 fragments and 50 food, for one level more. */
 const growing = {
-    levels: [{ xp: 0 }, { xp: 10 }, { xp: 30 }],
-    stars: [{ maxLevel: 2 }, { itemCost: { fragment: 4 }, cost: { food: 50 }, maxLevel: 3 }],
+    levels: [{ xp: 0 }, { xp: 10 }, { xp: 30 }, { xp: 60 }],
+    stars: [
+        { maxLevel: 2 },
+        { itemCost: { fragment: 4 }, cost: { food: 50 }, maxLevel: 3 },
+        { itemCost: { fragment: 4 }, cost: { food: 50 }, maxLevel: 4 },
+    ],
 };
 
 const packFiles = {
@@ -96,6 +100,7 @@ async function startApp(): Promise<FastifyInstance> {
 }
 
 type Holdings = {
+    food?: number;
     items?: Record<string, number>;
     /** When each was unlocked, or also what it has gained since. */
     commanders?: Record<string, Date | Gained>;
@@ -104,7 +109,10 @@ type Holdings = {
 type Gained = { xp?: number; stars?: number };
 
 /** A player whose base holds these items and commanders. */
-async function player(app: FastifyInstance, { items = {}, commanders = {} }: Holdings = {}) {
+async function player(
+    app: FastifyInstance,
+    { food = 100, items = {}, commanders = {} }: Holdings = {}
+) {
     const { headers } = await createAccount(app);
     const founded = await app.inject({ method: "POST", url: "/bases", headers });
     const id = String(founded.json().id);
@@ -112,6 +120,7 @@ async function player(app: FastifyInstance, { items = {}, commanders = {} }: Hol
         const base = (await bases.findByIdForUpdate(id))!;
         await bases.update({
             ...base,
+            resources: { ...base.resources, food },
             items,
             commanders: Object.entries(commanders).map(([commanderId, held]) => ({
                 commanderId,
@@ -152,6 +161,14 @@ const use = (app: FastifyInstance, owner: Player, itemId: string) =>
 
 const train = (app: FastifyInstance, owner: Player, commanderId: string, count: number) =>
     post(app, owner, "/items/book/use", undefined, { count, target: { commanderId } });
+
+const addStar = (
+    app: FastifyInstance,
+    owner: Player,
+    commanderId: string,
+    star: number,
+    key?: string
+) => post(app, owner, `/commanders/${commanderId}/stars`, key, { star });
 
 const synthesize = (app: FastifyInstance, owner: Player, commanderId: string, key?: string) =>
     post(app, owner, `/commanders/${commanderId}/synthesize`, key);
@@ -290,6 +307,102 @@ describe("training a commander with items", () => {
             error,
         });
         expect(await owner.read()).toEqual(before);
+    });
+});
+
+describe("paying for a star of a commander", () => {
+    const trained = { xp: 10 };
+    /** What the base has after one star, of 9 fragments and 100 food. */
+    const paidOnce = {
+        items: { fragment: 5 },
+        resources: { food: { amount: 50 } },
+        commanders: [view("warden", now, { level: 2, xp: 10, stars: 2, maxLevel: 3 })],
+    };
+
+    it("pays once for a double tap on two servers, though the base could pay for two", async () => {
+        const servers = [await startApp(), await startApp()];
+        const owner = await player(servers[0], {
+            items: { fragment: 9 },
+            commanders: { warden: trained },
+        });
+
+        const answers = await behindBaseLock(database, owner.id, () =>
+            servers.map(async (app) => addStar(app, owner, "warden", 2))
+        );
+
+        const refused = answers.filter(({ statusCode }) => statusCode !== 200);
+        expect(refused.map((answer) => answer.json().error)).toEqual(["NOT_NEXT_STAR"]);
+        expect(refused[0].statusCode).toBe(409);
+        expect(await owner.read()).toMatchObject(paidOnce);
+    });
+
+    it("answers a repeat with the base, and pays nothing more", async () => {
+        const app = await startApp();
+        const owner = await player(app, {
+            items: { fragment: 9 },
+            commanders: { warden: trained },
+        });
+        const key = crypto.randomUUID();
+
+        const first = await addStar(app, owner, "warden", 2, key);
+        const repeat = await addStar(app, owner, "warden", 2, key);
+
+        expect(first.json()).toMatchObject(paidOnce);
+        expect(repeat.headers["idempotent-replayed"]).toBe("true");
+        expect(repeat.json()).toEqual(first.json());
+    });
+
+    it("lets a retired commander go on, with what it learns after", async () => {
+        const app = await startApp();
+        const owner = await player(app, {
+            items: { fragment: 9, book: 9 },
+            commanders: { relic: trained },
+        });
+
+        expect((await addStar(app, owner, "relic", 2)).statusCode).toBe(200);
+        expect((await train(app, owner, "relic", 9)).json().commanders).toEqual([
+            view("relic", now, { level: 3, xp: 30, stars: 2, maxLevel: 3 }),
+        ]);
+    });
+
+    it.each([
+        ["INSUFFICIENT_ITEMS", 409, "warden", 2, { items: { fragment: 3 } }],
+        ["INSUFFICIENT_RESOURCES", 409, "warden", 2, { food: 49 }],
+        ["MAX_STARS_REACHED", 409, "relic", 4, {}],
+        ["NOT_NEXT_STAR", 409, "warden", 3, {}],
+        ["COMMANDER_NOT_OWNED", 409, "beetle", 2, {}],
+        ["UNKNOWN_COMMANDER", 400, "nobody", 2, {}],
+        ["BAD_REQUEST", 400, "warden", 1.5, {}],
+    ])("is refused with %s, and spends nothing", async (error, status, commanderId, star, has) => {
+        const app = await startApp();
+        const owner = await player(app, {
+            items: { fragment: 9 },
+            commanders: { warden: trained, relic: { stars: 3 } },
+            ...has,
+        });
+        const before = await owner.read();
+
+        const refused = await addStar(app, owner, commanderId, star);
+
+        expect({ status: refused.statusCode, error: refused.json().error }).toEqual({
+            status,
+            error,
+        });
+        expect(await owner.read()).toEqual(before);
+    });
+
+    it("is for the owner of the base only", async () => {
+        const app = await startApp();
+        const owner = await player(app, {
+            items: { fragment: 9 },
+            commanders: { warden: trained },
+        });
+        const { headers } = await player(app);
+
+        const refused = await addStar(app, { ...owner, headers }, "warden", 2);
+
+        expect(refused.statusCode).toBe(404);
+        expect((await owner.read()).items).toEqual({ fragment: 9 });
     });
 });
 

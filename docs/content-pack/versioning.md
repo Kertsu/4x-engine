@@ -222,7 +222,7 @@ What retiring does, by kind:
 | Quest       | Counts no facts that occur from its retirement on; left out of the quest list.                | A step reached and not claimed is listed and can be claimed, a reach step only in a quest that never resets; resets still deliver it. |
 | Event       | No window or schedule made with it (`RETIRED`); no window that starts from its retirement on. | A window that started before its retirement runs to its end, ranks and pays.                                                          |
 | Role        | Can't be picked (`RETIRED`).                                                                  | Bases that hold it keep it and what it gives.                                                                                         |
-| Commander   | Nothing live unlocks it; it can't be synthesized (`RETIRED`).                                 | Bases that own it keep it, and items that unlock it still work.                                                                       |
+| Commander   | Nothing live unlocks it; it can't be synthesized (`RETIRED`).                                 | Bases that own it keep it, and it goes on gaining experience and stars; items that unlock it still work.                              |
 
 A quest listed for its step, and an event window of a retired template, carry `retired: true` ([events](events.md#retired-templates)). The [base view](../getting-started.md#api) lists what a base holds of retired resources, buildings, units, research, items, roles and commanders in `retired`, by kind, so a client can mark them. Clients get the pack's files as they are, `"retired": true` included, so they know every retired entry from the pack too.
 

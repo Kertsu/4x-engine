@@ -72,6 +72,19 @@ An [item](items.md) with the effect `{ "type": "commanderXp", "amount": 50 }` gi
 
 Experience stops at the `xp` of the highest level its stars allow, `maxLevel`. What is over is lost, as resources past their storage cap are, and every item used is spent. When the commander is there already, the use is refused with `MAX_LEVEL_REACHED` and spends nothing. A commander the base doesn't own, or no target, is `INVALID_TARGET`.
 
-A [retired](versioning.md#retiring-an-entry) commander goes on gaining experience.
+## Stars
 
-Stars can't be bought yet. They follow, then skills, and then leading marches and garrisons.
+`POST /bases/:id/commanders/:commanderId/stars` with `{ "star": 2 }` pays for the next star of a commander the base owns, its `itemCost` and `cost`, and returns the base. The star is there at once, without a queue, and raises the cap of the level. `star` is one more than the commander has, so of two taps on one star the second is refused instead of paying for the star after it. Whatever refuses it spends nothing:
+
+| Code                     | Status | When                                                                                 |
+| ------------------------ | ------ | ------------------------------------------------------------------------------------ |
+| `UNKNOWN_COMMANDER`      | 400    | The pack has no commander with this id.                                              |
+| `COMMANDER_NOT_OWNED`    | 409    | The base doesn't own it.                                                             |
+| `NOT_NEXT_STAR`          | 409    | `star` isn't one more than the commander has, such as when it was paid a moment ago. |
+| `MAX_STARS_REACHED`      | 409    | The pack has no star after those the commander has.                                  |
+| `INSUFFICIENT_RESOURCES` | 409    | The base has too little of a resource.                                               |
+| `INSUFFICIENT_ITEMS`     | 409    | The base has too few of an item.                                                     |
+
+A commander that is [retired](versioning.md#retiring-an-entry) goes on gaining experience and stars.
+
+Skills follow, and then leading marches and garrisons.
