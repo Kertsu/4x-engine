@@ -44,8 +44,8 @@ type AdditionalBaseIds =
     | ((repositories: Repositories, baseId: string) => Promise<ReadonlyArray<string>>);
 type CommandLocks = { lockAlso: AdditionalBaseIds };
 
-/** A command's base under its locks, and the moments that the bases it holds are saved up to. */
-type LockedBase = { base: Base | null; savedTo: Iterable<Date> };
+/** A command's base under its locks, and the time the command counts from. */
+type LockedBase = { base: Base | null; now: Date };
 
 /**
  * Runs player commands on a base: each one locks the base, settles it, applies the change
@@ -174,12 +174,9 @@ export class BaseCommandRunner {
         baseId: string,
         command: BaseCommand
     ): Promise<BaseView> {
-        return this.execute(
-            repositories,
-            accountId,
-            { base: await repositories.bases.findById(baseId), savedTo: [] },
-            this.returningView(command)
-        );
+        const now = this.clock.now();
+        const base = await repositories.bases.findById(baseId);
+        return this.execute(repositories, accountId, { base, now }, this.returningView(command));
     }
 
     private returningView(command: BaseCommand): ResultCommand<BaseView> {
@@ -203,11 +200,10 @@ export class BaseCommandRunner {
     private async execute<Result>(
         repositories: ActionRepositories,
         accountId: string,
-        { base: found, savedTo }: LockedBase,
+        { base: found, now }: LockedBase,
         command: ResultCommand<Result>
     ): Promise<Result> {
         const base = requireOwnedBase(found, accountId);
-        const now = latestDate(this.clock.now(), ...savedTo);
 
         const settled = await settleBase(this.pack, repositories, base, now);
         const { base: changed, result } = await command(settled, now, repositories);
@@ -220,6 +216,11 @@ export class BaseCommandRunner {
         return result;
     }
 
+    /**
+     * Locks what the command involves, then loads the base. `now` is read in between, where it can
+     * be: so everything due for the base by `now` is processed once it is loaded, and a recall
+     * comes before the arrival it takes back, or finds it done.
+     */
     private async lockAndLoad(
         repositories: Repositories,
         baseId: string,
@@ -227,13 +228,15 @@ export class BaseCommandRunner {
     ): Promise<LockedBase> {
         const { bases } = repositories;
         if (!locks) {
-            return { base: await bases.findByIdForUpdate(baseId), savedTo: [] };
+            const base = await bases.findByIdForUpdate(baseId);
+            return { base, now: this.clock.now() };
         }
 
         const { lockAlso } = locks;
         const additionalIds =
             typeof lockAlso === "function" ? await lockAlso(repositories, baseId) : lockAlso;
         const settledTo = await bases.lockByIds([baseId, ...additionalIds]);
-        return { base: await bases.findById(baseId), savedTo: settledTo.values() };
+        const now = latestDate(this.clock.now(), ...settledTo.values());
+        return { base: await bases.findById(baseId), now };
     }
 }

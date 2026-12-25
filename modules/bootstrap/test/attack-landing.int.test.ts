@@ -23,6 +23,7 @@ import {
     attackPlayer,
     RALLY_WAIT_SECONDS,
     removePack,
+    type AttackBaseView,
     type AttackPlayer,
 } from "./attack-players.js";
 import { behindBaseLock } from "./postgres-locks.js";
@@ -374,6 +375,34 @@ describe("an attack that lands", () => {
         const told = (await target.inbox()).find(({ payload }) => payload.attackId === rally.id)!;
         const attacked = (await host.inbox()).find(({ id }) => id === rally.id)!;
         expect(told.payload.lost).toEqual(attacked.payload.allyLosses[target.id]);
+    });
+
+    it("lands first when it falls due in the middle of a recall", async () => {
+        const [host, raider] = await players({ at: [0, 0] }, { at: [6, 0], units: 5 });
+        // How often the clock is read before the landing: one more time in each round.
+        let readsBefore = 0;
+        const ticking = await createApp({
+            databaseUrl: state.databaseUrl,
+            authSecret: "test",
+            contentPackDir: packDir,
+            clock: { now: () => addMilliseconds(state.now, readsBefore-- > 0 ? -1 : 0) },
+        });
+        onTestFinished(() => ticking.close());
+
+        for (let reads = 0, before = false; !before; reads++) {
+            const { id, arrivesAt } = await raider.attack(host, 1);
+            state.now = arrivesAt;
+            readsBefore = reads;
+            const recalled = await raider.recallMarch(id, ticking);
+
+            const { marches } = await raider.view();
+            before = marches.find((march) => march.id === id)?.result?.outcome === "recalled";
+            // Called back before it landed, or refused after: never turned back at the target.
+            expect(recalled.statusCode, `after ${reads} reads`).toBe(before ? 200 : 409);
+            const [march] = recalled.json<AttackBaseView>().marches?.slice(-1) ?? [];
+            expect(!march || new Date(march.arrivesAt) < arrivesAt).toBe(true);
+            state.now = addSeconds(arrivesAt, 600);
+        }
     });
 });
 
