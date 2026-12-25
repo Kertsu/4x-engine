@@ -383,9 +383,7 @@ export class AccountDeletionService {
                 }
                 remaining = leaveAlliance(this.pack, remaining, baseId);
             }
-            departures.push(
-                await planDeparture(repositories, alliance, remaining, this.clock.now())
-            );
+            departures.push(await planDeparture(repositories, alliance, remaining));
         }
 
         return { membership, departures };

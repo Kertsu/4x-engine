@@ -52,9 +52,9 @@ const gatheringAt = async (
 /**
  * `rally.incoming`: due when a rally on a base launches, for that base. The base's view lists the
  * rally from its start on, with all that the push says, so it is asked for then, and its launch
- * leaves it alone. It is taken back when the leader calls the rally off or back, when its launch is
- * ended, and when the leader leaves the alliance in any way before the launch. A leader who is back
- * in it by then leads the rally after all, so the push is asked for again.
+ * leaves it alone. It is taken back when the leader calls the rally off or back, when its launch or
+ * its landing is ended, and when the leader leaves the alliance in any way before the launch. A
+ * leader who is back in it by then leads the rally after all, so the push is asked for again.
  */
 export const rallyIncomingSources: TriggerSources = {
     "march.dispatched": ({ payload: { baseId, target, rally, arrivesAt } }) =>

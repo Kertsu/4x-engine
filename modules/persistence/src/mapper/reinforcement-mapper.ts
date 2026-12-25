@@ -13,7 +13,7 @@ export function fromReinforcementRow(row: ReinforcementRow): Reinforcement {
     };
 }
 
-export function fromStoredDefences(defences: Array<StoredDefence>): Array<ReinforcementDefence> {
+function fromStoredDefences(defences: Array<StoredDefence>): Array<ReinforcementDefence> {
     return defences.map(({ at, ...defence }) => ({ ...defence, at: new Date(at) }));
 }
 

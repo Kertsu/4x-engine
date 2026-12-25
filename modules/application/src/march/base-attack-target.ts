@@ -15,9 +15,7 @@ export async function getBaseAttackTarget(
         throw MarchErrors.UNKNOWN_BASE(`unknown base "${targetId}"`);
     }
 
-    const target = await settleWith(pack, settleSourcesOf(repositories), found, now, {
-        scope: "returns",
-    });
+    const target = await settleWith(pack, settleSourcesOf(repositories), found, now);
     const allied =
         attackerAllianceId !== null &&
         attackerAllianceId === (await repositories.alliances.allianceOf(targetId));

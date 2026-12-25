@@ -44,10 +44,7 @@ export type BaseRepository = {
      * world. A retry must start a fresh transaction.
      */
     insert(base: Base): Promise<void>;
-    /**
-     * Loads `incoming` with the attacks on the base that have no stored result yet; `update`
-     * stores the result of each one a settle has landed.
-     */
+    /** Loads `incoming` with the attacks on the base that haven't landed yet. */
     findById(id: string): Promise<Base | null>;
     /** Immutable identity for authorizing work before planning its row locks. */
     findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null>;

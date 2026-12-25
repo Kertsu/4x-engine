@@ -91,14 +91,14 @@ it("reads allies who garrison each other for hours like any base", async () => {
     state.now = addSeconds(state.now, HOURS_AWAY * 3600);
     const read = await queriesOf(() => first.call("GET", ""));
 
-    // It asks once for all its troops' fights, and loads no host.
+    // Not even its hosts, whose fights are saved with its troops.
     expect(loads(read)).toHaveLength(1);
     expect(read).toHaveLength(early.length);
     const others = await queriesOf(() => alone.call("GET", ""));
-    expect(read).toHaveLength(others.length + 1);
+    expect(read).toHaveLength(others.length);
 });
 
-it("reads them soon also when a rally landed at each and nobody saved it", async () => {
+it("reads them like any base also when a rally landed at each", async () => {
     const members = await circle();
     const leaders: Array<AttackPlayer> = [];
     for (const [index, member] of members.entries()) {
@@ -108,16 +108,16 @@ it("reads them soon also when a rally landed at each and nobody saved it", async
         leaders.push(leader);
         state.now = addSeconds(state.now, 1);
     }
-    const quiet = await queriesOf(() => members[0].call("GET", ""));
 
     state.now = addSeconds(state.now, RALLY_WAIT_SECONDS + HOURS_AWAY * 3600);
-    // They have launched; that they landed is still worked out by whoever reads.
-    expect(await worker().processDue()).toMatchObject({ applied: 3 });
+    // Each launch, and the landing that it adds.
+    expect(await worker().processDue()).toMatchObject({ applied: 6 });
     const read = await queriesOf(() => members[0].call("GET", ""));
 
-    // Itself, and each host once to the time of the rally there, with a settle each.
-    expect(loads(read)).toHaveLength(3);
-    expect(read.length).toBeLessThan(3 * quiet.length);
+    expect(loads(read)).toHaveLength(1);
+    const alone = await attackPlayer(app, state, { at: [30, 0] });
+    await allianceOf(alone);
+    expect(read).toHaveLength((await queriesOf(() => alone.call("GET", ""))).length);
 
     for (const [index, member] of members.entries()) {
         const inbox = await member.inbox();
@@ -137,7 +137,7 @@ it("reads them soon also when a rally landed at each and nobody saved it", async
     }
 });
 
-it("lands a march with each host of a rally worked out once for everybody in it", async () => {
+it("lands an attack with nobody loaded but those in it, however much landed at their hosts", async () => {
     const members = await circle();
     for (const [index, member] of members.entries()) {
         const leader = await attackPlayer(app, state, { at: [20, 6 * index] });
@@ -154,6 +154,6 @@ it("lands a march with each host of a rally worked out once for everybody in it"
         return { statusCode: 200 };
     });
 
-    // The raider and the three allies, and each of these once more, to the rally there.
-    expect(loads(landing)).toHaveLength(4 + 3);
+    // The raider and the three allies.
+    expect(loads(landing)).toHaveLength(4);
 });

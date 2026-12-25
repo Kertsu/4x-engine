@@ -746,10 +746,8 @@ export const nodeArrivals = pgTable(
 );
 
 /**
- * Every march sent against a base, read by the defender as its `incoming` attacks. Written once
- * when the march is sent; `result` is filled in once, by the defender's first save past the
- * landing; deleted when the march is recalled before arriving, or by pruning once both sides
- * have saved past it.
+ * Every march sent and every rally started against a base, read by the defender as its `incoming`
+ * attacks. Written once then, and deleted when it lands, is ended or is called back.
  */
 export const baseAttacks = pgTable(
     "base_attacks",
@@ -765,19 +763,19 @@ export const baseAttacks = pgTable(
         loadPercent: doublePrecision("load_percent"),
         rallyId: uuid("rally_id").references(() => rallies.id),
         /**
-         * True for a march's attack, whose landing is on the list of arrivals; null for a rally's,
-         * which isn't yet. A server from before that leaves it out, so during a deploy it can't
-         * send an attack that nobody would land.
+         * Always true: it lands through the list of arrivals. A server from before that leaves it
+         * out, so during a deploy it can't send an attack or start a rally that nobody would land.
          */
-        scheduled: boolean("scheduled"),
+        scheduled: boolean("scheduled").notNull(),
+        /** Only set by such a server, when it landed the attack itself. */
         result: jsonb("result").$type<AttackResult>(),
     },
     (t) => [
         index("base_attacks_defender_base_id_idx").on(t.defenderBaseId),
         check(
             "base_attacks_deployment",
-            sql`(${t.rallyId} is null and ${t.scheduled} is not null and ${t.army} is not null and ${t.modifiers} is not null and ${t.loadPercent} is not null)
-                or (${t.rallyId} = ${t.marchId} and ${t.rallyId} is not null and ${t.scheduled} is null and ${t.army} is null and ${t.modifiers} is null and ${t.loadPercent} is null)`
+            sql`(${t.rallyId} is null and ${t.army} is not null and ${t.modifiers} is not null and ${t.loadPercent} is not null)
+                or (${t.rallyId} = ${t.marchId} and ${t.rallyId} is not null and ${t.army} is null and ${t.modifiers} is null and ${t.loadPercent} is null)`
         ),
     ]
 );

@@ -25,13 +25,14 @@ import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import type { BaseView } from "../base/base-view.js";
 import { getBaseAttackTarget } from "../march/base-attack-target.js";
 import { publishMarchDispatched } from "../march/march-dispatched.js";
-import { rallyReplayBaseIds } from "./rally-locks.js";
+import { rallyBaseIds } from "./rally-locks.js";
 import { publishRallyRecalled } from "./rally-recalled.js";
 import { toRallyViews, type RallyView } from "./rally-view.js";
 
 /**
  * Rally writes lock the alliance and every base in the rally, with its target: its launch, which a
- * start adds to the scheduled list, lists them, and its landing is worked out for them.
+ * start adds to the scheduled list, lists them, and so does its landing on a base, which the launch
+ * adds.
  * Two joiners cannot both reserve the last space.
  * Every operation throws `NOT_FOUND` for an unowned base or unknown rally.
  * Starting and joining publish `march.dispatched` for the march they send, and a leader's recall
@@ -158,24 +159,39 @@ export class RallyService {
             baseId,
             rallyId,
             async (base, rally, { now, settledTo, repositories }) => {
-                const { arrivals, rallies } = repositories;
-                const { launchId, leader, roster } = rally;
+                const { launchId, leader } = rally;
                 const at = rallyChangeTime(rally, settledTo, now);
                 recallRally(rally, baseId, at);
 
-                await rallies.recall(rally.id, baseId, at);
-                if (!roster) {
-                    // Called off before the launch, or without this base.
-                    await (leader.baseId === baseId
-                        ? arrivals.remove(launchId)
-                        : arrivals.removeBase(launchId, baseId));
-                }
+                await repositories.rallies.recall(rally.id, baseId, at);
                 if (leader.baseId === baseId) {
+                    await this.forgetArrival(repositories, rally);
                     publishRallyRecalled(repositories.domainEvents, rally);
+                } else {
+                    // Before the launch, which now goes without this base.
+                    await repositories.arrivals.removeBase(launchId, baseId);
                 }
                 return settleBase(this.pack, repositories, base, at);
             }
         );
+    }
+
+    /**
+     * Takes the arrival that is still to come of a rally that its leader calls off or back from the
+     * list, its launch or its landing on a base, and the rally from what the target sees coming.
+     */
+    private async forgetArrival(
+        { arrivals, attacks }: Pick<Repositories, "arrivals" | "attacks">,
+        { id, launchId, roster, target }: Rally
+    ): Promise<void> {
+        if (!roster) {
+            await arrivals.remove(launchId);
+        } else if ("baseId" in target) {
+            await arrivals.remove(id);
+        }
+        if ("baseId" in target) {
+            await attacks.take(id);
+        }
     }
 
     /** The alliance lock freezes joins. A disbanded alliance cannot gain joins, but can recall. */
@@ -201,7 +217,7 @@ export class RallyService {
             await alliances.lockById(allianceId);
 
             const planned = await getRally(repositories, rallyId);
-            const settledTo = await bases.lockByIds([baseId, ...rallyReplayBaseIds(planned)]);
+            const settledTo = await bases.lockByIds([baseId, ...rallyBaseIds(planned)]);
             const rally = await getRally(repositories, rallyId);
 
             return this.commands.runLocked(repositories, accountId, baseId, (base, now) =>

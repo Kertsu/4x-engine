@@ -1,8 +1,8 @@
-import type { MembershipChange, Rally, RallyDeployment, RallyRepository } from "@4x-engine/core";
+import type { Rally, RallyDeployment, RallyRepository } from "@4x-engine/core";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
-import { baseAttacks, marches, rallies, rallyJoins } from "../schema.js";
+import { arrivals, baseAttacks, marches, rallies, rallyJoins } from "../schema.js";
 
 type RallyRow = typeof rallies.$inferSelect;
 
@@ -108,43 +108,31 @@ export class PgRallyRepository implements RallyRepository {
         return this.withJoins(rows);
     }
 
-    async basesReplaying({ allianceId, baseIds, after }: MembershipChange): Promise<Array<string>> {
-        const changing = sql`any(${sql.param([...baseIds])}::uuid[])`;
-        const time = sql`${after.toISOString()}::timestamptz`;
-        // A rally, its attack and its leader's march have one id. A leader's come from its marches,
-        // which are indexed by base; a joiner's march has an id of its own.
+    async pruneOnBases(before: Date): Promise<number> {
         const { rows } = await this.db.execute<{ id: string }>(sql`
-            with landing as materialized (
-                select ${rallies}.id, leader_base_id, defender_base_id from ${rallies}
-                join ${baseAttacks} on march_id = ${rallies}.id
-                where launched and ${rallies}.id in (
-                    select march_id from ${baseAttacks}
-                    where defender_base_id = ${changing} and rally_id is not null
-                        and arrives_at > ${time}
-                    union
-                    select id from ${marches}
-                    where base_id = ${changing} and target_base_id is not null and rally_id = id
-                        and arrives_at > ${time}
+            select id from ${rallies}
+            where arrives_at < ${before.toISOString()}::timestamptz
+                and target->>'baseId' is not null
+                and not exists (
+                    select from ${arrivals} where ${arrivals.id} in (${rallies.id}, launch_id)
                 )
-            )
-            select leader_base_id as id from landing
-            union
-            select defender_base_id from landing
-            union
-            select base_id from ${rallyJoins} join landing on rally_id = landing.id where launched
-            union
-            select changed.id from unnest(${sql.param([...baseIds])}::uuid[]) as changed(id)
-            where exists (
-                select from ${rallies}
-                where alliance_id = ${allianceId}::uuid and arrives_at > ${time}
-                    and launched is not null and launch_at > ${time}
-                    and (leader_base_id = changed.id or exists (
-                        select from ${rallyJoins}
-                        where rally_id = ${rallies}.id and base_id = changed.id
-                    ))
-            )
+                and not exists (
+                    select from ${marches} where ${marches.id} = ${rallies.id} and result is null
+                )
+                and not exists (
+                    select from ${rallyJoins} join ${marches} on ${marches.id} = march_id
+                    where ${rallyJoins.rallyId} = ${rallies.id} and result is null
+                )
         `);
-        return rows.map(({ id }) => id);
+        const ids = rows.map(({ id }) => id);
+        if (ids.length === 0) {
+            return 0;
+        }
+
+        // Left by a server from before landings were on the list, which called such a rally off.
+        await this.db.delete(baseAttacks).where(inArray(baseAttacks.rallyId, ids));
+        await this.db.delete(rallies).where(inArray(rallies.id, ids));
+        return ids.length;
     }
 
     private async withJoins(rows: Array<RallyRow>): Promise<Array<Rally>> {

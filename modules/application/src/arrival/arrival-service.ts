@@ -23,7 +23,6 @@ import {
     type ContentPack,
     type Involvement,
     type ListedArrival,
-    type ReplayedBases,
     type ScheduledArrival,
     type UnitOfWork,
 } from "@4x-engine/core";
@@ -901,19 +900,15 @@ export class ArrivalService {
             }
         }
         trace.ending = purpose.type !== "apply";
-        // Nothing involving its bases comes before it, so they are read and saved at its place.
-        // Where their hosts have troops wasn't asked: one that a settle replays is checked when it
-        // is read.
+        // Nothing involving its bases comes before it, so they are read and saved at its place. Any
+        // other base is checked when it is read.
         const guard = new ArrivalGuard([...this.kinds.values()], repositories, () => arrival);
         guard.knowFirst(baseIds, arrival);
         const guarded = guard.guard(repositories);
         const settled = new Map<string, Base>();
-        // A march's attack lands within its target's settle, so that what else happens at that
-        // instant keeps its place before or after it. One that is ended doesn't land.
-        const landing = trace.ending ? [] : [id];
-        // Nothing is saved until all are settled, so a host with a rally is worked out once for
-        // all of them.
-        const replayed: ReplayedBases = new Map();
+        // An attack lands within its target's settle, so that what else happens at that instant
+        // keeps its place before or after it. One that is ended doesn't land.
+        const landing = trace.ending ? undefined : id;
         for (const baseId of baseIds) {
             const base = await guarded.bases.findById(baseId);
             if (!base) {
@@ -921,7 +916,7 @@ export class ArrivalService {
             }
             settled.set(
                 baseId,
-                await settleBase(this.pack, guarded, base, arrival.dueAt, { landing, replayed })
+                await settleBase(this.pack, guarded, base, arrival.dueAt, { landing })
             );
         }
         const context = { pack: this.pack, arrival, bases: settled, repositories: guarded };

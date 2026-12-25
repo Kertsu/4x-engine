@@ -164,33 +164,13 @@ it("loads a base without reading a table in full", async () => {
     expect(new Set(readInFull)).toEqual(new Set(READ_IN_FULL));
 }, 120_000);
 
-it("finds what a membership change alters without reading a table in full", async () => {
-    const { database, plans, base } = await recordPlans();
-
-    const replaying = await new PgUnitOfWork(database).run(async ({ alliances, rallies }) =>
-        rallies.basesReplaying({
-            allianceId: await alliances.allianceOf(base.id),
-            baseIds: [base.id],
-            after: savedAt,
-        })
-    );
-
-    // Its own rally on its enemy, and that one's on it, but not its ally's, which it only joined.
-    expect(replaying).toHaveLength(2);
-    const nodes = plans.flatMap(nodesOf);
-    expect(nodes.map((node) => node["Relation Name"])).toEqual(
-        expect.arrayContaining(["base_attacks", "marches", "rallies", "rally_joins"])
-    );
-    expect(nodes.filter(readsInFull)).toEqual([]);
-}, 120_000);
-
 it("finds who is in a march's attack without reading a table in full", async () => {
     const { database, plans, base } = await recordPlans();
     const stationed = (await database.select().from(schema.reinforcements)).find(
         ({ hostBaseId }) => hostBaseId === base.id
     )!;
     const incoming = (await database.select().from(schema.baseAttacks)).find(
-        ({ defenderBaseId, scheduled }) => defenderBaseId === base.id && scheduled
+        ({ defenderBaseId, rallyId }) => defenderBaseId === base.id && !rallyId
     )!;
     plans.length = 0;
 
@@ -199,8 +179,6 @@ it("finds who is in a march's attack without reading a table in full", async () 
         expect(await attacks.defendingAllyIds(marchId)).toEqual([stationed.senderBaseId]);
         expect(await attacks.targetIds(attackerBaseId, marchId)).toEqual([]);
         expect(await reinforcements.hostsOf([stationed.senderBaseId])).toEqual([base.id]);
-        const fights = await reinforcements.fightsOf([stationed.id]);
-        expect(fights.get(stationed.id)).toEqual({ defences: [], unsavedAt: [after(600)] });
     });
 
     const nodes = plans.flatMap(nodesOf);
@@ -416,6 +394,7 @@ async function insertTravel(
             defenderBaseId: enemy.id,
             attackerBaseId: base.id,
             arrivesAt,
+            scheduled: true,
         },
         {
             marchId: enemyRallyId,
@@ -423,6 +402,7 @@ async function insertTravel(
             defenderBaseId: base.id,
             attackerBaseId: enemy.id,
             arrivesAt,
+            scheduled: true,
         },
         {
             ...arrival,

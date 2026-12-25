@@ -124,21 +124,22 @@ export function alliedBy(history: Array<Membership>): Allied {
 /**
  * When a membership change made at `now` takes effect: not before any of `lastChanges`, when the
  * changing bases joined (for a departure) or left (for a join), nor before the moment that one of
- * `replayingIds` has been saved up to (`settledTo`), the bases that work out a rally or a fight
- * with it. A server whose clock is ahead may have dated either past this one's clock. A change
- * dated before the last one would put a base in two alliances at once, or out of one before it
- * joined; one dated before a saved fight would give the bases that aren't saved yet another result.
+ * `baseIds` has been saved up to (`settledTo`): the changing bases, and those whose troops the
+ * change sends home. A server whose clock is ahead may have dated either past this one's clock. A
+ * change dated before the last one would put a base in two alliances at once, or out of one before
+ * it joined; one dated before a launch or a fight that is saved would contradict who was allied
+ * then.
  */
 export function membershipChangeTime(
     now: Date,
     lastChanges: ReadonlyArray<Date>,
     settledTo: ReadonlyMap<string, Date>,
-    replayingIds: ReadonlyArray<string>
+    baseIds: ReadonlyArray<string>
 ): Date {
     return latestDate(
         now,
         ...lastChanges,
-        ...replayingIds.map((baseId) => settledTo.get(baseId) ?? now)
+        ...baseIds.map((baseId) => settledTo.get(baseId) ?? now)
     );
 }
 
@@ -182,8 +183,8 @@ export function requireCooldownOver(
 
 /**
  * The cut for pruning stints: those that ended before it can't matter again. Replays only ask who
- * was allied at retained node arrivals and unsaved attacks, and an arrival on the list, such as a
- * rally's launch, asks it for its own time, however late it is processed. A cooldown only reads
+ * was allied at retained node arrivals, and an arrival on the list, such as a rally's launch or an
+ * attack, asks it for its own time, however late it is processed. A cooldown only reads
  * stints that ended within it (from `now` minus `allianceCooldownSeconds`). A freeze asks who was
  * in a ranked alliance at a window's end, so no stint goes that ended after `frozenThrough` (null:
  * before any freeze, so none goes). The cut is the earliest of those and `horizon`.
@@ -194,7 +195,6 @@ export function membershipPruneBefore(
     limits: {
         horizon: Date;
         earliestNodeArrival: Date | null;
-        earliestPendingAttack: Date | null;
         earliestWaitingArrival: Date | null;
         frozenThrough: Date | null;
     }
@@ -203,7 +203,6 @@ export function membershipPruneBefore(
     const stillAsked = [
         limits.horizon,
         limits.earliestNodeArrival,
-        limits.earliestPendingAttack,
         limits.earliestWaitingArrival,
         limits.frozenThrough ?? new Date(0),
         cooldownStart,

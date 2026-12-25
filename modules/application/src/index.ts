@@ -126,6 +126,7 @@ export * from "./notification/notification-view.js";
 export * from "./quest/quest-service.js";
 export * from "./quest/quest-view.js";
 export * from "./rally/launch-arrivals.js";
+export * from "./rally/rally-landing-arrivals.js";
 export * from "./rally/rally-service.js";
 export * from "./rally/rally-view.js";
 export * from "./receipt/product-view.js";

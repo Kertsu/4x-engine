@@ -1,11 +1,17 @@
 import { scheduleArrival, type ScheduledArrival } from "../arrival/arrival.js";
-import { replaceMarch, type Base } from "../base/base.js";
+import { replaceMarch, unresolvedMarch, type Base } from "../base/base.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { fileReport } from "../report/report.js";
 import { rallyTurnaround, turnedMarch, type Rally } from "./rally.js";
 
-/** The kind of a rally's launch on the scheduled list. */
+/** The kind of the launch of a rally on a spawn on the scheduled list. */
 export const LAUNCH_ARRIVAL_KIND = "rally-launch";
+
+/**
+ * The kind of the launch of a rally on a base. A server from before the landing was on the list
+ * knows only the other one: it would launch this rally without adding its landing.
+ */
+export const BASE_LAUNCH_ARRIVAL_KIND = "base-rally-launch";
 
 /**
  * The place of a rally's launch on the scheduled list. It lists everyone in the rally, and the
@@ -23,7 +29,7 @@ export function launchArrival({
 }: Rally): ScheduledArrival {
     return scheduleArrival({
         id: launchId,
-        kind: LAUNCH_ARRIVAL_KIND,
+        kind: "baseId" in target ? BASE_LAUNCH_ARRIVAL_KIND : LAUNCH_ARRIVAL_KIND,
         stage: "rallyLaunch",
         dueAt: launchAt,
         baseIds: [
@@ -41,20 +47,23 @@ export function launchArrival({
  * set out. Any other base stays as it is.
  */
 export function rallyLaunched(pack: ContentPack, base: Base, rally: Rally): Base {
-    const march = marchInRally(base, rally.id);
+    const march = unresolvedMarch(base, rally.id);
     const turn = march && rallyTurnaround(pack, rally, march.id, rally.launchAt);
 
     return turn ? replaceMarch(base, turnedMarch(march, turn)) : base;
 }
 
-/** Tells a base in the rally that it never set out, as its launch couldn't be processed. */
-export function reportRallyReturned(base: Base, { id, leader, target, launchAt }: Rally): Base {
+/**
+ * Tells a base in the rally that all of them turned back at `at` without a fight, as the launch or
+ * the landing couldn't be processed.
+ */
+export function reportRallyReturned(base: Base, { id, leader, target }: Rally, at: Date): Base {
     const targetBaseId = "baseId" in target ? target.baseId : null;
     const reports = fileReport(base.reports, {
         // Not the rally's own id: the leader's report of the march coming home has that.
         id: `${id}:returned`,
         type: "rally.returned",
-        at: launchAt,
+        at,
         profileBaseIds: [leader.baseId, ...(targetBaseId ? [targetBaseId] : [])],
         payload: {
             rallyId: id,
@@ -64,9 +73,4 @@ export function reportRallyReturned(base: Base, { id, leader, target, launchAt }
         },
     });
     return { ...base, reports };
-}
-
-/** The base's march in the rally, while it has no result. */
-export function marchInRally(base: Pick<Base, "marches">, rallyId: string) {
-    return base.marches.find((march) => march.rally?.id === rallyId && !march.result);
 }

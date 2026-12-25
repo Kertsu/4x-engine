@@ -64,6 +64,7 @@ export type PruneCounts = {
     settledBases: number;
     spawnArrivals: number;
     nodeArrivals: number;
+    /** Rallies on bases that are over. */
     baseAttacks: number;
     reinforcements: number;
     scouts: number;
@@ -114,12 +115,12 @@ type PrunePass = {
  * Responsible for deleting rows no settle or read can need again, keys of old actions, and
  * sessions past their time (see docs/content-pack/pruning.md). A spawn's rows on one world's map
  * are cut at spawnPruneBefore and a node's at nodePruneBefore, each limited to `margin` before now
- * and to the earliest arrival of any saved march there that has no result yet; a rally's attack
- * goes once every side has saved past it. Each step (one target on one map, or the attacks) runs
- * alone (see UnitOfWork.tryAlone), so no request is part-way through a read when rows it loads go:
- * one that loaded a march without a result, just before another saved it, finishes first. Requests
- * wait only for one short step, and a step that can't start within about a second is skipped. Safe
- * to run at any time and from several servers.
+ * and to the earliest arrival of any saved march there that has no result yet; a rally on a base
+ * goes once everyone in it has a saved result. Each step (one target on one map, or the rallies)
+ * runs alone (see UnitOfWork.tryAlone), so no request is part-way through a read when rows it loads
+ * go: one that loaded a march without a result, just before another saved it, finishes first.
+ * Requests wait only for one short step, and a step that can't start within about a second is
+ * skipped. Safe to run at any time and from several servers.
  */
 export class PruneService {
     constructor(
@@ -149,8 +150,10 @@ export class PruneService {
             alliances.pruneRoleStints(allianceRewardCutoff(this.pack, this.clock.now()))
         );
 
-        // A rally's attack stays until its defender and every participant have saved their results.
-        const baseAttacks = await this.runStep(pass, ({ attacks }) => attacks.prune(horizon));
+        // An attack goes when it lands; the rally stays until all in it have saved their results.
+        const baseAttacks = await this.runStep(pass, ({ rallies }) =>
+            rallies.pruneOnBases(horizon)
+        );
         const reinforcements = await this.runStep(pass, (repositories) =>
             repositories.reinforcements.prune(horizon)
         );
@@ -311,7 +314,6 @@ export class PruneService {
             const before = membershipPruneBefore(this.pack, this.clock.now(), {
                 horizon: pass.horizon,
                 earliestNodeArrival: await repositories.nodes.earliest(),
-                earliestPendingAttack: await repositories.attacks.earliestPending(),
                 earliestWaitingArrival: await repositories.arrivals.earliestDue(),
                 frozenThrough: await this.frozenThrough(repositories),
             });

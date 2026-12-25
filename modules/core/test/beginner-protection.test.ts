@@ -281,19 +281,17 @@ describe("the forfeit", () => {
     });
 });
 
-const sources = (bases: Array<Base>): SettleSources => ({
-    base: async (id) => bases.find((base) => base.id === id) ?? null,
+const sources: SettleSources = {
     spawnArrivals: async () => [],
     transferArrivals: async () => [],
     scouts: { arrivals: async () => [], result: async () => null },
     rallies: async () => [],
     nodeArrivals: async () => [],
-    attackResult: async () => null,
     memberships: async () => [],
     eventSchedules: async () => [],
     savedWindows: async () => [],
     alliancePoints: async () => [],
-});
+};
 
 const building = (endsAt: Date): Base => ({
     ...levels([2, 0]),
@@ -311,7 +309,7 @@ async function landed(running: ContentPack, attacker: Base, target: Base): Promi
     await landAttacks(
         {
             pack: running,
-            sources: sources([attacker, target]),
+            sources,
             ids: () => world.keys(),
             load: (id) => world.get(id)!,
             save: (base) => world.set(base.id, base),
@@ -375,7 +373,7 @@ describe("a march that lands", () => {
             ...beginner,
             incoming: [attackOf(unprotecting, attacker, attacker.marches[0])],
         };
-        const acted = attackFrom(settle(pack, target, at(60), { landing: ["march"] }), at(60));
+        const acted = attackFrom(settle(pack, target, at(60), { landing: "march" }), at(60));
         expect(acted.incoming[0].result).toEqual({ outcome: "no-target" });
         expect(isShielded(acted, 60)).toBe(false);
     });
@@ -413,11 +411,10 @@ describe("a later pack", () => {
             incoming: [attackOf(unprotecting, attacker, attacker.marches[0])],
         };
         const [attacking, defending] = await landed(unprotecting, attacker, target);
-        const read = sources([attacking, defending]);
 
         // Each is read again only once the new pack is live, which protects the target then.
-        const home = await settleWith(pack, read, attacking, at(DAY / 2));
-        const robbed = await settleWith(pack, read, defending, at(DAY / 2));
+        const home = await settleWith(pack, sources, attacking, at(DAY / 2));
+        const robbed = await settleWith(pack, sources, defending, at(DAY / 2));
 
         expect(isShielded(robbed, 60)).toBe(true);
         const { result, returned } = home.marches[0];
