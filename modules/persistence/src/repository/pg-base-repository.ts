@@ -161,7 +161,11 @@ export class PgBaseRepository implements BaseRepository {
     async findById(id: string): Promise<Base | null> {
         const { bases, reinforcements } = schema;
         const rows = await this.db
-            .select({ base: bases, commanders: commandersColumn(), reinforcement: reinforcements })
+            .select({
+                base: bases,
+                commanders: commandersColumn(id),
+                reinforcement: reinforcements,
+            })
             .from(bases)
             .leftJoin(reinforcements, reinforcementsForBase(bases.id, bases.resourcesAt))
             .where(eq(bases.id, id))
