@@ -1,51 +1,72 @@
-import type { MapPoint, MapPointRepository, MapPointState } from "@4x-engine/core";
-import { and, eq, gt, inArray } from "drizzle-orm";
+import type { MapPoint, MapPointRepository, MapPointState, ShownMapPoint } from "@4x-engine/core";
+import { and, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
-import { mapPoints } from "../schema.js";
+import { mapPoints, marches } from "../schema.js";
 
 export class PgMapPointRepository implements MapPointRepository {
     constructor(private readonly db: Executor) {}
 
     async find({ worldId, pointId }: MapPoint): Promise<MapPointState | null> {
-        const [state] = await this.db
-            .select({ asOf: mapPoints.asOf, backAt: mapPoints.backAt })
+        const { asOf, backAt, left, holder } = mapPoints;
+        const [row] = await this.db
+            .select({ asOf, backAt, left, holder })
             .from(mapPoints)
             .where(and(eq(mapPoints.worldId, worldId), eq(mapPoints.pointId, pointId)));
 
-        return state ?? null;
+        return row
+            ? { ...row, holder: row.holder && { ...row.holder, since: new Date(row.holder.since) } }
+            : null;
     }
 
-    async save({ worldId, pointId }: MapPoint, { asOf, backAt }: MapPointState): Promise<void> {
+    async save({ worldId, pointId }: MapPoint, state: MapPointState): Promise<void> {
+        const { holder } = state;
+        const row = {
+            ...state,
+            holder: holder && { ...holder, since: holder.since.toISOString() },
+            holderMarchId: holder?.marchId ?? null,
+        };
         await this.db
             .insert(mapPoints)
-            .values({ worldId, pointId, asOf, backAt })
-            .onConflictDoUpdate({
-                target: [mapPoints.worldId, mapPoints.pointId],
-                set: { asOf, backAt },
-            });
+            .values({ worldId, pointId, ...row })
+            .onConflictDoUpdate({ target: [mapPoints.worldId, mapPoints.pointId], set: row });
     }
 
-    async findGone(
+    heldBy(baseIds: ReadonlyArray<string>, marchId?: string): Promise<Array<MapPoint>> {
+        return this.db
+            .select({ worldId: mapPoints.worldId, pointId: mapPoints.pointId })
+            .from(mapPoints)
+            .innerJoin(marches, eq(marches.id, mapPoints.holderMarchId))
+            .where(
+                and(
+                    inArray(marches.baseId, [...baseIds]),
+                    marchId === undefined ? undefined : eq(marches.id, marchId)
+                )
+            );
+    }
+
+    async findChanged(
         worldId: string,
         at: Date,
         pointIds?: ReadonlyArray<string>
-    ): Promise<ReadonlyMap<string, Date>> {
+    ): Promise<ReadonlyMap<string, ShownMapPoint>> {
         if (pointIds?.length === 0) {
             return new Map();
         }
 
+        const { pointId, backAt, left, holder } = mapPoints;
+        const holderBaseId = sql<string | null>`${holder} ->> 'baseId'`;
         const rows = await this.db
-            .select({ pointId: mapPoints.pointId, backAt: mapPoints.backAt })
+            .select({ pointId, backAt, left, holderBaseId })
             .from(mapPoints)
             .where(
                 and(
                     eq(mapPoints.worldId, worldId),
-                    gt(mapPoints.backAt, at),
-                    pointIds && inArray(mapPoints.pointId, [...pointIds])
+                    or(gt(backAt, at), isNotNull(left)),
+                    pointIds && inArray(pointId, [...pointIds])
                 )
             );
 
-        return new Map(rows.flatMap(({ pointId, backAt }) => (backAt ? [[pointId, backAt]] : [])));
+        return new Map(rows.map(({ pointId: id, ...shown }) => [id, shown]));
     }
 }

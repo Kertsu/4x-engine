@@ -210,7 +210,6 @@ describe("alliances", () => {
     describe("pruning stints", () => {
         const limits = {
             horizon: at(1000),
-            earliestNodeArrival: null,
             earliestWaitingArrival: null,
             frozenThrough: at(5000),
         };
@@ -222,14 +221,8 @@ describe("alliances", () => {
             expect(membershipPruneBefore(cooling, at(1200), limits)).toEqual(at(1000));
         });
 
-        it("cuts at the earliest replay still asking, or the horizon", () => {
+        it("cuts at the earliest arrival still on the list, or the horizon", () => {
             expect(membershipPruneBefore(pack, at(2000), limits)).toEqual(at(1000));
-            expect(
-                membershipPruneBefore(pack, at(2000), {
-                    ...limits,
-                    earliestNodeArrival: at(800),
-                })
-            ).toEqual(at(800));
             expect(
                 membershipPruneBefore(pack, at(2000), {
                     ...limits,

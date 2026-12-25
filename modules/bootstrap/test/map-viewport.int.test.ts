@@ -476,6 +476,7 @@ it.each([1, 2, 3])(
         const sent = await holder.post("/marches", gather);
         expect(sent.statusCode).toBe(201);
         now = new Date(sent.json<{ marches: Array<{ arrivesAt: string }> }>().marches[0].arrivesAt);
+        await world.app.inject({ url: `/bases/${holder.id}`, headers: holder.headers });
         expect((await viewOf(world, world.firstWorld)).nodes).toContainEqual(
             expect.objectContaining({ id: gather.nodeId, occupiedBy: holder.id })
         );

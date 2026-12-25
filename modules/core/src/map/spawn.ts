@@ -52,7 +52,7 @@ export function landAtSpawn(
 
     const { winner, results } = fight(pack, { leaderBaseId, attackers }, defenders);
     const backAt = winner === "attacker" ? addSeconds(at, spawn.respawnSeconds) : null;
-    return { results, state: { asOf: at, backAt } };
+    return { results, state: { asOf: at, backAt, left: null, holder: null } };
 }
 
 function fight(

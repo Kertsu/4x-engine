@@ -177,7 +177,7 @@ Boot is not involved: a schedule is rejected when created if a slot's options ar
 
 ## Points, claims and delivery
 
-A base's points per window are counters (`event_progress`), added to when a settle records a fact, because pruning later deletes the arrival rows the facts came from. A base claims a reached tier while the window is `active` or `ended`; each tier at most once (`event_claims`). Resources are credited up to their [storage caps](README.md#resources), as gathering does.
+A base's points per window are counters (`event_progress`), added to when a settle records a fact, because what the facts came from isn't kept. A base claims a reached tier while the window is `active` or `ended`; each tier at most once (`event_claims`). Resources are credited up to their [storage caps](README.md#resources), as gathering does.
 
 At `endsAt + claimSeconds`, the base's next settle credits every reached tier it hasn't claimed, at once, and files one `event.rewarded` report (id `event:<windowId>`, dated then) with payload `{ eventId, templateId, points, tiers, reward: { resources, items } }`. This happens once; a base with nothing left to deliver gets no report.
 

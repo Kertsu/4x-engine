@@ -285,7 +285,6 @@ const sources: SettleSources = {
     transferArrivals: async () => [],
     scouts: { arrivals: async () => [], result: async () => null },
     rallies: async () => [],
-    nodeArrivals: async () => [],
     memberships: async () => [],
     eventSchedules: async () => [],
     savedWindows: async () => [],

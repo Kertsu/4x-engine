@@ -239,10 +239,7 @@ export function fromMarchRow(row: MarchRow): March {
         target: { x: row.targetX, y: row.targetY },
         army: row.army,
         modifiers: row.modifiers,
-        gather: row.gather && {
-            ...row.gather,
-            recalledAt: row.gather.recalledAt ? new Date(row.gather.recalledAt) : null,
-        },
+        gather: row.gather,
         ...(row.rallyId &&
             row.rallyLaunchAt && {
                 rally: {
@@ -262,11 +259,10 @@ export function fromMarchRow(row: MarchRow): March {
 }
 
 export function toMarchRow(baseId: string, march: March): MarchRow {
-    const { target, gather, rally, ...rest } = march;
+    const { target, rally, ...rest } = march;
 
     return {
         ...rest,
-        gather: gather && { ...gather, recalledAt: gather.recalledAt?.toISOString() ?? null },
         rallyId: rally?.id ?? null,
         rallyLaunchAt: rally?.launchAt ?? null,
         rallyParticipantBaseIds: rally?.participantBaseIds ?? null,

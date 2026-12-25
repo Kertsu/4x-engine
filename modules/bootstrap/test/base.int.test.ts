@@ -88,7 +88,6 @@ beforeAll(async () => {
     // database would keep the previous run's. Migrations have run by now.
     const { db, close } = connect(url);
     await db.delete(schema.mapPoints);
-    await db.delete(schema.nodeArrivals);
     await close();
 }, 120_000);
 
@@ -764,10 +763,10 @@ describe("base flow against Postgres", () => {
 
         advanceTo(m.arrivesAt);
         clock.advance(10);
-        const node = (await getMap(c.headers)).nodes.find((n: { id: string }) => n.id === "node-1");
-        expect(node).toMatchObject({ resource: "beta", left: 300, occupiedBy: c.id });
         const gathering = (await c.get()).marches.find((x: { id: string }) => x.id === m.id);
         expect(gathering.phase).toBe("gathering");
+        const node = (await getMap(c.headers)).nodes.find((n: { id: string }) => n.id === "node-1");
+        expect(node).toMatchObject({ resource: "beta", left: 300, occupiedBy: c.id });
 
         // Recalled after 10 s on the node: it brings home the 10 it has gathered.
         const recalled = await app.inject({
@@ -855,8 +854,8 @@ describe("base flow against Postgres", () => {
         expect(shared.result).toEqual({ outcome: "occupied" });
         expect((await inbox(allied.first)).some((r) => r.type === "march.attacked")).toBe(false);
 
-        // Left at the very moment the second march arrived, which a read has already replayed as
-        // allied: that result must stand.
+        // Left at the very moment the second march arrived, which a read has already saved
+        // as allied: that result must stand.
         await alliance(two, "/leave");
         expect(
             (await allied.second.get()).marches.find(
@@ -905,7 +904,6 @@ describe("base flow against Postgres", () => {
         expect(res.statusCode).toBe(200);
         expect(res.json()).toMatchObject({
             settledBases: expect.any(Number),
-            nodeArrivals: expect.any(Number),
             rallies: expect.any(Number),
             memberships: expect.any(Number),
         });
@@ -2503,11 +2501,6 @@ describe("timed events", () => {
         // through a prune that runs past the margin and the cooldown.
         clock.advance(3600 + 600);
         expect((await alliance(gatherer, "/kick", { baseId: idle.id })).statusCode).toBe(200);
-        // A later gather lets the prune cut the node's earlier rows, which would hold stints back.
-        clock.advance(600);
-        expect((await gather()).statusCode).toBe(201);
-        clock.advance(1200);
-        await inbox(gatherer);
         clock.advance(COOLDOWN_SECONDS + 25 * 3600);
         expect((await prune()).statusCode).toBe(200);
 

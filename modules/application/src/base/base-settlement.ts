@@ -14,7 +14,6 @@ import { snapshotReportProfiles } from "../report/report-profiles.js";
 export function settleSourcesOf(repositories: Repositories): SettleSources {
     return {
         rallies: (ids) => repositories.rallies.findByIds(ids),
-        nodeArrivals: (upTo, points) => repositories.nodes.arrivals(upTo, points),
         memberships: (baseIds) => repositories.alliances.memberships(baseIds),
         eventSchedules: (worldId) => repositories.events.schedules(worldId),
         savedWindows: (ids) => repositories.events.savedWindows(ids),
@@ -22,10 +21,7 @@ export function settleSourcesOf(repositories: Repositories): SettleSources {
     };
 }
 
-/**
- * Settles a base to `now`. The outcomes of its marches at nodes depend on who else reached those
- * (see settleWith).
- */
+/** Settles a base to `now`, with what it shares with others (see settleWith). */
 export async function settleBase(
     pack: ContentPack,
     repositories: Repositories,

@@ -7,7 +7,6 @@ import {
     attackOf,
     foundBase,
     hospitalFor,
-    nodeArrivalOf,
     parseContentPack,
     resolveCombat,
     setFormation,
@@ -24,6 +23,7 @@ import {
     type Base,
     type MarchResult,
 } from "../src/index.js";
+import { NodeScene } from "./node-landings.js";
 import { settleWithHunts as settle } from "./spawn-landings.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -181,7 +181,7 @@ describe("hospitals", () => {
         expect(landed.reports.at(-1)?.payload.wounded).toEqual({ "unit-a": Math.floor(lost / 2) });
     });
 
-    it("wounds a beaten gatherer from the node's replayed rows", () => {
+    it("wounds a beaten gatherer once it is home", () => {
         const pack = packWith(100, 100);
         const at6 = (id: string, units: Army) => ({
             ...base(pack, id, 4, units),
@@ -201,12 +201,11 @@ describe("hospitals", () => {
             { "unit-a": 3 },
             at(10)
         );
-        const rows = [a, b].flatMap((c) => c.marches.map((m) => nodeArrivalOf(c.id, m)));
+        const nodes = new NodeScene(pack, [a, b]).runTo(at(1000));
         // b lands at 70 and beats a's lone unit-a, which is wounded when it gets home at 130.
-        const holder = settle(pack, a, at(1000), { nodeArrivals: rows });
-        expect(holder.wounded).toEqual({ "unit-a": 1 });
+        expect(nodes.base("a").wounded).toEqual({ "unit-a": 1 });
         // b won without a loss and gathers on; it has nothing to wound.
-        const winner = settle(pack, b, at(1000), { nodeArrivals: rows });
+        const winner = nodes.base("b");
         expect(winner.marches[0].result).toMatchObject({
             outcome: "gathered",
             losses: { "unit-a": 0 },

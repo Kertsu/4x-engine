@@ -55,7 +55,7 @@ import { AllianceReader } from "./read-alliance.js";
  * Responsible for alliances: founding, open joins, requests to join, leaving and kicking.
  * Membership changes are dated `now`, or later when a server whose clock is ahead has made the
  * base's last one or saved a base they matter to (see membershipChangeTime), so a base's stints
- * don't overlap and replays of earlier arrivals keep the alliances they saw.
+ * don't overlap and an arrival processed late still finds the alliances of its time.
  *
  * Every operation on a base throws `NOT_FOUND` for a base the account doesn't own.
  */

@@ -125,6 +125,7 @@ export * from "./profile/profile-view.js";
 export * from "./map/map-service.js";
 export * from "./map/map-view.js";
 export * from "./march/attack-arrivals.js";
+export * from "./march/node-arrivals.js";
 export * from "./march/spawn-arrivals.js";
 export * from "./march/march-service.js";
 export * from "./notification/notification-dispatcher.js";

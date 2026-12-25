@@ -8,6 +8,7 @@ import type {
 
 import type { ActionRepositories } from "../action/player-actions.js";
 import { attackArrivals } from "../march/attack-arrivals.js";
+import { gatheringEndArrivals, nodeMarchArrivals } from "../march/node-arrivals.js";
 import { spawnMarchArrivals } from "../march/spawn-arrivals.js";
 import { baseLaunchArrivals, spawnLaunchArrivals } from "../rally/launch-arrivals.js";
 import {
@@ -75,8 +76,7 @@ export type ArrivalKind = {
 
 /**
  * Every kind a server applies, the one place they are registered. A kind that isn't here is left
- * alone for a server that knows it (see ArrivalService). Marches to nodes are still settled lazily,
- * until their slice of #239 brings them here.
+ * alone for a server that knows it (see ArrivalService).
  */
 export const ARRIVAL_KINDS: ReadonlyArray<ArrivalKind> = [
     reinforcementArrivals,
@@ -84,6 +84,8 @@ export const ARRIVAL_KINDS: ReadonlyArray<ArrivalKind> = [
     transferArrivals,
     scoutArrivals,
     spawnMarchArrivals,
+    nodeMarchArrivals,
+    gatheringEndArrivals,
     spawnLaunchArrivals,
     baseLaunchArrivals,
     spawnRallyLandingArrivals,

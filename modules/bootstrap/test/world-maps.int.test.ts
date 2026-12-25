@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { placeBase, shieldSourcesOf, type ContentPack } from "@4x-engine/core";
-import { PgUnitOfWork, type Connection } from "@4x-engine/persistence";
+import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 
@@ -496,6 +496,7 @@ it("keeps a state of each spawn and node per world, and sends troops to the send
     advance(100);
     // The map waits for nobody and this server has no worker, so the hunter's own read lands it.
     await reportsOf(app, hunter);
+    await reportsOf(app, gatherer);
     const [first, second] = [await mapOf(app, firstWorld), await mapOf(app, secondWorld)];
     expect(first.spawns[0]).toMatchObject({ id: "spawn-1", up: false });
     expect(first.nodes[0]).toMatchObject({ id: "node-1", occupiedBy: gatherer.id });
@@ -510,6 +511,7 @@ it("keeps a state of each spawn and node per world, and sends troops to the send
         (await settler.post("/marches", { nodeId: "node-1", army: { "unit-a": 3 } })).statusCode
     ).toBe(201);
     advance(100);
+    await reportsOf(app, settler);
     expect((await mapOf(app, secondWorld)).nodes[0]).toMatchObject({ occupiedBy: settler.id });
     expect((await mapOf(app, firstWorld)).nodes[0]).toMatchObject({ occupiedBy: gatherer.id });
 
@@ -531,7 +533,7 @@ it("keeps a state of each spawn and node per world, and sends troops to the send
     }
 });
 
-it("prunes each world's nodes by that world's arrivals alone, and finds spawns by them", async () => {
+it("keeps what is left of each world's node through maintenance, and finds spawns by world", async () => {
     const world = await startWorld();
     const { app, database, firstWorld } = world;
     const secondWorld = await openWorld(app);
@@ -565,16 +567,13 @@ it("prunes each world's nodes by that world's arrivals alone, and finds spawns b
         headers: { authorization: "Bearer maintenance" },
     });
     expect(pruned.statusCode).toBe(200);
-    // Only World 1's first visits go: as one timeline, World 2's rows before them would too.
-    expect(pruned.json()).toMatchObject({ nodeArrivals: 1 });
-    const rowsOf = async (table: string, worldId: string) =>
-        (
-            await database.execute(
-                `select march_id from ${table} where world_id = '${worldId}' order by arrives_at`
-            )
-        ).rows.length;
-    expect(await rowsOf("node_arrivals", firstWorld)).toBe(1);
-    expect(await rowsOf("node_arrivals", secondWorld)).toBe(1);
+    // What is left of each world's node is its own: World 1's was emptied and gathered from again.
+    const nodes = await database.select().from(schema.mapPoints);
+    const nodeOf = (worldId: string) =>
+        nodes.find((point) => point.worldId === worldId && point.pointId === "node:node-1");
+    expect(nodeOf(firstWorld)).toMatchObject({ left: 200, holder: null });
+    expect(nodeOf(secondWorld)).toMatchObject({ left: 200, holder: null });
+    expect(nodeOf(firstWorld)!.asOf > nodeOf(secondWorld)!.asOf).toBe(true);
     // What World 2's players saw stays as it was.
     expect((await reportsOf(app, latecomer)).map(({ type }) => type)).toEqual(["march.no-target"]);
     expect((await reportsOf(app, rival)).map(({ type }) => type)).toEqual(["march.fought"]);

@@ -1,4 +1,3 @@
-import type { NodePoint } from "../gather/node.js";
 import type { Tile } from "../map/tile.js";
 import type { AnchorRange } from "../map/viewport.js";
 import type { BaseProfile, ProfileIdentity } from "../profile/base-profile.js";
@@ -194,15 +193,9 @@ export type BaseRepository = {
         anchors?: AnchorRange
     ): Promise<Array<MapBase>>;
     /**
-     * The earliest arrival of the saved marches without a result that target this node on its
-     * world's map, or null for none: no arrival row there from then on may be pruned, as those
-     * marches still replay them.
-     */
-    pendingSince(point: NodePoint): Promise<Date | null>;
-    /**
      * Bases whose saved state still waits on something that happened before `before`: a march
-     * without a result that arrived then, an attack that landed then with no result, or a
-     * reinforcement return that hasn't been saved.
+     * without a result that arrived then and doesn't hold a node, or a reinforcement return that
+     * hasn't been saved.
      */
     staleIds(before: Date): Promise<Array<string>>;
     /**
