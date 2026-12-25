@@ -79,9 +79,9 @@ export type WakeClaim = {
  */
 export type ArrivalRepository = {
     /**
-     * Adds an arrival. The caller already holds the locks of every base it lists; this takes the
-     * lock of its map point, so it waits for an arrival at the point that is being applied, and
-     * such an arrival waits for it. Throws for one that involves no base and no point.
+     * Adds an arrival. The caller already holds the locks of every base it lists; this shares the
+     * lock of its map point (see sharePoint), so it waits for an arrival at the point that is being
+     * applied, and such an arrival waits for it. Throws for one that involves no base and no point.
      */
     add(arrival: ScheduledArrival): Promise<void>;
     /** Reads it without locking anything; null when it's gone. */
@@ -97,6 +97,13 @@ export type ArrivalRepository = {
      * They are no rows: two points may share a lock, which only makes one wait for the other.
      */
     lockPoints(points: ReadonlyArray<MapPoint>, wait?: LockWait): Promise<void>;
+    /**
+     * Shares the lock of a map point until the transaction ends, at the same place in the order, for
+     * whoever adds an arrival there: they don't wait for each other, only for whoever has it with
+     * lockPoints, who waits for them and goes before those who ask to share it later. Never call
+     * lockPoints for the point after it: two who share it would wait for each other in a circle.
+     */
+    sharePoint(point: MapPoint): Promise<void>;
     /** Deletes it; returns whether it was there. */
     remove(id: string): Promise<boolean>;
     /**

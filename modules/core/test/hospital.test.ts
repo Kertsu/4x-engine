@@ -11,7 +11,6 @@ import {
     parseContentPack,
     resolveCombat,
     setFormation,
-    settle,
     settleWith,
     startAttack,
     startGather,
@@ -25,6 +24,7 @@ import {
     type Base,
     type MarchResult,
 } from "../src/index.js";
+import { settleWithHunts as settle } from "./spawn-landings.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
 const load = (f: string) => JSON.parse(readFileSync(new URL(f, dir), "utf8"));
@@ -157,7 +157,6 @@ describe("hospitals", () => {
         const b = base(pack, "b", 6, { "unit-a": 4 });
         world.set("b", setFormation(pack, b, 0, { army: { "unit-a": 4 }, defends: true }, t0));
         const src = {
-            spawnArrivals: async () => [],
             rallies: async () => [],
             memberships: async () => [],
             eventSchedules: async () => [],

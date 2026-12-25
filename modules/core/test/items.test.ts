@@ -3,14 +3,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
-    arrivalOf,
     DomainError,
     grantsFor,
     perkGrants,
-    replaySpawn,
     foundBase,
     parseContentPack,
-    settle,
     startMarch,
     startUpgrade,
     startResearch,
@@ -19,6 +16,7 @@ import {
     type Base,
     type MarchResult,
 } from "../src/index.js";
+import { settleWithHunts as settle } from "./spawn-landings.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
 const load = (f: string) => JSON.parse(readFileSync(new URL(f, dir), "utf8"));
@@ -311,23 +309,6 @@ describe("perk modifiers in march combat", () => {
         // Sent after the perk expired: no modifiers.
         const late = send(armed("c1", { "war-banner": 1 }), "m2", at(600));
         expect(late.marches[0].modifiers).toEqual([]);
-    });
-
-    it("replay the same whichever base is read first", () => {
-        const weak = send(armed("c1", {}), "m-weak");
-        const strong = send(armed("c2", { "war-banner": 1 }), "m-strong", at(1));
-        const arrivals = [arrivalOf(weak.marches[0]), arrivalOf(strong.marches[0])];
-        const results = (order: Array<Base>) =>
-            order.map((c) => {
-                const s = settle(pack, c, at(200), { spawnArrivals: arrivals });
-                return [s.id, winnerOf(s.marches[0].result)];
-            });
-        const ab = Object.fromEntries(results([weak, strong]));
-        expect(ab).toEqual(Object.fromEntries(results([strong, weak])));
-        expect(ab).toEqual({ c1: "defender", c2: "attacker" });
-        expect(
-            replaySpawn(pack, { worldId: "world", spawnId: "spawn-2" }, arrivals, at(200)).up
-        ).toBe(false);
     });
 });
 

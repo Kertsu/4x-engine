@@ -1,5 +1,5 @@
 import { sameBase, type Allied } from "../alliance/alliance.js";
-import { getMarch, replaceMarch, type Base } from "../base/base.js";
+import { replaceMarch, type Base } from "../base/base.js";
 import { advanceProduction } from "../base/economy.js";
 import { finishedJobs, withFinishedBuild, withFinishedResearch } from "../base/finished-levels.js";
 import type { ContentPack } from "../content/content-pack.js";
@@ -20,29 +20,25 @@ import type { Fact, FactKind } from "../fact/fact.js";
 import { recordBaseFact } from "../fact/record-fact.js";
 import type { NodeArrival } from "../gather/node.js";
 import { activePerks } from "../item/perk.js";
-import type { SpawnReplayArrival } from "../map/spawn.js";
-import { arrivalOf, type March } from "../march/march.js";
+import type { March } from "../march/march.js";
 import { dueQuestResets } from "../quest/quest-delivery.js";
 import {
-    getRallyReplay,
-    rallyLandingParticipants,
+    getRally,
     rallyStatusAt,
     rallyTurnaround,
     turnedMarch,
-    type RallyReplays,
+    type Rally,
 } from "../rally/rally.js";
 import { compareDates } from "../shared/time.js";
 import { attackLands } from "./attack-landing.js";
 import type { Completion } from "./completion.js";
-import { marchArrives, marchReturns, nodeCompletions } from "./march-completions.js";
+import { marchReturns, nodeCompletions } from "./march-completions.js";
 import { reinforcementDefences, reinforcementReturns } from "./reinforcement-returns.js";
 
 /** What a settle needs from outside the base; see settle. */
 export type SettleInputs = {
-    /** Other bases' arrivals at the spawns this base's marches target, up to `now`. */
-    spawnArrivals?: Array<SpawnReplayArrival>;
-    /** The rallies of the spawn timeline, and the incoming and outgoing ones. */
-    rallies?: RallyReplays;
+    /** The rallies of the base's marches without a result, and those on their way to it. */
+    rallies?: ReadonlyMap<string, Rally>;
     /**
      * The attack that lands in this settle, a march's or a rally's, by its arrival's id. Each lands
      * once, when that is processed, so a settle leaves every other one alone, however late it is.
@@ -64,14 +60,10 @@ export type SettleInputs = {
  * Lazily brings a base to `now`: finished jobs are applied in time order, and production runs
  * at the rates in force between them, so a finished build changes rates from its endsAt onward.
  *
- * `spawnArrivals` are other bases' arrivals at the spawns this base's marches target, up to
- * `now`. A march's outcome depends on who reached its spawn first, so leaving one out can change
- * results; the base's own ordinary marches are always included. Rally arrivals must be
- * supplied with their deployments and saved rosters in `rallies`.
- *
- * A march on another base, alone or in a rally, gets its result when its arrival is processed, and
- * so do the base's troops at a host that was attacked (see attackLandedAt). Until then such a march
- * stays unresolved; one whose return is due must have a result.
+ * A march to a spawn or another base, alone or in a rally, gets its result when its arrival is
+ * processed (see marchLanded), and so do the base's troops at a host that was attacked (see
+ * attackLandedAt). Until then such a march stays unresolved; one whose return is due must have a
+ * result. `rallies` say which of them turned back instead.
  *
  * `nodeArrivals` are every arrival, up to `now`, at the nodes this base's marches gather from.
  * Without them, marches that have reached a node are left as they are, so re-settling a base
@@ -131,7 +123,7 @@ export function settle(pack: ContentPack, base: Base, now: Date, inputs: SettleI
             "rallyId" in attack && !attack.result
                 ? {
                       ...attack,
-                      rallyStatus: rallyStatusAt(getRallyReplay(rallies, attack.rallyId), now),
+                      rallyStatus: rallyStatusAt(getRally(rallies, attack.rallyId), now),
                   }
                 : attack
         ),
@@ -241,48 +233,28 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
     return due;
 }
 
-/** Marches that arrive, leave their node or come home by `now`. */
+/** Marches that turn back with their rally, reach or leave their node, or come home by `now`. */
 function marchCompletions(
     pack: ContentPack,
     base: Base,
     now: Date,
     inputs: SettleInputs
 ): Array<Completion> {
-    const { spawnArrivals = [], rallies, nodeArrivals, allied = sameBase } = inputs;
+    const { rallies, nodeArrivals, allied = sameBase } = inputs;
     const due: Array<Completion> = [];
-
-    // The base's own marches without a result as of the last save, then everyone's rows. A
-    // recalled march never arrives, and older own marches come from the rows alone, so a replay
-    // of rows with an unneeded prefix pruned (see spawnPruneBefore) can't bring one back.
-    const spawnRows = [
-        ...base.marches
-            .filter((march) => march.spawnId !== null && !march.result && !march.rally)
-            .map(arrivalOf),
-        ...spawnArrivals,
-    ];
 
     for (const march of base.marches) {
         if (march.rally && !march.result) {
             if (rallies) {
-                due.push(...rallyCompletions(pack, march, now, { spawnRows, rallies }));
+                due.push(...rallyTurns(pack, march, now, rallies));
             }
             continue;
         }
-        const hasArrived = !march.result && march.arrivesAt <= now;
-
-        if (march.nodeId !== null && hasArrived) {
+        if (march.nodeId !== null && !march.result && march.arrivesAt <= now) {
             if (nodeArrivals) {
                 due.push(...nodeCompletions(pack, base, march, now, nodeArrivals, allied));
             }
             continue;
-        }
-
-        // A march on a base gets its result from its own arrival instead (see attackLandedAt).
-        if (hasArrived && march.spawnId !== null) {
-            due.push({
-                at: march.arrivesAt,
-                apply: (current) => marchArrives(pack, current, march.id, spawnRows, rallies),
-            });
         }
 
         if (!march.returned && march.returnsAt <= now) {
@@ -296,46 +268,29 @@ function marchCompletions(
     return due;
 }
 
-function rallyCompletions(
+/**
+ * The march of a rally that turned back: called off or back, or left behind at the launch. One that
+ * lands gets its result from the landing's arrival instead (see marchLanded).
+ */
+function rallyTurns(
     pack: ContentPack,
     march: March,
     now: Date,
-    inputs: {
-        spawnRows: Array<SpawnReplayArrival>;
-        rallies: RallyReplays;
-    }
+    rallies: ReadonlyMap<string, Rally>
 ): Array<Completion> {
-    const { spawnRows, rallies } = inputs;
-    const rally = getRallyReplay(rallies, march.rally!.id);
-    const turn = rallyTurnaround(pack, rally, march.id, now);
-    // One that lands on a base gets its result from its arrival instead (see attackLandedAt).
-    if (!turn && (march.arrivesAt > now || march.targetBaseId !== null)) {
+    const turn = rallyTurnaround(pack, getRally(rallies, march.rally!.id), march.id, now);
+    if (!turn) {
         return [];
     }
 
     const due: Array<Completion> = [
-        turn
-            ? {
-                  at: turn.at,
-                  apply: (current) => replaceMarch(current, turnedMarch(march, turn)),
-              }
-            : {
-                  at: march.arrivesAt,
-                  apply: (current) => {
-                      const landed = marchArrives(pack, current, march.id, spawnRows, rallies);
-                      const participantBaseIds = rallyLandingParticipants(rally).map(
-                          ({ baseId }) => baseId
-                      );
-                      return replaceMarch(landed, {
-                          ...getMarch(landed, march.id),
-                          rally: { ...march.rally!, participantBaseIds },
-                      });
-                  },
-              },
+        { at: turn.at, apply: (current) => replaceMarch(current, turnedMarch(march, turn)) },
     ];
-    const returnsAt = turn?.returnsAt ?? march.returnsAt;
-    if (returnsAt <= now) {
-        due.push({ at: returnsAt, apply: (current) => marchReturns(pack, current, march.id) });
+    if (turn.returnsAt <= now) {
+        due.push({
+            at: turn.returnsAt,
+            apply: (current) => marchReturns(pack, current, march.id),
+        });
     }
     return due;
 }

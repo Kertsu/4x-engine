@@ -222,16 +222,19 @@ export * from "./garrison/garrison-errors.js";
 export * from "./garrison/garrison-commands.js";
 
 export * from "./map/map-errors.js";
+export * from "./map/map-point.js";
+export * from "./map/map-point-repository.js";
 export * from "./map/placement.js";
 export * from "./map/same-map.js";
 export * from "./map/spawn.js";
-export * from "./map/spawn-repository.js";
 export * from "./map/tile.js";
 export * from "./map/viewport.js";
 
 export * from "./march/march.js";
 export * from "./march/march-result.js";
+export * from "./march/march-landing.js";
 export * from "./march/march-commands.js";
+export * from "./march/spawn-arrival.js";
 
 export * from "./rally/rally.js";
 export * from "./rally/rally-commands.js";

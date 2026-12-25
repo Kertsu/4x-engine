@@ -32,7 +32,7 @@ export type NodeArrival = NodePoint & {
     baseId: string;
     arrivesAt: Date;
     army: Army;
-    /** Snapshotted when the march was sent, like a spawn arrival's. */
+    /** Snapshotted when the march was sent, so that every replay agrees. */
     modifiers: Array<CombatModifier>;
     /** The sender's `load` percent when it was sent: raises what the march can carry. */
     loadPercent: number;
@@ -118,8 +118,8 @@ type Occupant = {
 };
 
 /**
- * Replays the arrivals at a node up to `now`, in arrival order (ties by march id), like
- * replaySpawn: only those on the node's own world's map. The first march to arrive takes the node
+ * Replays the arrivals at a node up to `now`, in arrival order (ties by march id): only those on
+ * the node's own world's map. The first march to arrive takes the node
  * and gathers `rate × (1 + speedPercent / 100)` per second until it carries its capacity
  * (carryCapacity of its survivors) or the pool runs dry, then leaves. A recall makes it leave
  * earlier with what it has. A later arrival that isn't `allied` fights the occupant's survivors:
@@ -347,10 +347,10 @@ class NodeReplay {
 }
 
 /**
- * Where a node's arrival rows can be cut on one world's map, like spawnPruneBefore: the latest
- * arrival time up to `limit` at which the node was full and nobody held it, so a replay that
- * starts there starts the same way. Pass the earliest arrival of a march without a stored result
- * as `limit` (or less).
+ * Where a node's arrival rows can be cut on one world's map without changing any later replay, if
+ * no reader still needs the result of a deleted row: the latest arrival time up to `limit` at which
+ * the node was full and nobody held it, so a replay that starts there starts the same way. Pass the
+ * earliest arrival of a march without a stored result as `limit` (or less).
  */
 export function nodePruneBefore(
     pack: ContentPack,

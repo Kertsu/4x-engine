@@ -15,20 +15,14 @@ import {
     type EventWindow,
 } from "../event/event.js";
 import type { NodeArrival, NodePoint } from "../gather/node.js";
-import type { SpawnPoint, SpawnReplayArrival } from "../map/spawn.js";
 import type { March } from "../march/march.js";
-import type { Rally, RallyReplays } from "../rally/rally.js";
+import type { Rally } from "../rally/rally.js";
 import { addSeconds } from "../shared/time.js";
 import { settle, type SettleInputs } from "./settle.js";
 
 /** Where settleWith reads what several bases share. The application backs it with repositories. */
 export type SettleSources = {
-    /** Arrivals at the given spawns, each on its world's map, at or before `upTo`. */
-    spawnArrivals(upTo: Date, points: Array<SpawnPoint>): Promise<Array<SpawnReplayArrival>>;
-    /**
-     * The rallies and their join rows for arrivals or still-outbound deployments, with the saved
-     * roster of each that has launched by the time settled to.
-     */
+    /** The rallies with these ids, with everyone in them. */
     rallies(ids: Array<string>): Promise<Array<Rally>>;
     /** Arrivals at the given nodes, each on its world's map, at or before `upTo`. */
     nodeArrivals(upTo: Date, points: Array<NodePoint>): Promise<Array<NodeArrival>>;
@@ -43,10 +37,10 @@ export type SettleSources = {
 };
 
 /**
- * Settles a base to `now` with everything its marches need besides the base: arrivals at the
- * spawns and nodes they target, and the rallies they are in. No other base is read: what a march
- * or a rally does to another base, and what the base's troops fought at a host, is saved for
- * everybody in it when its arrival is processed (see attackLandedAt).
+ * Settles a base to `now` with everything its marches need besides the base: arrivals at the nodes
+ * they target, and the rallies they are in. No other base is read: what a march or a rally does at
+ * a spawn or to another base, and what the base's troops fought at a host, is saved for everybody
+ * in it when its arrival is processed (see marchLanded and attackLandedAt).
  *
  * `landing` is the attack on the base that lands in this settle, by its arrival's id (see
  * SettleInputs.landing).
@@ -62,20 +56,13 @@ export async function settleWith(
     now: Date,
     { landing }: Pick<SettleInputs, "landing"> = {}
 ): Promise<Base> {
-    // Only once the base's march is there: until then it needs nothing of who reached the spawn.
-    const spawns = unresolvedTargets(base, (march) =>
-        march.spawnId === null || march.arrivesAt > now
-            ? null
-            : { worldId: march.worldId, spawnId: march.spawnId }
-    );
-    const spawnArrivals = spawns.length > 0 ? await sources.spawnArrivals(now, spawns) : [];
-    const rallyIds = [
+    const rallyIds = new Set([
         ...unresolvedTargets(base, (march) => march.rally?.id ?? null),
         ...base.incoming.flatMap((attack) =>
             !attack.result && "rallyId" in attack ? [attack.rallyId] : []
         ),
-    ];
-    const rallies = await rallyReplaysFor(sources, spawnArrivals, rallyIds);
+    ]);
+    const rallies = rallyIds.size > 0 ? await sources.rallies([...rallyIds]) : [];
 
     const nodeArrivals = await nodeArrivalsFor(sources, base, now);
 
@@ -95,8 +82,7 @@ export async function settleWith(
     const alliancePoints = await alliancePointsFor(pack, sources, base, savedWindows);
 
     return settle(pack, base, now, {
-        spawnArrivals,
-        rallies,
+        rallies: new Map(rallies.map((rally) => [rally.id, rally])),
         landing,
         nodeArrivals,
         allied,
@@ -104,22 +90,6 @@ export async function settleWith(
         savedWindows,
         alliancePoints,
     });
-}
-
-/** The rallies in the spawn timeline, and any others being settled. */
-async function rallyReplaysFor(
-    sources: Pick<SettleSources, "rallies">,
-    arrivals: Array<SpawnReplayArrival>,
-    pendingRallyIds: Array<string>
-): Promise<RallyReplays> {
-    const ids = new Set(pendingRallyIds);
-    for (const arrival of arrivals) {
-        if ("rallyId" in arrival) {
-            ids.add(arrival.rallyId);
-        }
-    }
-    const rallies = ids.size > 0 ? await sources.rallies([...ids]) : [];
-    return new Map(rallies.map((rally) => [rally.id, rally]));
 }
 
 /** The fixed times of every window the base has, or gains from `schedules` by `now`. */
@@ -211,8 +181,7 @@ async function alliesOf(
 }
 
 /**
- * The distinct targets (rally ids, or spawns and nodes on their maps) of the base's marches without
- * a result.
+ * The distinct targets (rally ids, or nodes on their maps) of the base's marches without a result.
  */
 function unresolvedTargets<Target extends string | object>(
     base: Base,

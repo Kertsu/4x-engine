@@ -1,5 +1,4 @@
 import type { NodePoint } from "../gather/node.js";
-import type { SpawnPoint } from "../map/spawn.js";
 import type { Tile } from "../map/tile.js";
 import type { AnchorRange } from "../map/viewport.js";
 import type { BaseProfile, ProfileIdentity } from "../profile/base-profile.js";
@@ -26,6 +25,9 @@ export type PublicProfile = ProfileParts & {
 export type MapBase = PublicProfile &
     BasePosition &
     Pick<Base, "homeWorldId"> & { allianceTag: string | null };
+
+/** Whose a base is, and the worlds it is at home in and stands on. */
+export type BaseIdentity = Pick<Base, "id" | "accountId" | "homeWorldId" | "mapWorldId">;
 
 /**
  * Where a shipment to a base goes, what was sent to it so far (null when nothing ever was), and
@@ -59,8 +61,8 @@ export type BaseRepository = {
     insert(base: Base): Promise<void>;
     /** Loads `incoming` with the attacks on the base that haven't landed yet. */
     findById(id: string): Promise<Base | null>;
-    /** Immutable identity for authorizing work before planning its row locks. */
-    findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null>;
+    /** For authorizing work and planning its locks before the base is loaded. */
+    findIdentity(id: string): Promise<BaseIdentity | null>;
     /** The base's version as saved, without loading the base and without a lock. */
     findVersion(id: string): Promise<Pick<Base, "id" | "accountId" | "version"> | null>;
     /**
@@ -190,11 +192,11 @@ export type BaseRepository = {
         anchors?: AnchorRange
     ): Promise<Array<MapBase>>;
     /**
-     * The earliest arrival of the saved marches without a result that target this spawn or node on
-     * its world's map, or null for none: no arrival row there from then on may be pruned, as those
+     * The earliest arrival of the saved marches without a result that target this node on its
+     * world's map, or null for none: no arrival row there from then on may be pruned, as those
      * marches still replay them.
      */
-    pendingSince(point: SpawnPoint | NodePoint): Promise<Date | null>;
+    pendingSince(point: NodePoint): Promise<Date | null>;
     /**
      * Bases whose saved state still waits on something that happened before `before`: a march
      * without a result that arrived then, an attack that landed then with no result, or a

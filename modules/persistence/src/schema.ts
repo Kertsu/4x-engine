@@ -733,15 +733,13 @@ export const rallyJoins = pgTable(
 );
 
 /**
- * Every march sent to a spawn, shared by all bases on its map. A spawn's state on one world's map
- * is replayed from its rows in arrival order, so rows are written once when a march is sent and
- * never updated. A row is deleted on ordinary recall or by pruning. Rally arrivals reference their
- * shared deployment.
+ * Where servers of the version before hunts were on the list of arrivals kept them. Nothing reads
+ * or writes it: it stays, empty, for as long as such a server may run beside this one, whose
+ * queries then find nothing, and which can't send a hunt that nobody would land.
  */
 export const spawnArrivals = pgTable(
     "spawn_arrivals",
     {
-        /** The world whose map the spawn is on: each world's spawn has a timeline of its own. */
         worldId: uuid("world_id").notNull(),
         spawnId: text("spawn_id").notNull(),
         marchId: uuid("march_id").notNull(),
@@ -755,18 +753,33 @@ export const spawnArrivals = pgTable(
     (t) => [
         primaryKey({ columns: [t.marchId] }),
         index("spawn_arrivals_point_arrives_at_idx").on(t.worldId, t.spawnId, t.arrivesAt),
-        check(
-            "spawn_arrivals_deployment",
-            sql`(${t.rallyId} is null and ${t.army} is not null and ${t.modifiers} is not null) or (${t.rallyId} is not null and ${t.marchId} = ${t.rallyId} and ${t.army} is null and ${t.modifiers} is null)`
-        ),
+        check("spawn_arrivals_deployment", sql`false`),
     ]
 );
 
 /**
- * Every march sent to a resource node, shared by all bases on its map, replayed like spawn
- * arrivals. Written once when a march is sent; `recalled_at` is set once if it is recalled while
- * it gathers; deleted when the march is recalled before arriving, or by pruning once no replay
- * needs it.
+ * What something has changed of a map: a row for each point it happened to, such as a spawn that
+ * was attacked, with the ids of `arrivals`. A point without one is as the pack describes it. Points
+ * are few and fixed by the pack, so nothing deletes a row.
+ */
+export const mapPoints = pgTable(
+    "map_points",
+    {
+        worldId: uuid("world_id").notNull(),
+        pointId: text("point_id").notNull(),
+        /** The moment it is saved up to; see MapPointState in core. */
+        asOf: timestamp("as_of", { withTimezone: true, mode: "date", precision: 3 }).notNull(),
+        /** When it is back, once it was emptied; it is there when null or past. */
+        backAt: timestamp("back_at", { withTimezone: true, mode: "date", precision: 3 }),
+    },
+    (t) => [primaryKey({ columns: [t.worldId, t.pointId] })]
+);
+
+/**
+ * Every march sent to a resource node, shared by all bases on its map: the node's state is replayed
+ * from them in arrival order. Written once when a march is sent; `recalled_at` is set once if it is
+ * recalled while it gathers; deleted when the march is recalled before arriving, or by pruning once
+ * no replay needs it.
  */
 export const nodeArrivals = pgTable(
     "node_arrivals",

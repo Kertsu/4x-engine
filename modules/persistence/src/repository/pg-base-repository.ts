@@ -5,6 +5,7 @@ import {
     ProfileErrors,
     type AnchorRange,
     type Base,
+    type BaseIdentity,
     type BasePosition,
     type BaseRepository,
     type BaseSaveOptions,
@@ -14,7 +15,6 @@ import {
     type ProfileIdentity,
     type ProfileMoment,
     scheduleIdOf,
-    type SpawnPoint,
     type Tile,
     type TransferIntake,
     type TransferReceiver,
@@ -168,10 +168,15 @@ export class PgBaseRepository implements BaseRepository {
         );
     }
 
-    async findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null> {
+    async findIdentity(id: string): Promise<BaseIdentity | null> {
         const { bases } = schema;
         const [identity] = await this.db
-            .select({ id: bases.id, accountId: bases.accountId, homeWorldId: bases.homeWorldId })
+            .select({
+                id: bases.id,
+                accountId: bases.accountId,
+                homeWorldId: bases.homeWorldId,
+                mapWorldId: bases.mapWorldId,
+            })
             .from(bases)
             .where(eq(bases.id, id));
         return identity ?? null;
@@ -449,16 +454,18 @@ export class PgBaseRepository implements BaseRepository {
         return toBaseRow(this.pack ? withPower(this.pack, base) : base);
     }
 
-    async pendingSince(point: SpawnPoint | NodePoint): Promise<Date | null> {
+    async pendingSince(point: NodePoint): Promise<Date | null> {
         const { marches } = schema;
-        const atTarget =
-            "spawnId" in point
-                ? eq(marches.spawnId, point.spawnId)
-                : eq(marches.nodeId, point.nodeId);
         const [row] = await this.db
             .select({ earliest: min(marches.arrivesAt) })
             .from(marches)
-            .where(and(eq(marches.worldId, point.worldId), atTarget, isNull(marches.result)));
+            .where(
+                and(
+                    eq(marches.worldId, point.worldId),
+                    eq(marches.nodeId, point.nodeId),
+                    isNull(marches.result)
+                )
+            );
 
         return row?.earliest ?? null;
     }

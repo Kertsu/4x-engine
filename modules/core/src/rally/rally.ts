@@ -1,6 +1,8 @@
 import { allianceAt, type Membership } from "../alliance/alliance.js";
+import type { MapPoint } from "../arrival/arrival.js";
 import type { Army, CombatModifier } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
+import { spawnMapPoint } from "../map/spawn.js";
 import { baseCentre, travelSeconds, type Tile } from "../map/tile.js";
 import type { March } from "../march/march.js";
 import { addMilliseconds, addSeconds, latestDate } from "../shared/time.js";
@@ -49,8 +51,15 @@ export type Rally = {
     roster: ReadonlyArray<string> | null;
 };
 
-/** The rallies that a settle or a spawn's replay reads, by id. */
-export type RallyReplays = ReadonlyMap<string, Rally>;
+/** What an arrival at the rally's target lists of it: the base, or the spawn's point on its map. */
+export function rallyTargetPlace({ target, worldId }: Rally): {
+    baseIds: ReadonlyArray<string>;
+    point: MapPoint | null;
+} {
+    return "baseId" in target
+        ? { baseIds: [target.baseId], point: null }
+        : { baseIds: [], point: spawnMapPoint({ worldId, spawnId: target.spawnId }) };
+}
 
 export type RallyStatus = {
     rallyId: string;
@@ -83,18 +92,19 @@ export function rallyStatusAt(rally: Rally, at: Date): RallyStatus | undefined {
     };
 }
 
-export function getRallyReplay(replays: RallyReplays, id: string): Rally {
-    const rally = replays.get(id);
+/** The rally among those a settle was given. */
+export function getRally(rallies: ReadonlyMap<string, Rally>, id: string): Rally {
+    const rally = rallies.get(id);
     if (!rally) {
-        throw new Error(`missing rally ${id} for replay`);
+        throw new Error(`missing rally ${id}`);
     }
     return rally;
 }
 
 /**
  * Who is in the rally: the roster its launch saved, or whoever gathers before; nobody once its
- * leader has called it off or back. A recall or a join counts from the moment it is saved, also when
- * a server whose clock is ahead dated it later than now.
+ * leader has called it off or back. A recall or a join counts from the moment it is saved, also
+ * when a server whose clock is ahead dated it later than now.
  */
 export function rallyParticipants({ leader, joins, roster }: Rally): Array<RallyDeployment> {
     if (leader.recalledAt) {
@@ -106,10 +116,7 @@ export function rallyParticipants({ leader, joins, roster }: Rally): Array<Rally
     );
 }
 
-/**
- * Who reaches the target: nobody if the rally was called off or back. Throws while its launch
- * isn't processed, as nobody knows then: a settle asks for a landing only once it is.
- */
+/** Those who reach the target. Throws while its launch isn't processed, as nobody knows then. */
 export function rallyLandingParticipants(rally: Rally): Array<RallyDeployment> {
     if (!rally.roster && !rally.leader.recalledAt) {
         throw new Error(`rally ${rally.id} lands before its launch is processed`);
@@ -134,10 +141,9 @@ export function rallyLaunchRoster(
 
 /**
  * `now` for a change of the rally, or later if a server whose clock is ahead has gone on with it:
- * its launch, if that is processed, or its landing, once that has been saved for one of its roster:
- * at a base it is for all of them at once, and at a spawn the others must end the same way. So from
- * then on the rally has launched, or landed, for everybody. `settledTo` holds the moment each of
- * its bases has been saved up to.
+ * its launch or its landing, once that is processed. So from then on the rally has launched, or
+ * landed, for everybody. `settledTo` holds the moment each of its bases has been saved up to. One
+ * that isn't in the rally yet may be past a launch that is still to come: it comes too late for it.
  */
 export function rallyChangeTime(
     { launchAt, arrivesAt, roster }: Rally,
@@ -145,7 +151,8 @@ export function rallyChangeTime(
     now: Date
 ): Date {
     if (!roster) {
-        return now;
+        const late = [...settledTo.values()].some((at) => at >= launchAt);
+        return late ? latestDate(now, launchAt) : now;
     }
     const landed = roster.some((baseId) => (settledTo.get(baseId) ?? now) >= arrivesAt);
 

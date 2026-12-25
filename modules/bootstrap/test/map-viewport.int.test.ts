@@ -488,6 +488,10 @@ it.each([1, 2, 3])(
                 await act();
                 now = new Date(now.getTime() + random.below(90) * 1000);
             }
+            // The map waits for nobody and this server has no worker: these reads land what is due.
+            for (const { player: owner } of players) {
+                await world.app.inject({ url: `/bases/${owner.id}`, headers: owner.headers });
+            }
             for (const worldId of worlds) {
                 const whole = await viewOf(world, worldId);
                 seen.down += whole.spawns.filter((spawn) => !spawn.up).length;

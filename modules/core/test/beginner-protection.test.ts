@@ -282,7 +282,6 @@ describe("the forfeit", () => {
 });
 
 const sources: SettleSources = {
-    spawnArrivals: async () => [],
     transferArrivals: async () => [],
     scouts: { arrivals: async () => [], result: async () => null },
     rallies: async () => [],

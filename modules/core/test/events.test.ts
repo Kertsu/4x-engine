@@ -21,7 +21,6 @@ import {
     parseContentPack,
     recordFact,
     scoreFact,
-    settle,
     settleWith,
     startGather,
     startAttack,
@@ -35,6 +34,7 @@ import {
     type NodeArrival,
     type SettleSources,
 } from "../src/index.js";
+import { settleWithHunts as settle } from "./spawn-landings.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
 const load = (f: string) => JSON.parse(readFileSync(new URL(f, dir), "utf8"));
@@ -567,7 +567,6 @@ describe("alliance scope", () => {
         let reads = 0;
         const isFinal = () => ++reads > 1;
         const sources: SettleSources = {
-            spawnArrivals: async () => [],
             rallies: async () => [],
             nodeArrivals: async () => [],
             memberships: async () => [],

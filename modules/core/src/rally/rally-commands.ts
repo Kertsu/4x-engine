@@ -7,7 +7,6 @@ import { endShields } from "../base/shield.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { MapErrors } from "../map/map-errors.js";
-import type { RallySpawnArrival } from "../map/spawn.js";
 import { baseCentre, travelSeconds, type Tile } from "../map/tile.js";
 import {
     attackDestination,
@@ -35,7 +34,7 @@ type RallyStart = {
 };
 
 /**
- * Reserves the leader's deployment on a settled base and creates its single spawn arrival.
+ * Reserves the leader's deployment on a settled base.
  * Throws `NOT_IN_ALLIANCE`, `INVALID_RALLY_WAIT`, `UNKNOWN_SPAWN`, `RALLY_FULL` or the march dispatch errors.
  */
 export function startSpawnRally(
@@ -45,7 +44,7 @@ export function startSpawnRally(
     army: Army,
     allianceId: string | null,
     now: Date
-): { base: Base; rally: Rally; arrival: RallySpawnArrival } {
+): { base: Base; rally: Rally } {
     requireRallyStart(pack, allianceId, request.waitSeconds);
     const { destination } = spawnDestination(pack, request);
     const target = {
@@ -54,18 +53,7 @@ export function startSpawnRally(
         level: destination.level,
         position: destination.target,
     };
-    const started = startRally(pack, base, target, { ...request, allianceId, army, now });
-
-    return {
-        ...started,
-        arrival: {
-            worldId: started.rally.worldId,
-            spawnId: request.spawnId,
-            marchId: request.id,
-            arrivesAt: started.rally.arrivesAt,
-            rallyId: request.id,
-        },
-    };
+    return startRally(pack, base, target, { ...request, allianceId, army, now });
 }
 
 /**

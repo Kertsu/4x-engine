@@ -272,16 +272,16 @@ describe("waits for an earlier arrival committed while it waited for its locks",
 
         const { running } = await transaction(async (repositories) => {
             await repositories.bases.lockByIds([baseId]);
-            await repositories.arrivals.lockPoints([spawn]);
+            // It shares the point, as every sender does.
+            await addArrival(
+                repositories,
+                testArrival({ id: earlier, dueAt: after(59_999), baseIds: [baseId], point: spawn })
+            );
             const passing = worker.processDue();
             await expectSessions(
                 database,
                 "wait_event_type = 'Lock' and wait_event = 'advisory'",
                 1
-            );
-            await addArrival(
-                repositories,
-                testArrival({ id: earlier, dueAt: after(59_999), baseIds: [baseId], point: spawn })
             );
             // Not awaited here: it waits for this transaction's locks.
             return { running: passing };
@@ -292,6 +292,32 @@ describe("waits for an earlier arrival committed while it waited for its locks",
         expect(pass.applied).toBe(2);
         expect(kind.applied).toEqual([earlier, later]);
     });
+});
+
+it("goes before those who come to share its point while it waits for others who do", async () => {
+    const [baseId] = await insertBases(1);
+    const spawn = point("spawn:spawn-1");
+    const kind = testKind();
+    const worker = startWorker([kind]);
+    const id = await add({ dueAt: now, baseIds: [baseId], point: spawn });
+    const waiting = "wait_event_type = 'Lock' and wait_event = 'advisory'";
+
+    const { running, sharing } = await transaction(async ({ arrivals }) => {
+        await arrivals.sharePoint(spawn);
+        const passing = worker.processDue();
+        await expectSessions(database, waiting, 1);
+        const next = transaction(async (repositories) => {
+            await repositories.arrivals.sharePoint(spawn);
+            return [...kind.applied];
+        });
+        // Otherwise senders who keep coming could keep it waiting without end.
+        await expectSessions(database, waiting, 2);
+        // Not awaited here: both wait for this transaction's lock.
+        return { running: passing, sharing: next };
+    });
+
+    expect(await sharing).toEqual([id]);
+    expect((await running).applied).toBe(1);
 });
 
 it("isn't held back by a name's or a block's lock on its point's key", async () => {

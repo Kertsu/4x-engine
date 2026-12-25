@@ -8,25 +8,16 @@ export type RallyRepository = {
     recall(rallyId: string, baseId: string, at: Date): Promise<void>;
     /** Saves who sets out, once: nobody when the leader is gone (see Rally.roster). */
     launch(rallyId: string, roster: ReadonlyArray<string>): Promise<void>;
-    /**
-     * The services' unit of work processes the launch of each that is due before it returns them
-     * (see ArrivalGuard in application), so a settle always has the roster a landing needs.
-     */
     findByIds(ids: Array<string>): Promise<Array<Rally>>;
-    /**
-     * Those of `ids` of which it is decided who lands, as they are: whose launch is processed, or
-     * that were called off before. For a view, which waits for no launch.
-     */
-    findDecided(ids: Array<string>): Promise<Array<Rally>>;
     /**
      * The alliance's rallies that haven't landed by `now`, before applying recalls. One that starts
      * later is among them: a server whose clock is ahead took it.
      */
     outbound(allianceId: string, now: Date): Promise<Array<Rally>>;
     /**
-     * Deletes the rallies on bases that were to land before `before`, with their joins, once
-     * nothing of them is on the list and everyone in them has saved a result (or no longer keeps
-     * the march); returns how many. One on a spawn goes with its arrival there.
+     * Deletes the rallies that were to land before `before`, with their joins, once nothing of them
+     * is on the list and everyone in them has saved a result (or no longer keeps the march);
+     * returns how many.
      */
-    pruneOnBases(before: Date): Promise<number>;
+    prune(before: Date): Promise<number>;
 };

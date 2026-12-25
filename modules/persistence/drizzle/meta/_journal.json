@@ -827,6 +827,13 @@
       "when": 1798183322371,
       "tag": "20261225072202_add_admin_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1798189051715,
+      "tag": "20261225085731_hunts_on_time",
+      "breakpoints": true
     }
   ]
 }

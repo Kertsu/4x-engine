@@ -7,70 +7,14 @@ import type { ContentPack, EncounterLevel } from "../content/content-pack.js";
 import { recordBaseFact } from "../fact/record-fact.js";
 import { replayNode, type NodeArrival, type NodeDefence } from "../gather/node.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
-import { levelOf, replaySpawn, type SpawnReplayArrival } from "../map/spawn.js";
+import { levelOf } from "../map/spawn.js";
+import { isWin } from "../march/march-landing.js";
 import type { MarchResult } from "../march/march-result.js";
 import { marchLosses, nodeArrivalOf, type March } from "../march/march.js";
-import type { RallyReplays } from "../rally/rally.js";
 import { fileReport } from "../report/report.js";
 import { isEmpty, total, type Amounts } from "../shared/amounts.js";
 import { addMilliseconds } from "../shared/time.js";
 import type { Completion } from "./completion.js";
-
-/**
- * The outcome on arrival, from replaying every arrival at the spawn on the march's map (see
- * replaySpawn). Pure, so
- * resolving it once and storing it equals resolving it on read. A win records a `spawn.defeated`
- * fact at the arrival, with the level the march set out against.
- */
-export function marchArrives(
-    pack: ContentPack,
-    base: Base,
-    marchId: string,
-    spawnArrivals: Array<SpawnReplayArrival>,
-    rallies?: RallyReplays
-): Base {
-    const march = getMarch(base, marchId);
-    const result = replaySpawn(
-        pack,
-        { worldId: march.worldId, spawnId: march.spawnId! },
-        spawnArrivals,
-        march.arrivesAt,
-        rallies
-    ).results.get(march.id)!;
-    const arrived = replaceMarch(base, { ...march, result });
-
-    if (!isWin(result) || march.level === null) {
-        return arrived;
-    }
-    return recordBaseFact(pack, arrived, {
-        kind: "spawn.defeated",
-        occurredAt: march.arrivesAt,
-        attributes: { level: march.level },
-    });
-}
-
-/**
- * An attack on another base has landed, with the result its defender's side worked out. A win
- * records an `attack.won` fact at the landing.
- */
-export function attackLanded(
-    pack: ContentPack,
-    base: Base,
-    marchId: string,
-    result: MarchResult
-): Base {
-    const march = getMarch(base, marchId);
-    const landed = replaceMarch(base, { ...march, result });
-
-    if (!isWin(result)) {
-        return landed;
-    }
-    return recordBaseFact(pack, landed, {
-        kind: "attack.won",
-        occurredAt: march.arrivesAt,
-        attributes: {},
-    });
-}
 
 /**
  * Survivors rejoin the base and some losses may be wounded (see admitWounded); a win adds the
@@ -82,7 +26,7 @@ export function marchReturns(pack: ContentPack, base: Base, marchId: string): Ba
     const march = getMarch(base, marchId);
     const result = march.result;
     if (!result) {
-        // An attack's result comes with its arrival, and no base is settled past one that is due.
+        // It comes with the march's arrival, and no base is settled past one that is due.
         throw new Error(`march ${march.id} returns without a result`);
     }
 
@@ -159,10 +103,6 @@ function recordGathered(pack: ContentPack, base: Base, march: March, result: Mar
     }
 
     return recorded;
-}
-
-function isWin(result: MarchResult): boolean {
-    return result.outcome === "fought" && result.winner === "attacker";
 }
 
 /** What a march carries home without an encounter reward: loot from a base, or what it gathered. */

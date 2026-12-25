@@ -16,7 +16,7 @@ import type { EventRepository } from "../event/event-repository.js";
 import type { NodeRepository } from "../gather/node-repository.js";
 import type { IdentityRepository } from "../identity/identity-repository.js";
 import type { LiveTicketRepository } from "../live/live-ticket-repository.js";
-import type { SpawnRepository } from "../map/spawn-repository.js";
+import type { MapPointRepository } from "../map/map-point-repository.js";
 import type { NotificationRepository } from "../notification/notification-repository.js";
 import type { PowerLeaderboardRepository } from "../power/power-leaderboard-repository.js";
 import type { PrizeRepository } from "../prize/prize-repository.js";
@@ -39,7 +39,7 @@ export type Repositories = {
     identities: IdentityRepository;
     liveTickets: LiveTicketRepository;
     bases: BaseRepository;
-    spawns: SpawnRepository;
+    mapPoints: MapPointRepository;
     rallies: RallyRepository;
     reinforcements: ReinforcementRepository;
     scouts: ScoutRepository;

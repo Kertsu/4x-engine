@@ -1,7 +1,6 @@
 import type { Base } from "../base/base.js";
 import type { Army, CombatModifier } from "../combat/combat.js";
 import type { NodeArrival } from "../gather/node.js";
-import type { SpawnArrival } from "../map/spawn.js";
 import type { Tile } from "../map/tile.js";
 import { defineErrors } from "../shared/domain-error.js";
 import type { MarchResult } from "./march-result.js";
@@ -35,7 +34,8 @@ export type GatherSnapshot = Pick<NodeArrival, "loadPercent" | "speedPercent" | 
  * sent), `targetBaseId` or `nodeId`; `target` is the spawn's or node's tile or the base's
  * anchor tile. A march on a node has no result while it gathers, and its returnsAt is an estimate
  * until it leaves the node (see replayNode).
- * `result` is filled in when a settle passes arrivesAt; `returned` once survivors (and the
+ * `result` is filled in when it arrives: at a spawn or a base when its arrival is processed (see
+ * docs/arrivals.md), at a node when a settle finds it gone; `returned` once survivors (and the
  * reward, on a win) have been added back to the base.
  */
 export type March = {
@@ -116,18 +116,6 @@ export function marchLosses({ result, gather }: Pick<March, "result" | "gather">
 /** Whether a march is on its node now: arrived, not yet left, not recalled before arriving. */
 export function isGathering(march: March, now: Date): boolean {
     return march.nodeId !== null && !march.result && march.arrivesAt <= now;
-}
-
-/** A spawn march's arrival row, at the spawn on the march's map. */
-export function arrivalOf(march: March): SpawnArrival {
-    return {
-        worldId: march.worldId,
-        spawnId: march.spawnId!,
-        marchId: march.id,
-        arrivesAt: march.arrivesAt,
-        army: march.army,
-        modifiers: march.modifiers,
-    };
 }
 
 /** A node march's arrival row, at the node on the march's map. */

@@ -13,7 +13,6 @@ import { snapshotReportProfiles } from "../report/report-profiles.js";
 /** Where settleWith reads what bases share: the repositories of the current unit of work. */
 export function settleSourcesOf(repositories: Repositories): SettleSources {
     return {
-        spawnArrivals: (upTo, points) => repositories.spawns.arrivals(upTo, points),
         rallies: (ids) => repositories.rallies.findByIds(ids),
         nodeArrivals: (upTo, points) => repositories.nodes.arrivals(upTo, points),
         memberships: (baseIds) => repositories.alliances.memberships(baseIds),
@@ -24,8 +23,8 @@ export function settleSourcesOf(repositories: Repositories): SettleSources {
 }
 
 /**
- * Settles a base to `now`. The outcomes of its marches at spawns and nodes depend on who else
- * reached those (see settleWith).
+ * Settles a base to `now`. The outcomes of its marches at nodes depend on who else reached those
+ * (see settleWith).
  */
 export async function settleBase(
     pack: ContentPack,

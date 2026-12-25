@@ -70,7 +70,6 @@ let rallies: Map<string, Rally>;
 /** Every alliance stint, as the membership table holds it. */
 let history: Array<Membership> = [];
 const src: SettleSources = {
-    spawnArrivals: async () => [],
     rallies: async (ids) =>
         ids.flatMap((id) => {
             const rally = rallies.get(id);

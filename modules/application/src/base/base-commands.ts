@@ -4,6 +4,7 @@ import {
     type Clock,
     type Base,
     type ContentPack,
+    type MapPoint,
     type Repositories,
 } from "@4x-engine/core";
 
@@ -42,7 +43,11 @@ type ResultCommand<Result> = (
 type AdditionalBaseIds =
     | ReadonlyArray<string>
     | ((repositories: Repositories, baseId: string) => Promise<ReadonlyArray<string>>);
-type CommandLocks = { lockAlso: AdditionalBaseIds };
+type CommandLocks = {
+    lockAlso?: AdditionalBaseIds;
+    /** The point that the command sends to, on the map of the world its base stands on. */
+    sendsTo?: (worldId: string) => MapPoint;
+};
 
 /** A command's base under its locks, and the time the command counts from. */
 type LockedBase = { base: Base | null; now: Date };
@@ -66,10 +71,10 @@ export class BaseCommandRunner {
      * the first one's queue and gets QUEUE_BUSY. `now` is read after the lock so time never runs
      * backwards relative to the write we waited for.
      *
-     * A command with `locks` involves other bases, so its `now` is the latest of the clock and the
-     * moments that the bases it holds are saved up to: a server whose clock is ahead may have saved
-     * one later than this one's now. So nothing it sends arrives at a base before what is saved
-     * there.
+     * A command with `locks` involves other bases, or a map point, so its `now` is the latest of
+     * the clock and the moments that those it holds are saved up to: a server whose clock is ahead
+     * may have saved one later than this one's now. So nothing it sends arrives anywhere before
+     * what is saved there.
      *
      * Throws `NOT_FOUND` for a base the account doesn't own, and whatever `command` throws.
      */
@@ -226,17 +231,24 @@ export class BaseCommandRunner {
         baseId: string,
         locks?: CommandLocks
     ): Promise<LockedBase> {
-        const { bases } = repositories;
+        const { arrivals, bases, mapPoints } = repositories;
         if (!locks) {
             const base = await bases.findByIdForUpdate(baseId);
             return { base, now: this.clock.now() };
         }
 
-        const { lockAlso } = locks;
+        const { lockAlso = [], sendsTo } = locks;
         const additionalIds =
             typeof lockAlso === "function" ? await lockAlso(repositories, baseId) : lockAlso;
-        const settledTo = await bases.lockByIds([baseId, ...additionalIds]);
-        const now = latestDate(this.clock.now(), ...settledTo.values());
+        const savedTo = [...(await bases.lockByIds([baseId, ...additionalIds])).values()];
+        const sender = sendsTo ? await bases.findIdentity(baseId) : null;
+        if (sendsTo && sender) {
+            const point = sendsTo(sender.mapWorldId);
+            await arrivals.sharePoint(point);
+            const state = await mapPoints.find(point);
+            savedTo.push(...(state ? [state.asOf] : []));
+        }
+        const now = latestDate(this.clock.now(), ...savedTo);
         return { base: await bases.findById(baseId), now };
     }
 }

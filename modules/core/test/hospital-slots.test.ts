@@ -9,10 +9,10 @@ import {
     hospitalFor,
     parseContentPack,
     resolveCombat,
-    settle,
     startMarch,
     type Base,
 } from "../src/index.js";
+import { settleWithHunts as settle } from "./spawn-landings.js";
 
 const now = new Date("2026-01-01T00:00:00Z");
 

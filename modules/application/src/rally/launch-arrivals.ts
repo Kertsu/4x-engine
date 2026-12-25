@@ -1,10 +1,10 @@
 import {
     BASE_LAUNCH_ARRIVAL_KIND,
-    LAUNCH_ARRIVAL_KIND,
     rallyLandingArrival,
     rallyLaunched,
     rallyLaunchRoster,
     reportRallyReturned,
+    SPAWN_LAUNCH_ARRIVAL_KIND,
     unresolvedMarch,
     type Rally,
     type Repositories,
@@ -16,11 +16,10 @@ import { publishRallyRecalled } from "./rally-recalled.js";
 /**
  * How a rally launches (see docs/content-pack/rallies.md#the-launch). It lists everyone in the
  * rally, and its target. It saves once who sets out, as the alliance was at `launchAt`, and turns
- * the others back. A landing on a base goes on the list then, with that roster; one at a spawn is
- * still worked out when somebody looks, from the same roster.
+ * the others back. The landing goes on the list then, with that roster.
  */
-export const launchArrivals: ArrivalKind = {
-    kind: LAUNCH_ARRIVAL_KIND,
+export const spawnLaunchArrivals: ArrivalKind = {
+    kind: SPAWN_LAUNCH_ARRIVAL_KIND,
     async apply(context) {
         const { pack, bases, repositories } = context;
         const rally = await gatheredRally(context);
@@ -55,24 +54,21 @@ export const launchArrivals: ArrivalKind = {
     },
 };
 
-/** The same for a rally on a base (see BASE_LAUNCH_ARRIVAL_KIND). */
+/** The same for a rally on a base. */
 export const baseLaunchArrivals: ArrivalKind = {
-    ...launchArrivals,
+    ...spawnLaunchArrivals,
     kind: BASE_LAUNCH_ARRIVAL_KIND,
 };
 
-/** Puts the landing on a base on the list; without a roster, the target forgets the rally. */
+/** Puts the landing on the list; without a roster, a target base forgets the rally. */
 async function scheduleLanding(
     { arrivals, attacks }: Pick<Repositories, "arrivals" | "attacks">,
     rally: Rally,
     roster: ReadonlyArray<string>
 ): Promise<void> {
-    if (!("baseId" in rally.target)) {
-        return;
-    }
     if (roster.length > 0) {
-        await arrivals.add(rallyLandingArrival(rally, rally.target.baseId, roster));
-    } else {
+        await arrivals.add(rallyLandingArrival(rally, roster));
+    } else if ("baseId" in rally.target) {
         await attacks.take(rally.id);
     }
 }

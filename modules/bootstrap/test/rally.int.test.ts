@@ -172,7 +172,7 @@ const prune = () =>
         headers: { authorization: "Bearer maintenance" },
     });
 
-it("persists and prunes rallies without changing lazy spawn replay", async () => {
+it("lands a rally at a spawn, prunes it and leaves the spawn as it is", async () => {
     const leader = await player();
     const joiner = await player();
     const allianceId = await allies(leader, joiner);
@@ -180,7 +180,7 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
     const joinId = randomUUID();
     const spawnId = "spawn-1";
     const army = { "unit-a": 3 };
-    const rally = await transactions.run(async ({ arrivals, bases, rallies, spawns }) => {
+    const rally = await transactions.run(async ({ arrivals, bases, rallies }) => {
         const leaderBase = (await bases.findByIdForUpdate(leader.id))!;
         const started = startSpawnRally(
             pack,
@@ -191,16 +191,11 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
             clock.now()
         );
         await rallies.insert(started.rally);
-        await spawns.addArrival(started.arrival);
         await arrivals.add(launchArrival(started.rally));
         await bases.update(started.base);
         return started.rally;
     });
-    await transactions.run(async ({ arrivals, bases, rallies, spawns }) => {
-        const point = { worldId: rally.worldId, spawnId };
-        expect(await spawns.arrivals(rally.arrivesAt, [point])).toEqual([
-            { ...point, marchId: rallyId, rallyId, arrivesAt: rally.arrivesAt },
-        ]);
+    await transactions.run(async ({ arrivals, bases, rallies }) => {
         const [stored] = await rallies.findByIds([rallyId]);
         const joinerBase = (await bases.findByIdForUpdate(joiner.id))!;
         const joined = joinRally(pack, joinerBase, stored, joinId, army, allianceId, clock.now());
@@ -210,7 +205,7 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
     });
 
     timestamp = rally.arrivesAt.getTime();
-    // Reading a base in the rally launches it, which the map alone doesn't wait for.
+    // Reading a base in the rally launches and lands it, which the map alone doesn't wait for.
     expect(await reports(joiner)).toEqual([]);
     expect(await mapSpawn(joiner, spawnId)).toMatchObject({ up: false });
     const rival = await player();
@@ -228,11 +223,13 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
             }),
         }),
     ]);
-    await transactions.run(async ({ rallies, spawns }) => {
+    // The rival won since, 25 hours ago.
+    expect(await reports(rival)).toMatchObject([
+        { type: "march.fought", payload: { result: { winner: "attacker" } } },
+    ]);
+    expect(await mapSpawn(joiner, spawnId)).toMatchObject({ up: true });
+    await transactions.run(async ({ rallies }) => {
         expect(await rallies.findByIds([rallyId])).toEqual([]);
-        expect(
-            await spawns.arrivals(clock.now(), [{ worldId: rally.worldId, spawnId }])
-        ).toHaveLength(1);
     });
 });
 
@@ -316,7 +313,7 @@ it("shows one private base rally roster and keeps the rally until pruning", asyn
     timestamp = Date.parse(arrivesAt);
     // Its landing is on the list, so nothing takes it away yet.
     const pruneNow = () =>
-        transactions.runAlone(({ rallies }) => rallies.pruneOnBases(new Date(timestamp + 1)));
+        transactions.runAlone(({ rallies }) => rallies.prune(new Date(timestamp + 1)));
     expect(await pruneNow()).toBe(0);
     expect((await getBase(joiner)).marches[0].result).toMatchObject({
         outcome: "fought",
@@ -340,7 +337,7 @@ it("shows one private base rally roster and keeps the rally until pruning", asyn
     ]);
 
     advance(25 * 3600);
-    expect((await prune()).json().baseAttacks).toBe(1);
+    expect((await prune()).json().rallies).toBe(1);
     const profiles = { ...participants, [defender.id]: await identity(defender) };
     expect(await reports(joiner)).toMatchObject([
         { type: "march.fought", payload: { rallyId, reward: { alpha: 100 }, profiles } },
@@ -372,10 +369,10 @@ it("hides a cancelled base rally without landing it or filing a defender report"
 
     timestamp = Date.parse(arrivesAt) + 25 * 3600 * 1000;
     // The joiner hasn't saved its way home yet, which it works out from the rally.
-    expect(await transactions.runAlone(({ rallies }) => rallies.pruneOnBases(clock.now()))).toBe(0);
+    expect(await transactions.runAlone(({ rallies }) => rallies.prune(clock.now()))).toBe(0);
     expect(await reports(defender)).toEqual([]);
     expect(await reports(joiner)).toMatchObject([{ type: "march.recalled", payload: { rallyId } }]);
-    expect((await prune()).json().baseAttacks).toBe(1);
+    expect((await prune()).json().rallies).toBe(1);
 });
 
 it("locks the defender for rally start and join, and the joiner for leader recall", async () => {

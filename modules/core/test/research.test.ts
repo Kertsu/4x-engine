@@ -3,13 +3,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
-    arrivalOf,
     DomainError,
     foundBase,
     grantsFor,
     parseContentPack,
-    replaySpawn,
-    settle,
     startMarch,
     startResearch,
     startTraining,
@@ -17,6 +14,7 @@ import {
     type Base,
     type MarchResult,
 } from "../src/index.js";
+import { settleWithHunts as settle } from "./spawn-landings.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
 const load = (f: string) => JSON.parse(readFileSync(new URL(f, dir), "utf8"));
@@ -195,35 +193,11 @@ describe("research modifiers in march combat", () => {
         const strong = send(armed("c1", { "research-a": 1 }, 14), "m1");
         expect(plain.marches[0].modifiers).toEqual([]);
         expect(strong.marches[0].modifiers).toEqual(pack.research[0].levels[0].modifiers);
-        expect(arrivalOf(strong.marches[0]).modifiers).toEqual(strong.marches[0].modifiers);
         expect(winnerOf(settle(pack, plain, at(40)).marches[0].result)).toBe("defender");
         expect(winnerOf(settle(pack, strong, at(40)).marches[0].result)).toBe("attacker");
 
         // Research finishing while the march is out doesn't change it.
         const late = { ...plain, research: { "research-a": 1 } };
         expect(winnerOf(settle(pack, late, at(40)).marches[0].result)).toBe("defender");
-    });
-
-    it("replay the same whichever base is read first", () => {
-        // The weak march arrives first and loses; the strong one arrives later and wins.
-        const weak = send(armed("c1", {}, 14), "m-weak");
-        const strong = send(armed("c2", { "research-a": 1 }, 14), "m-strong", at(1));
-        const arrivals = [arrivalOf(weak.marches[0]), arrivalOf(strong.marches[0])];
-        const results = (order: Array<Base>) =>
-            order.map((c) => {
-                const s = settle(pack, c, at(200), { spawnArrivals: arrivals });
-                return [s.id, winnerOf(s.marches[0].result)];
-            });
-        const ab = Object.fromEntries(results([weak, strong]));
-        const ba = Object.fromEntries(results([strong, weak]));
-        expect(ab).toEqual(ba);
-        expect(ab).toEqual({ c1: "defender", c2: "attacker" });
-        const state = replaySpawn(
-            pack,
-            { worldId: "world", spawnId: "spawn-2" },
-            arrivals,
-            at(200)
-        );
-        expect(state.up).toBe(false);
     });
 });
