@@ -6,6 +6,7 @@ import { vipStatus } from "../vip/vip.js";
 import type { Base } from "./base.js";
 import { beginnerProtectionGrants } from "./beginner-protection.js";
 import { currentBuildingLevels } from "./economy.js";
+import { levelsAt, type RisingLevels } from "./finished-levels.js";
 
 /** The parts of a base that its grants come from. */
 export type GrantHolder = Pick<
@@ -18,6 +19,9 @@ export type GrantHolder = Pick<
     | "foundedAt"
     | "beginnerProtectionForfeitedAt"
 >;
+
+/** The same of a base that needn't be settled: its levels as last saved, with what raises them. */
+export type GrantState = GrantHolder & RisingLevels;
 
 /** Sums grant sources. A size cap stays null unless some source sets it. */
 export function sumGrants(sources: Array<GrantSource>): Grants {
@@ -105,4 +109,18 @@ export function grantsAt(
         ...beginnerProtectionGrants(pack, base, now),
         ...extra,
     ]);
+}
+
+/**
+ * The same for a base that needn't be settled to `at`: a build or research that has finished by
+ * then counts, as a settle would count it. So the grants of a base can be known without loading or
+ * settling all of it.
+ */
+export function unsettledGrantsAt(
+    pack: ContentPack,
+    base: GrantState,
+    at: Date,
+    extra: Array<GrantSource> = []
+): Grants {
+    return grantsAt(pack, { ...base, ...levelsAt(base, at) }, at, extra);
 }

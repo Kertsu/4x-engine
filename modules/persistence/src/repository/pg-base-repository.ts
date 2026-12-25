@@ -8,12 +8,12 @@ import {
     type BasePosition,
     type BaseRepository,
     type BaseSaveOptions,
+    type GrantParts,
     type LockWait,
     type NodePoint,
     type ProfileIdentity,
     type ProfileMoment,
     scheduleIdOf,
-    type ShieldParts,
     type SpawnPoint,
     type Tile,
     type EventProgress,
@@ -64,12 +64,12 @@ import * as schema from "../schema.js";
 import type { PendingSnapshots } from "../unit-of-work/pending-snapshots.js";
 import { withLockWait } from "../unit-of-work/pg-transaction.js";
 import { waitBriefly } from "./brief-wait.js";
+import { grantColumns, withGrantStates } from "./grant-columns.js";
 import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.js";
 import { PgEventRepository, scheduleIdIn } from "./pg-event-repository.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
 import { PgReportRepository } from "./pg-report-repository.js";
 import { allianceTagColumn, profileColumns } from "./profile-columns.js";
-import { shieldColumns, withShieldStates } from "./shield-columns.js";
 
 /** Two bases may not share a tile of one map; see the bases table. */
 const POSITION_CONSTRAINT = "bases_position_key";
@@ -193,7 +193,7 @@ export class PgBaseRepository implements BaseRepository {
 
     async findPublicProfile(
         id: string,
-        shieldParts: ShieldParts
+        shieldParts: GrantParts
     ): ReturnType<BaseRepository["findPublicProfile"]> {
         const { bases } = schema;
         const isBase = eq(bases.id, id);
@@ -203,11 +203,11 @@ export class PgBaseRepository implements BaseRepository {
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
                 power: bases.power,
-                shield: shieldColumns(shieldParts, isBase),
+                granting: grantColumns(shieldParts, isBase),
             })
             .from(bases)
             .where(isBase);
-        const [found] = withShieldStates(shieldParts, rows);
+        const [found] = withGrantStates(shieldParts, rows);
         return found ?? null;
     }
 
@@ -539,7 +539,7 @@ export class PgBaseRepository implements BaseRepository {
 
     async mapBases(
         mapWorldId: string,
-        shieldParts: ShieldParts,
+        shieldParts: GrantParts,
         anchors?: AnchorRange
     ): ReturnType<BaseRepository["mapBases"]> {
         const { bases } = schema;
@@ -558,13 +558,13 @@ export class PgBaseRepository implements BaseRepository {
                 vipPoints: bases.vipPoints,
                 power: bases.power,
                 allianceTag: allianceTagColumn,
-                shield: shieldColumns(shieldParts, isShown),
+                granting: grantColumns(shieldParts, isShown),
             })
             .from(bases)
             .where(isShown)
             .orderBy(asc(bases.x), asc(bases.y));
 
-        return withShieldStates(shieldParts, rows);
+        return withGrantStates(shieldParts, rows);
     }
 
     async findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null> {

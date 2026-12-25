@@ -5,8 +5,8 @@ import type { AnchorRange } from "../map/viewport.js";
 import type { BaseProfile, ProfileIdentity } from "../profile/base-profile.js";
 import type { World } from "../world/world.js";
 import type { Base } from "./base.js";
-import type { ShieldParts } from "./shield-sources.js";
-import type { ShieldState } from "./shield.js";
+import type { GrantParts } from "./grant-sources.js";
+import type { GrantState } from "./grants.js";
 
 export type BasePosition = Tile & { id: string };
 export type ProfileMoment = { baseId: string; at: Date };
@@ -20,7 +20,7 @@ export type ProfileParts = Pick<Base, "id" | "profile" | "vipPoints" | "power">;
 
 /** A base as other players see it, with its shield still to be worked out (see isShielded). */
 export type PublicProfile = ProfileParts & {
-    shieldState: ShieldState;
+    grantState: GrantState;
 };
 export type MapBase = PublicProfile &
     BasePosition &
@@ -65,7 +65,7 @@ export type BaseRepository = {
      * What other players see of a base: its profile state, VIP points and power, and what `shieldParts`
      * asks for to tell whether it is shielded, in one read without a lock.
      */
-    findPublicProfile(id: string, shieldParts: ShieldParts): Promise<PublicProfile | null>;
+    findPublicProfile(id: string, shieldParts: GrantParts): Promise<PublicProfile | null>;
     /** Profile state, VIP points and power for a roster, without owners or gameplay state. */
     profilesByIds(ids: Array<string>): Promise<Array<ProfileParts>>;
     /** The same with the exact sum of their stored power, both as of one moment. */
@@ -156,7 +156,7 @@ export type BaseRepository = {
      */
     mapBases(
         mapWorldId: string,
-        shieldParts: ShieldParts,
+        shieldParts: GrantParts,
         anchors?: AnchorRange
     ): Promise<Array<MapBase>>;
     /**

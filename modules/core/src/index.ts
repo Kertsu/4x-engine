@@ -92,6 +92,7 @@ export * from "./base/modifiers.js";
 export * from "./base/requirements.js";
 export * from "./base/retired-holdings.js";
 export * from "./base/reward.js";
+export * from "./base/grant-sources.js";
 export * from "./base/shield.js";
 export * from "./base/shield-sources.js";
 export * from "./game-time/game-time.js";

@@ -1,11 +1,7 @@
 import type { ContentPack, GrantSource } from "../content/content-pack.js";
 import { isShieldPerk } from "../item/perk.js";
 import type { Base } from "./base.js";
-import { levelsAt, type RisingLevels } from "./finished-levels.js";
-import { grantsAt, type GrantHolder } from "./grants.js";
-
-/** The parts of a base that decide whether it is shielded. */
-export type ShieldState = GrantHolder & RisingLevels;
+import { unsettledGrantsAt, type GrantState } from "./grants.js";
 
 /**
  * Whether the base is shielded at `at`: the one rule for sending an attack or a scout, for their
@@ -14,11 +10,11 @@ export type ShieldState = GrantHolder & RisingLevels;
  */
 export function isShielded(
     pack: ContentPack,
-    base: ShieldState,
+    base: GrantState,
     at: Date,
     extra: Array<GrantSource> = []
 ): boolean {
-    return grantsAt(pack, { ...base, ...levelsAt(base, at) }, at, extra).shield > 0;
+    return unsettledGrantsAt(pack, base, at, extra).shield > 0;
 }
 
 /**

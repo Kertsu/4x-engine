@@ -1,4 +1,4 @@
-import type { ShieldParts, ShieldState } from "@4x-engine/core";
+import type { GrantParts, GrantState } from "@4x-engine/core";
 import { sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 
@@ -15,8 +15,8 @@ type StoredRise = [
     endsAt: string,
 ];
 
-/** The columns of the parts a pack's shields need; one it doesn't need isn't there. */
-type ShieldRow = Partial<
+/** The columns of the parts that a question about grants needs; the others aren't there. */
+type GrantRow = Partial<
     Pick<BaseRow, "role" | "perks" | "foundedAt" | "beginnerProtectionForfeitedAt">
 > & {
     /** Levels in the order of the parts' ids; null for one the base has no entry for. */
@@ -27,10 +27,10 @@ type ShieldRow = Partial<
 };
 
 /**
- * The columns of `bases` to select as `shield` for `parts`, for withShieldStates to read: none in
- * a pack without a source of shields. `where` is the select's own condition, on `bases` alone.
+ * The columns of `bases` to select as `granting` for `parts`, for withGrantStates to read: none in
+ * a pack without a source that matters. `where` is the select's own condition, on `bases` alone.
  */
-export function shieldColumns(parts: ShieldParts, where: SQL | undefined) {
+export function grantColumns(parts: GrantParts, where: SQL | undefined) {
     const { bases } = schema;
     const { buildingIds, researchIds } = parts;
 
@@ -67,7 +67,7 @@ function levelsOf<Level>(column: PgColumn, ids: ReadonlyArray<string>) {
  * takes about half as long again for a whole map, and a join can compare every base with every job.
  */
 function risesOf(
-    { buildingIds, researchIds }: ShieldParts,
+    { buildingIds, researchIds }: GrantParts,
     where: SQL | undefined
 ): SQL<Array<StoredRise> | null> {
     const { bases, queueJobs } = schema;
@@ -86,25 +86,25 @@ function risesOf(
 }
 
 /**
- * Rows that selected the `shieldColumns` of `parts` as `shield`, with what isShielded needs in its
- * place. A part that wasn't read is empty: in this pack it gives and ends no shield.
+ * Rows that selected the `grantColumns` of `parts` as `granting`, with what unsettledGrantsAt
+ * needs in its place. A part that wasn't read is empty: in this pack it doesn't matter.
  */
-export function withShieldStates<Row extends { id: string; vipPoints: number; shield?: ShieldRow }>(
-    { buildingIds, researchIds }: ShieldParts,
+export function withGrantStates<Row extends { id: string; vipPoints: number; granting?: GrantRow }>(
+    { buildingIds, researchIds }: GrantParts,
     rows: ReadonlyArray<Row>
 ) {
     const rises = new Map<string, Array<StoredRise>>(rows.map(({ id }) => [id, []]));
-    for (const rise of rows.flatMap(({ shield }) => shield?.rises ?? [])) {
+    for (const rise of rows.flatMap(({ granting }) => granting?.rises ?? [])) {
         rises.get(rise[0])?.push(rise);
     }
 
-    return rows.map(({ shield = {}, ...row }) => {
-        const { perks = [], buildings, research } = shield;
-        const shieldState: ShieldState = {
+    return rows.map(({ granting = {}, ...row }) => {
+        const { perks = [], buildings, research } = granting;
+        const grantState: GrantState = {
             vipPoints: row.vipPoints,
-            role: shield.role ?? null,
-            foundedAt: shield.foundedAt ?? null,
-            beginnerProtectionForfeitedAt: shield.beginnerProtectionForfeitedAt ?? null,
+            role: granting.role ?? null,
+            foundedAt: granting.foundedAt ?? null,
+            beginnerProtectionForfeitedAt: granting.beginnerProtectionForfeitedAt ?? null,
             perks: fromStoredPerks(perks),
             buildings: Object.fromEntries(
                 buildingIds.map((id, index) => [id, buildings?.[index] ?? []])
@@ -114,11 +114,11 @@ export function withShieldStates<Row extends { id: string; vipPoints: number; sh
             ),
             ...queuesOf(rises.get(row.id) ?? []),
         };
-        return { ...row, shieldState };
+        return { ...row, grantState };
     });
 }
 
-function queuesOf(rises: Array<StoredRise>): Pick<ShieldState, "buildQueue" | "researchQueue"> {
+function queuesOf(rises: Array<StoredRise>): Pick<GrantState, "buildQueue" | "researchQueue"> {
     const ofKind = (wanted: JobRow["kind"]) => rises.filter(([, kind]) => kind === wanted);
 
     return {
