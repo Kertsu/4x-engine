@@ -271,8 +271,8 @@ type Trace = {
     next: Array<ListedArrival>;
     /** Its failures so far, when it was last read: to note a failure only once (see recordFailure). */
     failure: ArrivalTries | null;
-    /** Whether it was being ended safely. */
-    ending: boolean;
+    /** Whether this was to end it safely: a failure anywhere on the way is one of its ending. */
+    readonly ending: boolean;
     /** How many arrivals of its kind were failing, when its kind was paused. */
     pausedWith: number | null;
     /**
@@ -280,8 +280,8 @@ type Trace = {
      * kind failed it while the kind is paused. Then the kind's resting arrivals are woken.
      */
     wakes: boolean;
-    /** The kind whose own code (`apply` or `end`) was running, also when that threw. */
-    inKind: string | null;
+    /** Its kind, from when it is known until its ending is saved (see cancel). */
+    kind: string | null;
 };
 
 /** The failure that decided to end an arrival: its ending must follow it, and nothing else. */
@@ -435,15 +435,12 @@ export class ArrivalService {
 
         const tryOne = async (arrival: ListedArrival, ending: Ending | null = null) => {
             signal?.throwIfAborted();
-            const trace = newTrace(arrival);
+            const purpose: Purpose = ending ? { type: "end", ending } : applying(arrival.id);
+            const trace = newTrace(arrival, purpose);
             const started = performance.now();
             let outcome: Outcome | null = null;
             try {
-                outcome = await this.tryToProcess(
-                    arrival,
-                    ending ? { type: "end", ending } : applying(arrival.id),
-                    trace
-                );
+                outcome = await this.tryToProcess(arrival, purpose, trace);
             } finally {
                 // However the try ends, also when it throws and ends the pass.
                 this.retryLine.note(arrival, performance.now() - started, {
@@ -622,22 +619,17 @@ export class ArrivalService {
      * Throws `ARRIVAL_NOT_FOUND` when it isn't on the list, `ARRIVAL_NOT_DUE` before its time,
      * `ARRIVAL_WAITING` while an earlier one involving its bases or point is on the list,
      * `ARRIVAL_KIND_UNKNOWN` for a kind this server doesn't know, and `ARRIVAL_END_FAILED` when
-     * its kind's `end` throws, other than a time limit or a database problem that passes by
-     * itself: nothing changes then. There is no ending without the kind's own. The ending is
-     * recorded as `actor`'s, the operator's name.
+     * its ending fails anywhere until it is saved, other than at a time limit or a database problem
+     * that passes by itself: nothing changes then. There is no ending without the kind's own. The
+     * ending is recorded as `actor`'s, the operator's name.
      */
     async cancel(actor: string, id: string): Promise<void> {
-        const trace: Trace = { ...newTrace(null), ending: true };
+        const purpose: Purpose = { type: "cancel", actor };
+        const trace = newTrace(null, purpose);
         const outcome = await this.domainEvents
             .run(this.unitOfWork, (repositories, domainEvents) =>
                 // Its failure is told to the operator, not noted: it needs no locks after it.
-                this.process(
-                    id,
-                    { ...repositories, domainEvents },
-                    { type: "cancel", actor },
-                    trace,
-                    async () => {}
-                )
+                this.process(id, { ...repositories, domainEvents }, purpose, trace, async () => {})
             )
             .catch((error: unknown): Outcome => {
                 // Its kind read a base that has an earlier arrival to process first.
@@ -645,12 +637,12 @@ export class ArrivalService {
                     return { type: "waiting", blocker: error.first };
                 }
                 if (
-                    trace.inKind !== null &&
+                    trace.kind !== null &&
                     !(error instanceof ServerBusy) &&
                     !this.settings.isTemporary?.(error)
                 ) {
                     throw ArrivalErrors.ARRIVAL_END_FAILED(
-                        `its kind "${trace.inKind}" failed to end it safely: ${describe(error)}. ` +
+                        `its kind "${trace.kind}" failed to end it safely: ${describe(error)}. ` +
                             "Nothing changed: fix the kind's ending, deploy it, and cancel again"
                     );
                 }
@@ -717,7 +709,7 @@ export class ArrivalService {
             budget.left -= 1;
 
             const arrival = stack.at(-1)!;
-            const outcome = await this.tryToProcess(arrival, purpose, newTrace(arrival));
+            const outcome = await this.tryToProcess(arrival, purpose, newTrace(arrival, purpose));
             const pending = (retryAfterSeconds: number, reason?: string, cause?: unknown) =>
                 Object.assign(new ArrivalPending(retryAfterSeconds, reason, cause), {
                     arrivalId: arrival.id,
@@ -892,6 +884,7 @@ export class ArrivalService {
         if (!kind) {
             return { type: "unknown", kind: read.kind };
         }
+        trace.kind = kind.kind;
         const { retryAt } = read;
         if (
             purpose.type === "apply" &&
@@ -944,7 +937,6 @@ export class ArrivalService {
                 return { type: "retryLater", retryAt: retryAtNow ?? now };
             }
         }
-        trace.ending = purpose.type !== "apply";
         // Nothing involving its bases comes before it, so they are read and saved at its place. Any
         // other base is checked when it is read.
         const guard = new ArrivalGuard([...this.kinds.values()], repositories, () => arrival);
@@ -965,9 +957,7 @@ export class ArrivalService {
             );
         }
         const context = { pack: this.pack, arrival, bases: settled, repositories: guarded };
-        trace.inKind = kind.kind;
         const changed = await (trace.ending ? kind.end(context) : kind.apply(context));
-        trace.inKind = null;
         for (const base of changed) {
             if (!settled.has(base.id)) {
                 throw new Error(
@@ -984,6 +974,8 @@ export class ArrivalService {
         }
         if (trace.ending) {
             await arrivals.end(arrival, purpose.type === "cancel" ? "cancelled" : "failed", now);
+            // What fails from here on, as the audit log or the commit, is no fault of its ending.
+            trace.kind = null;
             if (purpose.type === "cancel") {
                 // Not its last error: that is kept with the ended arrival, until it is pruned.
                 await recordAdminWrite(repositories, {
@@ -1203,15 +1195,15 @@ export class ArrivalService {
     }
 }
 
-function newTrace(arrival: ListedArrival | null): Trace {
+function newTrace(arrival: ListedArrival | null, purpose: Purpose): Trace {
     return {
         started: false,
         next: [],
         failure: arrival?.failure ?? null,
-        ending: false,
+        ending: purpose.type !== "apply",
         pausedWith: null,
         wakes: false,
-        inKind: null,
+        kind: null,
     };
 }
 

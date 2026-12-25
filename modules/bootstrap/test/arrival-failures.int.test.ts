@@ -2200,6 +2200,105 @@ it("keeps an arrival whose safe ending fails on the list, holding its base, and 
     expect(kind.ended).toEqual([id]);
 });
 
+/** Fails whatever is done with arrivals of `baseId` before their locks, until it is mended. */
+function failsBeforeLocks(baseId: string) {
+    let broken = true;
+    const kind = testKind({
+        otherBaseIds: async ({ baseIds }) => {
+            if (broken && baseIds.includes(baseId)) {
+                throw new Error("nobody knows who else");
+            }
+            return [];
+        },
+    });
+    return { kind, mend: () => (broken = false) };
+}
+
+/** What a pass on one server says when it fails the arrival's last try, and then its ending. */
+const lastTryAndEnding = (id: string) => [
+    { arrival: { id }, tries: MAX_TRIES, ending: false, endsNext: true },
+    {
+        arrival: { id },
+        tries: MAX_TRIES + 1,
+        ending: true,
+        endsNext: false,
+        retryAt: addMilliseconds(state.now, LONGEST_RETRY_MS),
+    },
+];
+
+describe("an arrival whose tries and endings fail before they hold its row", () => {
+    it.each([1, 2])(
+        "is over for the pass once its ending failed, and waits, while the others are processed, on %i server(s)",
+        async (servers) => {
+            const [baseId, otherId] = await insertBases(state, 2);
+            const { kind, mend } = failsBeforeLocks(baseId);
+            const workers = Array.from({ length: servers }, () => startWorker(state, [kind]));
+            const id = await add(state, { dueAt: after(1), baseIds: [baseId] });
+            await failAllButLast(workers[0], id);
+            const healthy = await add(state, { dueAt: state.now, baseIds: [otherId] });
+
+            // A pass that goes on and on ends here, so that the test says what is wrong.
+            const passes = await Promise.all(
+                workers.map((worker) => worker.processDue({ signal: AbortSignal.timeout(20_000) }))
+            );
+
+            expect(kind.applied).toEqual([healthy]);
+            const failures = passes.flatMap((pass) => pass.failures);
+            if (servers === 1) {
+                expect(failures).toMatchObject(lastTryAndEnding(id));
+            }
+            // Each server that got there tried it once, and one at most went on to end it.
+            expect(failures.filter(({ ending }) => !ending).length).toBeLessThanOrEqual(servers);
+            expect(failures.filter(({ ending }) => ending)).toHaveLength(1);
+            expect(await listed(state, id)).toMatchObject({
+                tries: MAX_TRIES + 1,
+                lastError: "ending: Error: nobody knows who else",
+                retryAt: addMilliseconds(state.now, LONGEST_RETRY_MS),
+            });
+
+            // Not before its wait is over, and then once more.
+            state.now = addMilliseconds(state.now, LONGEST_RETRY_MS - 1);
+            expect((await workers[0].processDue()).failures).toEqual([]);
+            state.now = addMilliseconds(state.now, 1);
+            expect((await workers[0].processDue()).failures).toHaveLength(2);
+
+            mend();
+            await toNextTry(id);
+            expect((await workers.at(-1)!.processDue()).applied).toBe(1);
+            expect(await waitingIds(state)).toEqual([]);
+        }
+    );
+
+    it("is ended once only its try still fails", async () => {
+        const [baseId] = await insertBases(state, 1);
+        let known = false;
+        const kind = testKind({
+            otherBaseIds: async () => {
+                if (!known) {
+                    throw new Error("nobody knows who else");
+                }
+                return [];
+            },
+            beforeApply: () => {
+                throw new Error("broken");
+            },
+        });
+        const worker = startWorker(state, [kind]);
+        const id = await add(state, { dueAt: after(1), baseIds: [baseId] });
+        await failAllButLast(worker, id);
+        expect((await worker.processDue()).failures).toMatchObject(lastTryAndEnding(id));
+
+        known = true;
+        await toNextTry(id);
+        expect((await worker.processDue()).ended).toMatchObject([{ id }]);
+
+        expect(kind.ended).toEqual([id]);
+        expect(await endedArrivals(state)).toMatchObject([
+            { id, how: "failed", lastError: "Error: broken" },
+        ]);
+    });
+});
+
 it("runs an arrival held back at a place in the same pass, once what held it back is applied", async () => {
     const [listedId, holderId] = await insertBases(state, 2);
     const node = { worldId: "00000000-0000-4000-8000-000000000009", pointId: "node:n" };
@@ -2390,6 +2489,49 @@ describe("for operators", () => {
         expect(await waitingIds(state)).toEqual([id]);
         expect(await endedArrivals(state)).toEqual([]);
         expect(await settledAt(state, baseId)).toEqual(start);
+    });
+
+    it("says why an ending by hand failed before its locks or after its kind's part, and ends it once that is mended", async () => {
+        const baseIds = await insertBases(state, 2);
+        const { kind, mend } = failsBeforeLocks(baseIds[0]);
+        const app = await server(kind);
+        const [early, late] = await Promise.all(
+            baseIds.map((baseId) => add(state, { dueAt: after(1), baseIds: [baseId] }))
+        );
+        // The save of what the other's ending changed fails.
+        await state.database.execute(`
+            create function refuse_report() returns trigger language plpgsql as $$ begin
+                raise exception 'told to fail';
+            end $$;
+            create trigger refuse_report before insert on reports
+                for each row execute function refuse_report();
+        `);
+        const cancel = (id: string) =>
+            app.inject({ method: "POST", url: `/admin/arrivals/${id}/cancel`, headers: ADMIN });
+
+        for (const [id, why] of [
+            [early, "Error: nobody knows who else"],
+            [late, "P0001: told to fail"],
+        ]) {
+            const refused = await cancel(id);
+            expect(refused.statusCode).toBe(409);
+            expect(refused.json()).toMatchObject({ error: "ARRIVAL_END_FAILED" });
+            expect(refused.json<{ message: string }>().message).toContain(
+                `kind "test" failed to end it safely: ${why}`
+            );
+            expect(await listed(state, id)).toMatchObject({ tries: 0, failedAt: null });
+        }
+        expect(await endedArrivals(state)).toEqual([]);
+
+        mend();
+        await state.database.execute("drop trigger refuse_report on reports");
+        for (const id of [early, late]) {
+            expect((await cancel(id)).statusCode).toBe(204);
+        }
+        expect(await endedArrivals(state)).toMatchObject([
+            { how: "cancelled" },
+            { how: "cancelled" },
+        ]);
     });
 
     it("ends a resting arrival by hand while its kind is woken: the wake-up passes over it, and neither waits for the other", async () => {
