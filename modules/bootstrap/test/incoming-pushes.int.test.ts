@@ -504,7 +504,7 @@ describe("a push of a scout", () => {
         if (how === "recalled") {
             expect((await recall(server, SCOUT, sender, trip)).statusCode).toBe(200);
         } else {
-            await server.services.arrivals.cancel(trip.id);
+            await server.services.arrivals.cancel("operator", trip.id);
         }
 
         now = later(3600);

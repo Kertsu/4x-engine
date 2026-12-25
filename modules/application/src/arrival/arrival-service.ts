@@ -29,6 +29,7 @@ import {
 } from "@4x-engine/core";
 
 import type { ActionRepositories } from "../action/player-actions.js";
+import { recordAdminWrite } from "../admin/admin-audit.js";
 import { settleBase } from "../base/base-settlement.js";
 import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
 import { snapshotReportProfiles } from "../report/report-profiles.js";
@@ -260,7 +261,7 @@ type Purpose =
     /** To end it safely, by the worker right after the try that decided so (see mayEnd). */
     | { type: "end"; ending: Ending }
     /** To end it by an operator's hand. */
-    | { type: "cancel" };
+    | { type: "cancel"; actor: string };
 
 /** What one try found out besides its outcome, also when it threw. */
 type Trace = {
@@ -622,9 +623,10 @@ export class ArrivalService {
      * `ARRIVAL_WAITING` while an earlier one involving its bases or point is on the list,
      * `ARRIVAL_KIND_UNKNOWN` for a kind this server doesn't know, and `ARRIVAL_END_FAILED` when
      * its kind's `end` throws, other than a time limit or a database problem that passes by
-     * itself: nothing changes then. There is no ending without the kind's own.
+     * itself: nothing changes then. There is no ending without the kind's own. The ending is
+     * recorded as `actor`'s, the operator's name.
      */
-    async cancel(id: string): Promise<void> {
+    async cancel(actor: string, id: string): Promise<void> {
         const trace: Trace = { ...newTrace(null), ending: true };
         const outcome = await this.domainEvents
             .run(this.unitOfWork, (repositories, domainEvents) =>
@@ -632,7 +634,7 @@ export class ArrivalService {
                 this.process(
                     id,
                     { ...repositories, domainEvents },
-                    { type: "cancel" },
+                    { type: "cancel", actor },
                     trace,
                     async () => {}
                 )
@@ -982,6 +984,22 @@ export class ArrivalService {
         }
         if (trace.ending) {
             await arrivals.end(arrival, purpose.type === "cancel" ? "cancelled" : "failed", now);
+            if (purpose.type === "cancel") {
+                // Not its last error: that is kept with the ended arrival, until it is pruned.
+                await recordAdminWrite(repositories, {
+                    at: now,
+                    actor: purpose.actor,
+                    action: "arrival.cancel",
+                    targetId: id,
+                    details: {
+                        kind: arrival.kind,
+                        dueAt: arrival.dueAt.toISOString(),
+                        baseIds: arrival.baseIds,
+                        point: arrival.point,
+                        tries: arrival.failure?.tries ?? 0,
+                    },
+                });
+            }
         } else {
             await arrivals.remove(id);
             // A one-off failure in a kind that isn't paused wakes nothing.

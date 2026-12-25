@@ -447,7 +447,7 @@ describe("a push of a rally that hasn't launched", () => {
         const { rows } = await database.execute<{ id: string }>("select id from arrivals");
         now = new Date(rally.launchAt);
 
-        await server.services.arrivals.cancel(rows[0].id);
+        await server.services.arrivals.cancel("operator", rows[0].id);
 
         expect(await waiting()).toEqual([]);
         expect(await server.dispatch()).toMatchObject({ sent: 0 });
@@ -532,7 +532,7 @@ describe("a push of a rally that has launched", () => {
         expect(await intentCount()).toBe(1);
         now = new Date(rally.arrivesAt);
 
-        await server.services.arrivals.cancel(rally.id);
+        await server.services.arrivals.cancel("operator", rally.id);
 
         expect(await intentCount()).toBe(0);
         expect(await server.dispatch()).toMatchObject({ sent: 0 });

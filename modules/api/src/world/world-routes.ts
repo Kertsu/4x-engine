@@ -1,6 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
+import { adminActorOf } from "../security/admin-access.js";
 import { EventIdSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
@@ -58,13 +59,17 @@ export function registerWorldAdminRoutes({ app, services }: RouteContext) {
     app.post("/admin/worlds", async (request, reply) => {
         const { name } = OpenWorldRequest.parse(request.body) ?? {};
 
-        return reply.status(StatusCodes.CREATED).send(await services.worlds.openWorld(name));
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(await services.worlds.openWorld(adminActorOf(request), name));
     });
 
     app.post("/admin/matches", async (request, reply) => {
         const body = CreateMatchRequest.parse(request.body);
 
-        return reply.status(StatusCodes.CREATED).send(await services.worlds.createMatch(body));
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(await services.worlds.createMatch(adminActorOf(request), body));
     });
 
     app.get("/admin/matches", async () => {
@@ -74,7 +79,7 @@ export function registerWorldAdminRoutes({ app, services }: RouteContext) {
     app.post("/admin/seasons", async (request, reply) => {
         const body = CreateSeasonRequest.parse(request.body);
 
-        const season = await services.worlds.createSeason({
+        const season = await services.worlds.createSeason(adminActorOf(request), {
             ...body,
             phases: body.phases.map((phase) => ({
                 ...phase,
@@ -93,6 +98,6 @@ export function registerWorldAdminRoutes({ app, services }: RouteContext) {
     app.post("/admin/seasons/:seasonId/close", async (request) => {
         const { seasonId } = SeasonParams.parse(request.params);
 
-        return services.worlds.closeSeason(seasonId);
+        return services.worlds.closeSeason(adminActorOf(request), seasonId);
     });
 }

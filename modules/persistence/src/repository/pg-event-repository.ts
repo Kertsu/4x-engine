@@ -314,8 +314,10 @@ export class PgEventRepository implements EventRepository {
         );
     }
 
-    async deleteWindow(id: string): Promise<void> {
-        await this.db.delete(schema.eventWindows).where(eq(schema.eventWindows.id, id));
+    async deleteWindow(id: string): Promise<boolean> {
+        const { rowCount } = await this.db.delete(eventWindows).where(eq(eventWindows.id, id));
+
+        return rowCount === 1;
     }
 
     async insertSchedule(schedule: EventSchedule): Promise<void> {
@@ -329,7 +331,22 @@ export class PgEventRepository implements EventRepository {
             .from(schema.eventSchedules)
             .where(eq(schema.eventSchedules.id, id));
 
-        return row ? { ...row, choices: (await this.choicesOf([row.id])).get(row.id) ?? [] } : null;
+        return row ? this.withChoices(row) : null;
+    }
+
+    async findScheduleForUpdate(id: string): Promise<EventSchedule | null> {
+        const [row] = await this.db
+            .select()
+            .from(eventSchedules)
+            .where(eq(eventSchedules.id, id))
+            .for("update");
+
+        // Its choices are read after the lock, so with those of a change it waited for.
+        return row ? this.withChoices(row) : null;
+    }
+
+    private async withChoices(row: Omit<EventSchedule, "choices">): Promise<EventSchedule> {
+        return { ...row, choices: (await this.choicesOf([row.id])).get(row.id) ?? [] };
     }
 
     async schedules(worldId?: string): Promise<Array<EventSchedule>> {

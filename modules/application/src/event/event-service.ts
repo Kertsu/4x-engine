@@ -43,6 +43,7 @@ import {
 } from "@4x-engine/core";
 
 import type { PlayerActions } from "../action/player-actions.js";
+import { recordAdminWrite } from "../admin/admin-audit.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { LEADERBOARD_READ_LIMIT, toLeaderboardPage } from "../shared/leaderboard-page.js";
 import { getWorld, requireWorlds } from "../world/get-world.js";
@@ -98,7 +99,8 @@ export type EventClaimView = {
 
 /**
  * Timed events: the schedule (operators), and each base's points, tiers and claims. Points are
- * counted when settles record facts; see core's recordFact.
+ * counted when settles record facts; see core's recordFact. What an operator changes takes the
+ * operator's name first, and is recorded with it.
  */
 export class EventService {
     constructor(
@@ -284,11 +286,18 @@ export class EventService {
      * Schedules a window. Throws what scheduleWindow throws, and `UNKNOWN_WORLD` when it is for a
      * world that doesn't exist.
      */
-    createWindow(request: WindowRequest): Promise<EventWindowView> {
+    createWindow(actor: string, request: WindowRequest): Promise<EventWindowView> {
         return this.unitOfWork.run(async (repositories) => {
             const window = scheduleWindow(this.pack, randomUUID(), request, this.clock.now());
             await requireWorlds(repositories, window.worldIds ?? []);
             await repositories.events.insertWindow(window);
+            await recordAdminWrite(repositories, {
+                at: window.createdAt,
+                actor,
+                action: "event.window.create",
+                targetId: window.id,
+                details: windowDetails(window),
+            });
 
             return toEventWindowView(window);
         });
@@ -302,12 +311,23 @@ export class EventService {
     }
 
     /** Throws `UNKNOWN_EVENT` for an unknown window and `EVENT_STARTED` once it has started. */
-    deleteWindow(id: string): Promise<void> {
+    deleteWindow(actor: string, id: string): Promise<void> {
         return this.unitOfWork.run(async (repositories) => {
             const window = await this.getWindow(repositories, id);
-            requireUpcoming(window, this.clock.now());
+            const now = this.clock.now();
+            requireUpcoming(window, now);
 
-            await repositories.events.deleteWindow(window.id);
+            if (!(await repositories.events.deleteWindow(window.id))) {
+                // Another call deleted it meanwhile, and has recorded it.
+                throw EventErrors.UNKNOWN_EVENT();
+            }
+            await recordAdminWrite(repositories, {
+                at: now,
+                actor,
+                action: "event.window.delete",
+                targetId: window.id,
+                details: { before: windowDetails(window) },
+            });
         });
     }
 
@@ -315,11 +335,18 @@ export class EventService {
      * Schedules recurring windows. Throws what createSchedule throws, and `UNKNOWN_WORLD` when they
      * are for a world that doesn't exist.
      */
-    createSchedule(request: ScheduleRequest): Promise<EventScheduleView> {
+    createSchedule(actor: string, request: ScheduleRequest): Promise<EventScheduleView> {
         return this.unitOfWork.run(async (repositories) => {
             const schedule = createSchedule(this.pack, randomUUID(), request, this.clock.now());
             await requireWorlds(repositories, schedule.worldIds ?? []);
             await repositories.events.insertSchedule(schedule);
+            await recordAdminWrite(repositories, {
+                at: schedule.createdAt,
+                actor,
+                action: "event.schedule.create",
+                targetId: schedule.id,
+                details: scheduleDetails(schedule),
+            });
 
             return toEventScheduleView(schedule);
         });
@@ -333,17 +360,30 @@ export class EventService {
     }
 
     /**
-     * Ends a schedule now: windows that started still run. Throws `UNKNOWN_EVENT` for an unknown
-     * schedule.
+     * Ends a schedule now: windows that started still run. One that has ended already stays as it
+     * is, and nothing is recorded. Throws `UNKNOWN_EVENT` for an unknown schedule.
      */
-    stopSchedule(id: string): Promise<EventScheduleView> {
+    stopSchedule(actor: string, id: string): Promise<EventScheduleView> {
         return this.unitOfWork.run(async (repositories) => {
-            const schedule = await this.getSchedule(repositories, id);
-            const stopped = stopSchedule(schedule, this.clock.now());
+            const schedule = await this.lockSchedule(repositories, id);
+            const now = this.clock.now();
+            const stopped = stopSchedule(schedule, now);
+            const { untilAt } = toEventScheduleView(schedule);
+            const view = toEventScheduleView(stopped);
+            if (view.untilAt === untilAt) {
+                return view;
+            }
 
             await repositories.events.updateSchedule(stopped);
+            await recordAdminWrite(repositories, {
+                at: now,
+                actor,
+                action: "event.schedule.stop",
+                targetId: schedule.id,
+                details: { before: { untilAt }, after: { untilAt: view.untilAt } },
+            });
 
-            return toEventScheduleView(stopped);
+            return view;
         });
     }
 
@@ -353,12 +393,13 @@ export class EventService {
      * retired template, and what chooseSlotTemplate throws.
      */
     chooseSlotTemplate(
+        actor: string,
         scheduleId: string,
         offsetSeconds: number,
         templateId: string
     ): Promise<EventScheduleView> {
         return this.unitOfWork.run(async (repositories) => {
-            const schedule = await this.getSchedule(repositories, scheduleId);
+            const schedule = await this.lockSchedule(repositories, scheduleId);
             requireNotRetired(
                 "event",
                 this.pack.events.find((template) => template.id === templateId)
@@ -371,18 +412,37 @@ export class EventService {
             );
 
             await repositories.events.insertChoice(schedule.id, choice);
+            await recordAdminWrite(repositories, {
+                at: choice.chosenAt,
+                actor,
+                action: "event.schedule.choose",
+                targetId: schedule.id,
+                details: {
+                    offsetSeconds,
+                    before: { templateId: lastChoiceOf(schedule, offsetSeconds) },
+                    after: { templateId },
+                },
+            });
 
             return toEventScheduleView({ ...schedule, choices: [...schedule.choices, choice] });
         });
     }
 
     /** Throws `UNKNOWN_EVENT` for an unknown schedule and `EVENT_STARTED` once it has started. */
-    deleteSchedule(id: string): Promise<void> {
+    deleteSchedule(actor: string, id: string): Promise<void> {
         return this.unitOfWork.run(async (repositories) => {
-            const schedule = await this.getSchedule(repositories, id);
-            requireUpcoming({ startsAt: schedule.anchorAt }, this.clock.now());
+            const schedule = await this.lockSchedule(repositories, id);
+            const now = this.clock.now();
+            requireUpcoming({ startsAt: schedule.anchorAt }, now);
 
             await repositories.events.deleteSchedule(schedule.id);
+            await recordAdminWrite(repositories, {
+                at: now,
+                actor,
+                action: "event.schedule.delete",
+                targetId: schedule.id,
+                details: { before: scheduleDetails(schedule) },
+            });
         });
     }
 
@@ -408,8 +468,9 @@ export class EventService {
               });
     }
 
-    private async getSchedule(repositories: Repositories, id: string): Promise<EventSchedule> {
-        const schedule = await repositories.events.findSchedule(id);
+    /** The schedule, locked for a change. Throws `UNKNOWN_EVENT` for an unknown one. */
+    private async lockSchedule(repositories: Repositories, id: string): Promise<EventSchedule> {
+        const schedule = await repositories.events.findScheduleForUpdate(id);
         if (!schedule) {
             throw EventErrors.UNKNOWN_EVENT();
         }
@@ -493,6 +554,26 @@ export class EventService {
                     left.id.localeCompare(right.id)
             );
     }
+}
+
+/** What the record of an operator's change says of a window. */
+function windowDetails(window: EventWindow) {
+    const { templateId, startsAt, endsAt, worldIds } = toEventWindowView(window);
+
+    return { templateId, startsAt, endsAt, worldIds };
+}
+
+/** What the record of an operator's change says of a schedule; its choices have their own. */
+function scheduleDetails(schedule: EventSchedule) {
+    const view = toEventScheduleView(schedule);
+    const { templateId, anchorAt, periodSeconds, slots, untilAt, worldIds } = view;
+
+    return { templateId, anchorAt, periodSeconds, slots, untilAt, worldIds };
+}
+
+/** The template chosen last for the slot, or null when it still runs its own. */
+function lastChoiceOf({ choices }: EventSchedule, offsetSeconds: number): string | null {
+    return choices.findLast((choice) => choice.offsetSeconds === offsetSeconds)?.templateId ?? null;
 }
 
 /**

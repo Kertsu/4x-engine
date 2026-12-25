@@ -547,7 +547,7 @@ describe("a transfer that can't land", () => {
         const { id } = await ship([from.id, to.id], { arrivesAt, sent: { beta: 100 } });
         state.now = arrivesAt;
 
-        await startWorker(state, KINDS).cancel(id);
+        await startWorker(state, KINDS).cancel("operator", id);
 
         expect(await reportOf(scout, "scout.report")).toMatchObject({ resources: { beta: 40 } });
     });
@@ -558,7 +558,7 @@ describe("a transfer that can't land", () => {
         await state.database.delete(schema.transfers);
         const worker = startWorker(state, KINDS);
 
-        await worker.cancel(id);
+        await worker.cancel("operator", id);
 
         expect(await waitingIds(state)).toEqual([]);
         expect(await endedArrivals(state)).toMatchObject([{ id, how: "cancelled" }]);

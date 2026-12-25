@@ -1,6 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
+import { adminActorOf } from "../security/admin-access.js";
 import { rankingPlaceSchema } from "../shared/ranking-place-schema.js";
 import {
     BaseParams,
@@ -146,7 +147,7 @@ export function registerEventAdminRoutes({ app, services }: RouteContext) {
     app.post("/admin/event-windows", async (request, reply) => {
         const body = CreateWindowRequest.parse(request.body);
 
-        const window = await services.events.createWindow(body);
+        const window = await services.events.createWindow(adminActorOf(request), body);
 
         return reply.status(StatusCodes.CREATED).send(window);
     });
@@ -158,7 +159,7 @@ export function registerEventAdminRoutes({ app, services }: RouteContext) {
     app.delete("/admin/event-windows/:windowId", async (request, reply) => {
         const { windowId } = WindowParams.parse(request.params);
 
-        await services.events.deleteWindow(windowId);
+        await services.events.deleteWindow(adminActorOf(request), windowId);
 
         return reply.status(StatusCodes.NO_CONTENT).send();
     });
@@ -166,7 +167,7 @@ export function registerEventAdminRoutes({ app, services }: RouteContext) {
     app.post("/admin/event-schedules", async (request, reply) => {
         const body = CreateScheduleRequest.parse(request.body);
 
-        const schedule = await services.events.createSchedule(body);
+        const schedule = await services.events.createSchedule(adminActorOf(request), body);
 
         return reply.status(StatusCodes.CREATED).send(schedule);
     });
@@ -178,20 +179,25 @@ export function registerEventAdminRoutes({ app, services }: RouteContext) {
     app.post("/admin/event-schedules/:scheduleId/stop", async (request) => {
         const { scheduleId } = ScheduleParams.parse(request.params);
 
-        return services.events.stopSchedule(scheduleId);
+        return services.events.stopSchedule(adminActorOf(request), scheduleId);
     });
 
     app.put("/admin/event-schedules/:scheduleId/slots/:offsetSeconds/choice", async (request) => {
         const { scheduleId, offsetSeconds } = SlotParams.parse(request.params);
         const { templateId } = ChooseSlotTemplateRequest.parse(request.body);
 
-        return services.events.chooseSlotTemplate(scheduleId, offsetSeconds, templateId);
+        return services.events.chooseSlotTemplate(
+            adminActorOf(request),
+            scheduleId,
+            offsetSeconds,
+            templateId
+        );
     });
 
     app.delete("/admin/event-schedules/:scheduleId", async (request, reply) => {
         const { scheduleId } = ScheduleParams.parse(request.params);
 
-        await services.events.deleteSchedule(scheduleId);
+        await services.events.deleteSchedule(adminActorOf(request), scheduleId);
 
         return reply.status(StatusCodes.NO_CONTENT).send();
     });

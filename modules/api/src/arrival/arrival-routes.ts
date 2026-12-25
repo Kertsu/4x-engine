@@ -1,6 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
+import { adminActorOf } from "../security/admin-access.js";
 import { CursorTimeSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
@@ -51,7 +52,7 @@ export function registerArrivalAdminRoutes({ app, services }: RouteContext) {
     app.post("/admin/arrivals/:arrivalId/cancel", async (request, reply) => {
         const { arrivalId } = ArrivalParams.parse(request.params);
 
-        await services.arrivals.cancel(arrivalId);
+        await services.arrivals.cancel(adminActorOf(request), arrivalId);
         request.log.warn({ arrivalId }, "an operator ended an arrival safely");
         return reply.status(StatusCodes.NO_CONTENT).send();
     });

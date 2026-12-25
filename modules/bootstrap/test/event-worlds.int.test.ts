@@ -90,7 +90,7 @@ beforeEach(async () => {
 type Player = { id: string; accountId: string; homeWorldId: string; allianceId: string };
 
 /** Opens the next world now; returns its id. */
-const openWorld = async () => (await server.worlds.openWorld()).id;
+const openWorld = async () => (await server.worlds.openWorld("operator")).id;
 
 /** A base founded now in the world, the only one in its alliance. */
 async function insertPlayer(homeWorldId: string): Promise<Player> {

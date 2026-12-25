@@ -18,6 +18,7 @@ import { limitReached } from "../error/postgres-errors.js";
 import { PgAccountBanRepository } from "../repository/pg-account-ban-repository.js";
 import { PgAccountRepository } from "../repository/pg-account-repository.js";
 import { PgActionKeyRepository } from "../repository/pg-action-key-repository.js";
+import { PgAdminAuditRepository } from "../repository/pg-admin-audit-repository.js";
 import { PgAllianceAnnouncementRepository } from "../repository/pg-alliance-announcement-repository.js";
 import { PgAllianceBrowserRepository } from "../repository/pg-alliance-browser-repository.js";
 import { PgAllianceBuildHelpRepository } from "../repository/pg-alliance-build-help-repository.js";
@@ -210,6 +211,7 @@ function repositoriesOf(
     return {
         accounts: new PgAccountRepository(executor),
         accountBans: new PgAccountBanRepository(executor),
+        adminAudit: new PgAdminAuditRepository(executor),
         sessions: new PgSessionRepository(executor),
         identities: new PgIdentityRepository(executor),
         liveTickets: new PgLiveTicketRepository(executor),
