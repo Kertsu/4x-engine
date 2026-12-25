@@ -141,7 +141,7 @@ const cancel = (id: string) =>
     app.inject({
         method: "POST",
         url: `/admin/arrivals/${id}/cancel`,
-        headers: { authorization: "Bearer admin" },
+        headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
     });
 
 const prune = async () =>

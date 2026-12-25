@@ -23,7 +23,7 @@ import { connectForTest, expectSessions, startPostgres, WAIT } from "./test-data
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const ADMIN = { authorization: "Bearer admin" };
+const ADMIN = { authorization: "Bearer admin", "x-admin-actor": "operator" };
 const MAINTENANCE = { authorization: "Bearer maintenance" };
 
 /** The lock at which the test holds a work in the middle, and then lets it go on. */

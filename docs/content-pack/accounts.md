@@ -303,7 +303,7 @@ Nothing in the lookup signs anybody in. An identity shows only its provider, not
 
 ### Banning and lifting
 
-Bans are [admin routes](../getting-started.md#api): they exist when the server has `ADMIN_TOKEN`, and take `Authorization: Bearer <ADMIN_TOKEN>` and `X-Admin-Actor: <your name>`. Send the header once; twice is refused. The name is kept with the ban as who gave it; a lift doesn't keep it yet.
+Bans are [admin routes](../getting-started.md#api): they exist when the server has `ADMIN_TOKEN`, and take `Authorization: Bearer <ADMIN_TOKEN>` and `X-Admin-Actor: <your name>`. Send the header once; twice is refused. The name is kept with the ban as who gave it, and the [admin audit log](../getting-started.md#admin-audit-log) keeps who banned and who lifted.
 
 ```sh
 curl -X POST https://game.example/admin/accounts/<account id>/ban \
@@ -326,7 +326,7 @@ The answer is the ban (201). Its sessions end in the same transaction, which pub
 
 ### What is kept
 
-Every ban is a row of `account_bans` for good: `from`, `until`, `reasonCode`, `note`, `actor` (the operator's name) and `liftedAt`. The account is banned while a row is active: not lifted, and `until` null or still ahead.
+Every ban is a row of `account_bans` for good: `from`, `until`, `reasonCode`, `note`, `actor` (the operator's name) and `liftedAt`. Who lifted or replaced it is in the [admin audit log](../getting-started.md#admin-audit-log). The account is banned while a row is active: not lifted, and `until` null or still ahead.
 
 ## Deleting an account
 
@@ -402,6 +402,7 @@ This is what an operator can tell a player, and what the game's privacy page can
 | Receipts of purchases                                        | Kept, with the account's id, for the stores' refunds and the accounts of the game.                                                  |
 | The account's row: id, creation time, refunds, its deletion  | Kept, with `deletedAt`.                                                                                                             |
 | Bans, with the operator's note and name                      | Kept, as the account's history. A note may name the player: write notes without personal data.                                      |
+| The [admin audit log](../getting-started.md#admin-audit-log) | Kept, with the ids of the account and its bases, the operators' names, and bans' times and reason codes, not notes.                 |
 | Analytics events                                             | Kept with the account's id until [#223](https://github.com/Kertsu/4x-engine/issues/223) gives them new random ids in the same pass. |
 | The game's own logs and backups, and copies outside the game | Not the engine's: the operator deletes them by their own rules.                                                                     |
 

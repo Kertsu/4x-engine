@@ -10,6 +10,7 @@ import { AccountAdminService } from "./account/account-admin-service.js";
 import { AccountDeletionService } from "./account/account-deletion-service.js";
 import { AccountService } from "./account/account-service.js";
 import { PlayerActions } from "./action/player-actions.js";
+import { AdminAuditService } from "./admin/admin-audit-service.js";
 import { AllianceAnnouncementService } from "./alliance-announcement/alliance-announcement-service.js";
 import { AllianceBrowserService } from "./alliance-browser/alliance-browser-service.js";
 import { AllianceBuildHelpService } from "./alliance-build-help/alliance-build-help-service.js";
@@ -69,6 +70,7 @@ export * from "./account/account-deletion-service.js";
 export * from "./account/account-service.js";
 export * from "./account/account-view.js";
 export * from "./account/new-account-limit.js";
+export * from "./admin/admin-audit-service.js";
 export * from "./action/player-actions.js";
 export * from "./alliance-announcement/alliance-announcement-service.js";
 export * from "./alliance-announcement/alliance-announcement-view.js";
@@ -174,6 +176,8 @@ export type Services = {
     accountDeletions: AccountDeletionService;
     /** What operators do to accounts, under ADMIN_TOKEN. */
     accountAdmin: AccountAdminService;
+    /** What operators changed. */
+    adminAudit: AdminAuditService;
     /** Who may open the live socket, and its hello. */
     live: LiveService;
     bases: BaseService;
@@ -309,6 +313,7 @@ export function createServices({
             sessions,
             accountDeletions
         ),
+        adminAudit: new AdminAuditService(unitOfWork),
         live: new LiveService(clock, unitOfWork, new LiveTickets(auth.secret, clock)),
         bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, random, unitOfWork, commands),

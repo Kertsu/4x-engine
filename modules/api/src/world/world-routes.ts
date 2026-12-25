@@ -1,6 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
+import { adminActorOf } from "../security/admin-access.js";
 import { EventIdSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
@@ -53,36 +54,32 @@ const CreateSeasonRequest = z.object({
     ),
 });
 
-/** Worlds, matches and seasons, for operators only: they check a token of their own, not an account. */
-export function registerWorldAdminRoutes(
-    { app, services }: RouteContext,
-    requireAdmin: (authorization: string | undefined) => void
-) {
+/** Worlds, matches and seasons, for operators only: they take the admin token, not an account. */
+export function registerWorldAdminRoutes({ app, services }: RouteContext) {
     app.post("/admin/worlds", async (request, reply) => {
-        requireAdmin(request.headers.authorization);
         const { name } = OpenWorldRequest.parse(request.body) ?? {};
 
-        return reply.status(StatusCodes.CREATED).send(await services.worlds.openWorld(name));
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(await services.worlds.openWorld(adminActorOf(request), name));
     });
 
     app.post("/admin/matches", async (request, reply) => {
-        requireAdmin(request.headers.authorization);
         const body = CreateMatchRequest.parse(request.body);
 
-        return reply.status(StatusCodes.CREATED).send(await services.worlds.createMatch(body));
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(await services.worlds.createMatch(adminActorOf(request), body));
     });
 
-    app.get("/admin/matches", async (request) => {
-        requireAdmin(request.headers.authorization);
-
+    app.get("/admin/matches", async () => {
         return { matches: await services.worlds.listMatches() };
     });
 
     app.post("/admin/seasons", async (request, reply) => {
-        requireAdmin(request.headers.authorization);
         const body = CreateSeasonRequest.parse(request.body);
 
-        const season = await services.worlds.createSeason({
+        const season = await services.worlds.createSeason(adminActorOf(request), {
             ...body,
             phases: body.phases.map((phase) => ({
                 ...phase,
@@ -94,16 +91,13 @@ export function registerWorldAdminRoutes(
         return reply.status(StatusCodes.CREATED).send(season);
     });
 
-    app.get("/admin/seasons", async (request) => {
-        requireAdmin(request.headers.authorization);
-
+    app.get("/admin/seasons", async () => {
         return { seasons: await services.worlds.listSeasons() };
     });
 
     app.post("/admin/seasons/:seasonId/close", async (request) => {
-        requireAdmin(request.headers.authorization);
         const { seasonId } = SeasonParams.parse(request.params);
 
-        return services.worlds.closeSeason(seasonId);
+        return services.worlds.closeSeason(adminActorOf(request), seasonId);
     });
 }

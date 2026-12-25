@@ -36,7 +36,7 @@ const UPGRADE_POINTS = 10;
 const CLAIM_SECONDS = 600;
 /** When an hour-long window from `start` freezes. */
 const FROZEN_AT = 3600 + DEFAULT_FREEZE_DELAY_MS / 1000;
-const ADMIN = { authorization: "Bearer admin" };
+const ADMIN = { authorization: "Bearer admin", "x-admin-actor": "operator" };
 
 const tiers = [{ points: UPGRADE_POINTS, reward: { resources: { alpha: 1 } } }];
 const upgradeHour = {
@@ -90,7 +90,7 @@ beforeEach(async () => {
 type Player = { id: string; accountId: string; homeWorldId: string; allianceId: string };
 
 /** Opens the next world now; returns its id. */
-const openWorld = async () => (await server.worlds.openWorld()).id;
+const openWorld = async () => (await server.worlds.openWorld("operator")).id;
 
 /** A base founded now in the world, the only one in its alliance. */
 async function insertPlayer(homeWorldId: string): Promise<Player> {

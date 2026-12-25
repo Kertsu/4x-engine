@@ -254,7 +254,10 @@ it("gives back what the void took, once, however often the store lists the rever
 it("counts the missing items of the purchase alone, not those of a tier it reached", async () => {
     const server = startServer();
     const buyer = await player(server);
-    const { id } = await server.events.createWindow({ templateId: "spending", startsAt: start });
+    const { id } = await server.events.createWindow("operator", {
+        templateId: "spending",
+        startsAt: start,
+    });
     await buyer.buy("order");
     await act(server, buyer, () => server.events.claimTier(buyer.accountId, buyer.baseId, id, 0));
     await use(buyer, { crates: 5 });
@@ -384,12 +387,12 @@ it("never counts a test purchase, but gives its goods back", async () => {
 it("leaves points, progress and rankings as they are, in a frozen window and a running one", async () => {
     const server = startServer();
     const buyer = await player(server);
-    const { id: frozenId } = await server.events.createWindow({
+    const { id: frozenId } = await server.events.createWindow("operator", {
         templateId: "spending",
         startsAt: start,
     });
     now = addSeconds(start, 1800);
-    const { id: openId } = await server.events.createWindow({
+    const { id: openId } = await server.events.createWindow("operator", {
         templateId: "spending",
         startsAt: now,
     });
@@ -423,7 +426,7 @@ it("leaves points, progress and rankings as they are, in a frozen window and a r
 it("leaves a reversal whose base waits for a later pass, and lets no ranking wait for it", async () => {
     const server = startServer();
     const [held, other] = [await player(server), await player(server, 2)];
-    await server.events.createWindow({ templateId: "spending", startsAt: start });
+    await server.events.createWindow("operator", { templateId: "spending", startsAt: start });
     await held.buy("held");
     await other.buy("other");
     await poll(server, refundOf("held"), refundOf("other"));

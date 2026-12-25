@@ -1,4 +1,5 @@
 import {
+    type AdminAuditEntry,
     type AllianceRewardClaims,
     type AnalyticsAttributes,
     type AttackResult,
@@ -123,6 +124,31 @@ export const accountBans = pgTable(
             "account_bans_until_after_from",
             sql`${table.until} is null or ${table.until} > ${table.from}`
         ),
+    ]
+);
+
+/**
+ * Every change an operator made, one row each, written in the transaction of the change (see
+ * docs/getting-started.md#admin-audit-log). Rows are only ever added, and nothing prunes them.
+ *
+ * No foreign keys: a row outlives what it is about, such as a deleted event window.
+ */
+export const adminAudit = pgTable(
+    "admin_audit",
+    {
+        id: uuid("id").primaryKey(),
+        at: timestamp("at", { withTimezone: true, mode: "date" }).notNull(),
+        /** The operator's name, from `X-Admin-Actor`. */
+        actor: text("actor").notNull(),
+        action: text("action").$type<AdminAuditEntry["action"]>().notNull(),
+        targetType: text("target_type").$type<AdminAuditEntry["targetType"]>().notNull(),
+        targetId: text("target_id").notNull(),
+        details: jsonb("details").$type<AdminAuditEntry["details"]>().notNull(),
+    },
+    (t) => [
+        // Each in the order of the log, so a page reads only its own rows.
+        index("admin_audit_target_idx").on(t.targetType, t.targetId, t.at, t.id),
+        index("admin_audit_at_idx").on(t.at, t.id),
     ]
 );
 

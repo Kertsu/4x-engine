@@ -2026,7 +2026,7 @@ const admin = (
     app.inject({
         method,
         url,
-        headers: { authorization: `Bearer ${token}` },
+        headers: { authorization: `Bearer ${token}`, "x-admin-actor": "operator" },
         ...(payload ? { payload } : {}),
     });
 /** `offsetSeconds` from the fake clock's now, as ISO. */
@@ -3925,7 +3925,7 @@ describe("receipts", () => {
         const event = await receiptApp.inject({
             method: "POST",
             url: "/admin/event-windows",
-            headers: { authorization: "Bearer receipts-admin" },
+            headers: { authorization: "Bearer receipts-admin", "x-admin-actor": "operator" },
             payload: { templateId: "receipt-event", startsAt: grantedAt },
         });
         expect(event.statusCode).toBe(201);
@@ -4034,7 +4034,7 @@ describe("receipts", () => {
             const response = await receiptApp.inject({
                 method: "POST",
                 url: "/admin/event-windows",
-                headers: { authorization: "Bearer receipts-admin" },
+                headers: { authorization: "Bearer receipts-admin", "x-admin-actor": "operator" },
                 payload: { templateId, startsAt: receiptClock.now().toISOString() },
             });
             expect(response.statusCode).toBe(201);
@@ -4144,7 +4144,7 @@ describe("receipts", () => {
         const event = await receiptApp.inject({
             method: "POST",
             url: "/admin/event-windows",
-            headers: { authorization: "Bearer receipts-admin" },
+            headers: { authorization: "Bearer receipts-admin", "x-admin-actor": "operator" },
             payload: { templateId: "receipt-event", startsAt: receiptClock.now().toISOString() },
         });
         expect(event.statusCode).toBe(201);

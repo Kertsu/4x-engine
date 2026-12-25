@@ -226,7 +226,7 @@ it("counts an unsaved sender's transfer when freezing an event's rankings", asyn
     const created = await app.inject({
         method: "POST",
         url: "/admin/event-windows",
-        headers: { authorization: "Bearer admin" },
+        headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
         payload: { templateId: "shipping", startsAt: now.toISOString() },
     });
     expect(created.statusCode).toBe(201);

@@ -6,6 +6,7 @@ import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 
 import { registerAccountAdminRoutes, registerAccountRoutes } from "./account/account-routes.js";
 import { requireActionKeys } from "./action/action-keys.js";
+import { registerAdminAuditRoutes } from "./admin/admin-audit-routes.js";
 import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alliance-announcement-routes.js";
 import { registerAllianceBrowserRoutes } from "./alliance-browser/alliance-browser-routes.js";
 import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
@@ -49,7 +50,7 @@ import { registerReceiptRoutes } from "./receipt/receipt-routes.js";
 import { registerReinforcementRoutes } from "./reinforcement/reinforcement-routes.js";
 import { registerReportRoutes } from "./report/report-routes.js";
 import { registerScoutRoutes } from "./scout/scout-routes.js";
-import { adminGuard } from "./security/admin-access.js";
+import { guardAdminRoutes } from "./security/admin-access.js";
 import { CallerResolver } from "./security/caller-resolver.js";
 import { registerSessionRoutes } from "./session/session-routes.js";
 import type { RouteContext } from "./shared/route-context.js";
@@ -89,7 +90,8 @@ export type ApiOptions = {
     pruneMarginMs?: number;
     /**
      * Enables the `/admin` routes (accounts, event windows and schedules, worlds, matches, seasons,
-     * arrivals) for callers that send it as a bearer token. Without it they don't exist.
+     * arrivals, the audit log) for callers that send it as a bearer token, with their name in
+     * `X-Admin-Actor`. Without it they don't exist.
      */
     adminToken?: string;
     /**
@@ -165,6 +167,10 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
         refuseOldClients(app, options.clientFloor);
     }
     requireActionKeys(app, services, callers);
+    const { adminToken } = options;
+    if (adminToken) {
+        guardAdminRoutes(app, adminToken);
+    }
 
     registerAccountRoutes(context);
     registerSessionRoutes(context);
@@ -204,13 +210,12 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
         registerLiveRoutes(context, options.live);
     }
 
-    const { adminToken } = options;
     if (adminToken) {
-        const requireAdmin = adminGuard(adminToken);
-        registerAccountAdminRoutes(context, requireAdmin);
-        registerEventAdminRoutes(context, requireAdmin);
-        registerWorldAdminRoutes(context, requireAdmin);
-        registerArrivalAdminRoutes(context, requireAdmin);
+        registerAccountAdminRoutes(context);
+        registerEventAdminRoutes(context);
+        registerWorldAdminRoutes(context);
+        registerArrivalAdminRoutes(context);
+        registerAdminAuditRoutes(context);
     }
 
     if (options.maintenanceToken) {

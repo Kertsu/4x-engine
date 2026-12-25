@@ -205,7 +205,7 @@ async function openWorld(server: FastifyInstance) {
     const opened = await server.inject({
         method: "POST",
         url: "/admin/worlds",
-        headers: { authorization: "Bearer admin" },
+        headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
     });
     expect(opened.statusCode).toBe(201);
 }

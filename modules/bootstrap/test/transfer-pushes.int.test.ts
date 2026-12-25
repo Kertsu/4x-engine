@@ -274,8 +274,8 @@ describe("a push of a transfer", () => {
         const push = pushOf(receiver, landed);
         now = later(120);
 
-        await server.services.arrivals.cancel(ended.id);
-        await server.services.arrivals.cancel(alone.id);
+        await server.services.arrivals.cancel("operator", ended.id);
+        await server.services.arrivals.cancel("operator", alone.id);
 
         expect(await receiver.reports("transfer.returned")).toHaveLength(2);
         expect(await waiting()).toEqual([push]);
@@ -541,7 +541,7 @@ it("leaves exactly the newest push of each base, whatever is sent, goes back and
         const due = sent.filter(({ id, arrivesAt }) => arrivesAt <= now && !wentBack.has(id));
         const { id } = due.length > 0 ? pick(due.slice(-4)) : { id: randomUUID() };
         try {
-            await pick(servers).services.arrivals.cancel(id);
+            await pick(servers).services.arrivals.cancel("operator", id);
             wentBack.add(id);
         } catch (error) {
             expect(error).toMatchObject({

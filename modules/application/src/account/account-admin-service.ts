@@ -12,6 +12,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
+import { recordAdminWrite } from "../admin/admin-audit.js";
 import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
 import { toIdentityViews } from "../identity/identity-view.js";
 import type { SessionService } from "../session/session-service.js";
@@ -39,7 +40,7 @@ export type BanOutcome = { ban: AccountBanView; created: boolean };
 
 /**
  * Responsible for what operators do to accounts. Each method takes the operator's name first, as
- * every admin use case does (#198).
+ * every admin use case does (#198), and records what it changed with it.
  */
 export class AccountAdminService {
     constructor(
@@ -54,13 +55,29 @@ export class AccountAdminService {
      * Asks for the account's deletion for its player, as a support request or the game's web
      * form does, with the operator's name: as the player's own request (see
      * `AccountDeletionService.scheduleIn`), it waits its grace days and revokes all the account's
-     * sessions. Asked for again, it keeps the first. Throws `NOT_FOUND` for an account that
-     * doesn't exist.
+     * sessions. Asked for again, it keeps the first and records nothing. Throws `NOT_FOUND` for an
+     * account that doesn't exist.
      */
     scheduleDeletion(actor: string, accountId: string): Promise<ScheduledDeletion> {
-        return this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) =>
-            this.deletions.scheduleIn({ ...repositories, domainEvents }, accountId, actor)
-        );
+        return this.domainEvents.run(this.unitOfWork, async (repositories, domainEvents) => {
+            const scheduled = await this.deletions.scheduleIn(
+                { ...repositories, domainEvents },
+                accountId,
+                actor
+            );
+            if (scheduled.created) {
+                const { requestedAt, deletesAt } = scheduled.deletion;
+                await recordAdminWrite(repositories, {
+                    at: requestedAt,
+                    actor,
+                    action: "account.deletion.schedule",
+                    targetId: accountId,
+                    details: { deletesAt: deletesAt.toISOString() },
+                });
+            }
+
+            return scheduled;
+        });
     }
 
     /**
@@ -69,8 +86,8 @@ export class AccountAdminService {
      * it can't sign in or refresh. Its bases stay as they are.
      *
      * An active ban that says the same, as when the call is sent twice, is answered as it is and
-     * changes nothing. An active ban that says something else is replaced: it is lifted as the
-     * new one starts, so the history shows both as they were.
+     * changes and records nothing. An active ban that says something else is replaced: it is lifted
+     * as the new one starts, so the history shows both as they were.
      *
      * It locks the account's row, then its sessions: a sign-in, which takes the same lock, either
      * starts its session before and has it revoked, or waits and is refused.
@@ -109,6 +126,13 @@ export class AccountAdminService {
                 { ...repositories, domainEvents },
                 { accountId, sessionIds: "all", reason: "ban" }
             );
+            await recordAdminWrite(repositories, {
+                at: now,
+                actor,
+                action: "account.ban",
+                targetId: accountId,
+                details: { before: active && banDetails(active), after: banDetails(ban) },
+            });
 
             return { ban: toAccountBanView(ban), created: true };
         });
@@ -117,12 +141,12 @@ export class AccountAdminService {
     /**
      * Lifts the account's active ban, if it has one: it can sign in again at once. Its sessions
      * stay ended. A ban that ran out, or was lifted before, stays as it is, so sending this twice
-     * changes nothing the second time.
+     * changes nothing the second time, and only what lifted one is recorded.
      *
      * Throws `NOT_FOUND` for an account that doesn't exist.
      */
-    async lift(_actor: string, accountId: string): Promise<void> {
-        await this.unitOfWork.run(async ({ accounts, accountBans }) => {
+    async lift(actor: string, accountId: string): Promise<void> {
+        await this.unitOfWork.run(async ({ accounts, accountBans, adminAudit }) => {
             if (!(await accounts.lockForSessions(accountId))) {
                 throw CommonErrors.NOT_FOUND("no such account");
             }
@@ -131,6 +155,16 @@ export class AccountAdminService {
             const active = await accountBans.findActive(accountId, now);
             if (active) {
                 await accountBans.lift(active.id, liftedAt(active, now));
+                await recordAdminWrite(
+                    { adminAudit },
+                    {
+                        at: now,
+                        actor,
+                        action: "account.lift",
+                        targetId: accountId,
+                        details: { before: banDetails(active), after: null },
+                    }
+                );
             }
         });
     }
@@ -199,4 +233,12 @@ export class AccountAdminService {
                     : null,
         };
     }
+}
+
+/**
+ * What the record of an operator's change says of a ban. Not its note, which may name the player
+ * and is only in the ban itself.
+ */
+function banDetails({ id, until, reasonCode }: AccountBan) {
+    return { banId: id, until: until?.toISOString() ?? null, reasonCode };
 }

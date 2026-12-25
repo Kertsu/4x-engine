@@ -42,7 +42,7 @@ it("freezes a window and makes its prizes on time with nobody reading", async ()
         await app.inject({
             method: "POST",
             url: "/admin/event-windows",
-            headers: { authorization: "Bearer admin" },
+            headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
             payload: { templateId: "gather-race", startsAt: now.toISOString() },
         })
     ).json();

@@ -12,7 +12,7 @@ import { expectSessions, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const ADMIN = { authorization: "Bearer admin" };
+const ADMIN = { authorization: "Bearer admin", "x-admin-actor": "operator" };
 const MAINTENANCE = { authorization: "Bearer maintenance" };
 
 /** What the event was when its first windows ran: 1 point a use, a tier at 2, food for first. */

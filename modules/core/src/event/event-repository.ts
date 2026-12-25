@@ -66,9 +66,15 @@ export type EventRepository = {
     windowsEndingAfter(after: Date, worldId?: string): Promise<Array<EventWindow>>;
     /** One-off windows that end after `after` and by `upTo`. */
     windowsEndingBetween(after: Date, upTo: Date): Promise<Array<EventWindow>>;
-    deleteWindow(id: string): Promise<void>;
+    /** Deletes a one-off window; returns whether it was there. */
+    deleteWindow(id: string): Promise<boolean>;
     insertSchedule(schedule: EventSchedule): Promise<void>;
     findSchedule(id: string): Promise<EventSchedule | null>;
+    /**
+     * The same, and locks its row until the transaction ends, so that two changes of a schedule
+     * come one after the other. Only an operator's change takes it, and no other lock with it.
+     */
+    findScheduleForUpdate(id: string): Promise<EventSchedule | null>;
     /**
      * Every schedule, or with `worldId` only those for it, earliest anchor first. Schedules are
      * loaded with their choices.

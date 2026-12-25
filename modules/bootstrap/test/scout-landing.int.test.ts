@@ -96,7 +96,11 @@ const recall = (sender: AttackPlayer, id: string, on = app) =>
     sender.call("POST", `/scouts/${id}/recall`, {}, on);
 
 const operate = (path: string, token: string) =>
-    app.inject({ method: "POST", url: path, headers: { authorization: `Bearer ${token}` } });
+    app.inject({
+        method: "POST",
+        url: path,
+        headers: { authorization: `Bearer ${token}`, "x-admin-actor": "operator" },
+    });
 const cancel = (id: string) => operate(`/admin/arrivals/${id}/cancel`, "admin");
 const prune = async () => (await operate("/maintenance/prune", "maintenance")).json();
 

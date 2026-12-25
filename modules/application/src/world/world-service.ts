@@ -24,6 +24,7 @@ import {
     type World,
 } from "@4x-engine/core";
 
+import { recordAdminWrite } from "../admin/admin-audit.js";
 import { requireFrozen, type EventFreezeService } from "../event/event-freeze-service.js";
 import type { EventService } from "../event/event-service.js";
 import { requireWorlds } from "./get-world.js";
@@ -72,7 +73,10 @@ function toMatchView(match: Match): MatchView {
     return { ...match, createdAt: match.createdAt.toISOString() };
 }
 
-/** Worlds and the matches between them: opening worlds and matches for operators, standings for all. */
+/**
+ * Worlds and the matches between them: opening worlds and matches for operators, standings for
+ * all. What an operator changes takes the operator's name first, and is recorded with it.
+ */
 export class WorldService {
     constructor(
         private readonly pack: ContentPack,
@@ -87,11 +91,18 @@ export class WorldService {
      * Opens the next world now, named `name` or after its number. Two opened at once get numbers
      * of their own: the second starts again after the first.
      */
-    openWorld(name?: string): Promise<WorldView> {
+    openWorld(actor: string, name?: string): Promise<WorldView> {
         return this.unitOfWork.run(async (repositories) => {
             const newest = await repositories.worlds.getNewest();
             const world = openWorld(randomUUID(), newest, name, this.clock.now());
             await repositories.worlds.insert(world);
+            await recordAdminWrite(repositories, {
+                at: world.openedAt,
+                actor,
+                action: "world.open",
+                targetId: world.id,
+                details: { number: world.number, name: world.name },
+            });
 
             return toWorldView(world);
         });
@@ -101,7 +112,7 @@ export class WorldService {
      * Creates a match. Throws `UNKNOWN_EVENT` for an unknown window or one past the event
      * history, `UNKNOWN_WORLD` for an unknown world, and what createMatch throws.
      */
-    createMatch(request: MatchRequest): Promise<MatchView> {
+    createMatch(actor: string, request: MatchRequest): Promise<MatchView> {
         // The windows are checked with the insert: cleanup keeps the worlds' points of a window
         // only if it sees the match.
         return this.unitOfWork.run(async (repositories) => {
@@ -109,6 +120,14 @@ export class WorldService {
             const match = createMatch(this.pack, randomUUID(), request, windows, this.clock.now());
             await requireWorlds(repositories, match.worldIds);
             await repositories.matches.insert(match);
+            const { formatId, worldIds, windowIds } = match;
+            await recordAdminWrite(repositories, {
+                at: match.createdAt,
+                actor,
+                action: "match.create",
+                targetId: match.id,
+                details: { formatId, worldIds, windowIds },
+            });
 
             return toMatchView(match);
         });
@@ -144,7 +163,7 @@ export class WorldService {
      * Creates a season. Throws `UNKNOWN_MATCH` for an unknown match, `UNKNOWN_WORLD` for an unknown
      * world, and what createSeason throws.
      */
-    createSeason(request: SeasonRequest): Promise<SeasonView> {
+    createSeason(actor: string, request: SeasonRequest): Promise<SeasonView> {
         return this.unitOfWork.run(async (repositories) => {
             for (const matchId of request.matchIds) {
                 if (!(await repositories.matches.find(matchId))) {
@@ -154,8 +173,17 @@ export class WorldService {
             const season = createSeason(randomUUID(), request, this.clock.now());
             await requireWorlds(repositories, season.tiers.flat());
             await repositories.seasons.insert(season);
+            const view = toSeasonView(season);
+            const { tiers, promote, demote, matchIds, phases } = view;
+            await recordAdminWrite(repositories, {
+                at: season.createdAt,
+                actor,
+                action: "season.create",
+                targetId: season.id,
+                details: { tiers, promote, demote, matchIds, phases },
+            });
 
-            return toSeasonView(season);
+            return view;
         });
     }
 
@@ -184,8 +212,12 @@ export class WorldService {
      * due yet count as they stand. Throws `UNKNOWN_SEASON` for an unknown season, `SEASON_CLOSED`
      * for a closed one, and `CONFLICT` when a due window can't be frozen yet (see
      * EventFreezeService.freezeWindows), naming the arrival that a refund it waits for waits for.
+     *
+     * Each window freezes in a transaction of its own, as the freeze loop would do it, and the
+     * last one closes the season and records it. So a call that failed or crashed before that one
+     * leaves no record, and the next call, which finds the windows frozen, writes the only one.
      */
-    async closeSeason(seasonId: string): Promise<SeasonStandingsView> {
+    async closeSeason(actor: string, seasonId: string): Promise<SeasonStandingsView> {
         const open = await this.getSeason(seasonId);
         if (open.closedAt !== null) {
             throw WorldErrors.SEASON_CLOSED();
@@ -208,8 +240,20 @@ export class WorldService {
             if (!season) {
                 throw WorldErrors.UNKNOWN_SEASON();
             }
-            const closed = closeSeason(season, standings, this.clock.now());
+            const now = this.clock.now();
+            const closed = closeSeason(season, standings, now);
             await repositories.seasons.close(closed);
+            await recordAdminWrite(repositories, {
+                at: now,
+                actor,
+                action: "season.close",
+                targetId: season.id,
+                details: {
+                    standings: standings.tiers,
+                    before: { tiers: season.tiers },
+                    after: { tiers: closed.nextTiers },
+                },
+            });
 
             return { ...toSeasonView(closed), standings: standings.tiers };
         });

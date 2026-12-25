@@ -1,6 +1,7 @@
 import type { AccountBanRepository } from "../account/account-ban-repository.js";
 import type { AccountRepository } from "../account/account-repository.js";
 import type { ActionKeyRepository } from "../action/action-key-repository.js";
+import type { AdminAuditRepository } from "../admin/admin-audit-repository.js";
 import type { AllianceAnnouncementRepository } from "../alliance-announcement/alliance-announcement-repository.js";
 import type { AllianceBrowserRepository } from "../alliance-browser/alliance-browser-repository.js";
 import type { AllianceBuildHelpRepository } from "../alliance-build-help/alliance-build-help-repository.js";
@@ -33,6 +34,7 @@ import type { WorldRepository } from "../world/world-repository.js";
 export type Repositories = {
     accounts: AccountRepository;
     accountBans: AccountBanRepository;
+    adminAudit: AdminAuditRepository;
     sessions: SessionRepository;
     identities: IdentityRepository;
     liveTickets: LiveTicketRepository;

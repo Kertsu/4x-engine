@@ -737,7 +737,7 @@ const freezeCursor = async () => {
 
 /** A daily schedule of `templateId` from `start`, and its first window. */
 async function dailyWindow(server: Server, templateId: string): Promise<EventWindow> {
-    const schedule = await server.events.createSchedule({
+    const schedule = await server.events.createSchedule("operator", {
         templateId,
         anchorAt: start,
         periodSeconds: DAY,
@@ -836,7 +836,7 @@ describe("windows the cursor has passed", () => {
             await insertWindow("gather-race", at(7200)),
         ];
         await score(red, later[0], { points: 9, world: { id: red.homeWorldId, points: 9 } });
-        const { id: matchId } = await server.worlds.createMatch({
+        const { id: matchId } = await server.worlds.createMatch("operator", {
             formatId: "weekly",
             worldIds: [red.homeWorldId, blue.homeWorldId],
             windowIds: later.map(({ id }) => id),
@@ -976,12 +976,12 @@ describe("a window whose template is missing", () => {
         ];
         await score(red, windows[0], { points: 1, world: { id: red.homeWorldId, points: 1 } });
         const server = startServer();
-        const match = await server.worlds.createMatch({
+        const match = await server.worlds.createMatch("operator", {
             formatId: "weekly",
             worldIds: [red.homeWorldId, blue.homeWorldId],
             windowIds: windows.map(({ id }) => id),
         });
-        const season = await server.worlds.createSeason({
+        const season = await server.worlds.createSeason("operator", {
             tiers: [[red.homeWorldId, blue.homeWorldId]],
             promote: 0,
             demote: 0,
@@ -991,10 +991,10 @@ describe("a window whose template is missing", () => {
 
         now = at(2 * DAY);
         const missing = startServer({ pack: without("gather-race") });
-        await expect(missing.worlds.closeSeason(season.id)).rejects.toMatchObject({
+        await expect(missing.worlds.closeSeason("operator", season.id)).rejects.toMatchObject({
             code: "CONFLICT",
         });
-        const closed = await server.worlds.closeSeason(season.id);
+        const closed = await server.worlds.closeSeason("operator", season.id);
         expect(closed.standings).toEqual([
             [
                 { worldId: red.homeWorldId, victoryPoints: 1 },
@@ -1281,10 +1281,10 @@ describe("a window passed without its template and without points", () => {
         const window = await dailyWindow(server, "gather-race");
         const oneOff = await insertWindow("gather-race");
         const cancelled = await insertWindow("gather-race", at(2 * DAY));
-        await server.events.deleteWindow(cancelled.id);
+        await server.events.deleteWindow("operator", cancelled.id);
 
         now = at(DAY + 1800);
-        await server.events.stopSchedule(scheduleOf(window));
+        await server.events.stopSchedule("operator", scheduleOf(window));
         now = at(DAY + FROZEN_AT + 60);
         expect(await server.maintenance.run(0)).toMatchObject({ frozenWindows: 3 });
         expect((await resultsOf(oneOff.id)).length + (await resultsOf(window.id)).length).toBe(2);
@@ -1399,7 +1399,7 @@ describe("freezing", () => {
     it("freezes on time with nobody reading, also windows that ended while it was down", async () => {
         const server = startServer();
         const [player] = await insertPlayers(1);
-        await server.events.createSchedule({
+        await server.events.createSchedule("operator", {
             templateId: "gather-race",
             anchorAt: start,
             periodSeconds: 3600,
@@ -1664,7 +1664,7 @@ describe("freezing", () => {
     it("keeps a scheduled window's end for every base when a new pack makes it longer", async () => {
         const server = startServer();
         const [scorer, other] = await insertPlayers(2);
-        const schedule = await server.events.createSchedule({
+        const schedule = await server.events.createSchedule("operator", {
             templateId: "gather-sprint",
             anchorAt: start,
             periodSeconds: DAY,
@@ -2516,7 +2516,7 @@ describe("a leaderboard past the event history", () => {
             worldIds: [red.homeWorldId, blue.homeWorldId],
             windowIds: windows.map(({ id }) => id),
         };
-        const { id: matchId } = await server.worlds.createMatch(request);
+        const { id: matchId } = await server.worlds.createMatch("operator", request);
         const standings = async () => {
             const { windows: played, worlds } = await server.worlds.matchStandings(matchId);
             return { played, worlds };
@@ -2537,7 +2537,7 @@ describe("a leaderboard past the event history", () => {
         expect(await savedRanks(other.id)).toEqual({});
         expect(await standings()).toEqual(before);
         await expect(
-            server.worlds.createMatch({
+            server.worlds.createMatch("operator", {
                 ...request,
                 windowIds: [other.id, ...request.windowIds.slice(1)],
             })

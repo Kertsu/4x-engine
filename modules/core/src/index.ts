@@ -61,6 +61,8 @@ export * from "./account/account-errors.js";
 export * from "./account/account-repository.js";
 export * from "./account/account-ban.js";
 export * from "./account/account-ban-repository.js";
+export * from "./admin/admin-audit.js";
+export * from "./admin/admin-audit-repository.js";
 export * from "./admin/admin-errors.js";
 
 export * from "./session/session.js";

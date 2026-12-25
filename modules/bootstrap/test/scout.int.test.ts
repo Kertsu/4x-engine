@@ -180,7 +180,7 @@ async function openScoutingWindow() {
     const response = await app.inject({
         method: "POST",
         url: "/admin/event-windows",
-        headers: { authorization: "Bearer admin" },
+        headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
         payload: { templateId: "scouting", startsAt: now.toISOString() },
     });
     expect(response.statusCode).toBe(201);

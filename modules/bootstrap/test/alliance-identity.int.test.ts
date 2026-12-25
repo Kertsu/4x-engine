@@ -132,7 +132,7 @@ async function openWorld(api = app) {
     const opened = await api.inject({
         method: "POST",
         url: "/admin/worlds",
-        headers: { authorization: "Bearer admin" },
+        headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
     });
     expect(opened.statusCode).toBe(201);
 }
