@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+    addCommanderStar,
     commanderLevel,
     DomainError,
     foundBase,
@@ -373,6 +374,66 @@ describe("using an item that gives a commander experience", () => {
         expect(() => packWith(warden)).toThrow(/more than one level[^]*items\[3\]\.effect\.type/);
         const empty = { id: "book", effect: { type: "commanderXp", amount: 0 } };
         expect(() => packWith(starred, [...files.items, empty])).toThrow(/effect\.amount/);
+    });
+});
+
+const star = (base: Base, asked: number, commanderId = "warden", from = training) =>
+    addCommanderStar(from, base, { commanderId, star: asked }, now);
+
+/** The same with enough to pay for one star. */
+const richOwner = (gained: object, food = 8): Base => ({
+    ...owner(gained, { fragment: 6 }),
+    resources: { food },
+});
+
+describe("paying for a star of a commander", () => {
+    it("costs its items and resources, and raises the cap", () => {
+        const before = richOwner({ xp: 10 });
+        const base = star(before, 2);
+
+        expect(base.items).toEqual({ fragment: 2 });
+        expect(base.resources).toEqual({ food: 3 });
+        const [beetleBefore, wardenBefore] = before.commanders;
+        expect(base.commanders).toEqual([beetleBefore, { ...wardenBefore, stars: 2 }]);
+        expect(commanderLevel(training.commanders[0], base.commanders[1])).toEqual({
+            level: 2,
+            maxLevel: 3,
+        });
+    });
+
+    it("brings back the levels of experience that a pack kept from it", () => {
+        const base = star(richOwner({ xp: 35 }), 2);
+
+        expect(commanderLevel(training.commanders[0], base.commanders[1])).toEqual({
+            level: 3,
+            maxLevel: 3,
+        });
+    });
+
+    it("is refused when there is no such star to pay, or the base can't", () => {
+        for (const asked of [1, 3]) {
+            expect(code(() => star(richOwner({}), asked))).toBe("NOT_NEXT_STAR");
+        }
+        expect(code(() => star(richOwner({ stars: 2 }), 2))).toBe("NOT_NEXT_STAR");
+        expect(code(() => star(richOwner({ stars: 2 }), 3))).toBe("MAX_STARS_REACHED");
+        // More than the pack has now, and a commander without stars in the pack.
+        expect(code(() => star(richOwner({ stars: 5 }), 6))).toBe("MAX_STARS_REACHED");
+        expect(code(() => star(richOwner({}), 2, "beetle"))).toBe("MAX_STARS_REACHED");
+        expect(code(() => star(richOwner({}), 2, "nobody"))).toBe("UNKNOWN_COMMANDER");
+        expect(code(() => star({ ...richOwner({}), commanders: [] }, 2))).toBe(
+            "COMMANDER_NOT_OWNED"
+        );
+        expect(code(() => star(richOwner({}, 4), 2))).toBe("INSUFFICIENT_RESOURCES");
+        expect(code(() => star({ ...richOwner({}), items: { fragment: 3 } }, 2))).toBe(
+            "INSUFFICIENT_ITEMS"
+        );
+    });
+
+    it("works the same once the commander is retired", () => {
+        const items = [...files.items.map((item) => ({ ...item, retired: true })), book];
+        const from = packWith({ ...starred, retired: true }, items);
+
+        expect(star(richOwner({}), 2, "warden", from).commanders[1].stars).toBe(2);
     });
 });
 
