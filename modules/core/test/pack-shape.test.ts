@@ -15,6 +15,16 @@ it("has the length of every append-only list", () => {
             { id: "mine", levels: [{ buildSeconds: 1 }], slots: [{}, {}, {}] },
         ],
         research: [{ id: "logistics", levels: [{ researchSeconds: 1 }] }],
+        items: [{ id: "medal", effect: { type: "resources", amounts: { food: 1 } } }],
+        commanders: [
+            {
+                id: "warden",
+                slots: ["leader"],
+                levels: [{ xp: 0 }, { xp: 10 }, { xp: 20 }],
+                stars: [{ maxLevel: 1 }, { itemCost: { medal: 1 }, maxLevel: 3 }],
+            },
+            { id: "beetle", slots: ["companion"] },
+        ],
         quests: {
             quests: [
                 {
@@ -37,6 +47,10 @@ it("has the length of every append-only list", () => {
         "buildings.mine.levels": 1,
         "buildings.mine.slots": 3,
         "research.logistics.levels": 1,
+        "commanders.warden.levels": 3,
+        "commanders.warden.stars": 2,
+        "commanders.beetle.levels": 1,
+        "commanders.beetle.stars": 1,
         "quests.daily.steps": 2,
         "signIn.days": 3,
         "vip.levels": 2,

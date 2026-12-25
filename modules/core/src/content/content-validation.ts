@@ -935,7 +935,8 @@ function validateRoles(pack: UncheckedPack, known: KnownIds, report: ReportIssue
 function validateCommanders(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
     const commanderIds = new Set<string>();
 
-    pack.commanders.forEach(({ id, synthesize, duplicateItems }, index) => {
+    pack.commanders.forEach((commander, index) => {
+        const { id, synthesize, duplicateItems } = commander;
         const path = ["commanders", index];
         trackId(commanderIds, id, "commander", path, report);
         requireKnownItems(
@@ -954,6 +955,52 @@ function validateCommanders(pack: UncheckedPack, known: KnownIds, report: Report
                     `item "${itemId}" unlocks this commander itself`
                 );
             }
+        }
+        validateCommanderLevels(commander, path, report);
+        validateCommanderStars(commander, known, path, report);
+    });
+}
+
+function validateCommanderLevels(
+    { levels }: UncheckedPack["commanders"][number],
+    path: IssuePath,
+    report: ReportIssue
+) {
+    levels.forEach(({ xp }, index) => {
+        if (index === 0 && xp !== 0) {
+            report([...path, "levels", index, "xp"], "commander level 1 must start at 0 xp");
+        } else if (index > 0 && xp <= levels[index - 1].xp) {
+            report([...path, "levels", index, "xp"], "commander xp must increase strictly");
+        }
+    });
+}
+
+/**
+ * Every commander has the first star, so that one costs nothing, and the others cost known items
+ * and resources. Each raises the cap of the level, up to the last level at most.
+ */
+function validateCommanderStars(
+    { levels, stars = [] }: UncheckedPack["commanders"][number],
+    known: KnownIds,
+    commanderPath: IssuePath,
+    report: ReportIssue
+) {
+    stars.forEach(({ itemCost, cost, maxLevel }, index) => {
+        const path = [...commanderPath, "stars", index];
+        if (index === 0 && (itemCost || Object.keys(cost).length > 0)) {
+            report(path, "every commander has the first star, so it can't cost anything");
+        }
+        if (index > 0 && !itemCost) {
+            report([...path, "itemCost"], "every star after the first needs an itemCost");
+        }
+        requireKnownItems(itemCost ?? {}, known, [...path, "itemCost"], report);
+        requireKnownResources(cost, known, [...path, "cost"], report);
+
+        if (index > 0 && maxLevel <= stars[index - 1].maxLevel) {
+            report([...path, "maxLevel"], "the maxLevel of a commander's stars must rise");
+        }
+        if (maxLevel > levels.length) {
+            report([...path, "maxLevel"], `the commander's last level is ${levels.length}`);
         }
     });
 }

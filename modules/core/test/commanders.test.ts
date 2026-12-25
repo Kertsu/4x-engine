@@ -34,7 +34,11 @@ describe("commanders in the pack", () => {
         expect(
             parseContentPack({ ...files, items: undefined, commanders: undefined }).commanders
         ).toEqual([]);
-        expect(parseContentPack(files).commanders).toEqual(files.commanders);
+        const oneLevel = { levels: [{ xp: 0 }] };
+        expect(parseContentPack(files).commanders).toEqual([
+            { ...warden, ...oneLevel },
+            { ...beetle, ...oneLevel },
+        ]);
     });
 
     it.each([
@@ -70,6 +74,71 @@ describe("commanders in the pack", () => {
             expect.objectContaining({
                 code: "INVALID_CONTENT_PACK",
                 message: expect.stringContaining(problem),
+            })
+        );
+    });
+});
+
+const levels = [{ xp: 0 }, { xp: 10 }, { xp: 30 }];
+const paid = { itemCost: { fragment: 4 } };
+
+const parseWarden = (fields: object) =>
+    parseContentPack({ ...files, commanders: [{ ...warden, ...fields }, beetle] }).commanders[0];
+
+describe("the levels and stars of a commander", () => {
+    it("may end below the last level, and levels need no stars", () => {
+        expect(parseWarden({ levels }).stars).toBeUndefined();
+        expect(
+            parseWarden({ levels, stars: [{ maxLevel: 1 }, { ...paid, maxLevel: 2 }] }).stars
+        ).toEqual([
+            { cost: {}, maxLevel: 1 },
+            { ...paid, cost: {}, maxLevel: 2 },
+        ]);
+    });
+
+    it.each([
+        ["no levels", { levels: [] }, "commanders[0].levels"],
+        ["a first level above 0 xp", { levels: [{ xp: 5 }] }, "levels[0].xp"],
+        ["xp that stays", { levels: [{ xp: 0 }, { xp: 5 }, { xp: 5 }] }, "levels[2].xp"],
+        ["a part of an xp", { levels: [{ xp: 0 }, { xp: 0.5 }] }, "levels[1].xp"],
+        ["no stars", { levels, stars: [] }, "commanders[0].stars"],
+        ["a first star for items", { levels, stars: [{ ...paid, maxLevel: 1 }] }, "stars[0]"],
+        [
+            "a first star for resources",
+            { levels, stars: [{ cost: { food: 1 }, maxLevel: 1 }] },
+            "stars[0]",
+        ],
+        [
+            "a later star without items",
+            { levels, stars: [{ maxLevel: 1 }, { cost: { food: 1 }, maxLevel: 2 }] },
+            "stars[1].itemCost",
+        ],
+        [
+            "a cap that stays",
+            { levels, stars: [{ maxLevel: 2 }, { ...paid, maxLevel: 2 }] },
+            "stars[1].maxLevel",
+        ],
+        [
+            "a cap over the last level",
+            { levels, stars: [{ maxLevel: 1 }, { ...paid, maxLevel: 4 }] },
+            "stars[1].maxLevel",
+        ],
+        ["a cap over the only level", { stars: [{ maxLevel: 2 }] }, "stars[0].maxLevel"],
+        [
+            "an unknown item",
+            { levels, stars: [{ maxLevel: 1 }, { itemCost: { relic: 1 }, maxLevel: 2 }] },
+            "stars[1].itemCost.relic",
+        ],
+        [
+            "an unknown resource",
+            { levels, stars: [{ maxLevel: 1 }, { ...paid, cost: { gold: 1 }, maxLevel: 2 }] },
+            "stars[1].cost.gold",
+        ],
+    ])("stop the boot with %s", (_, fields, place) => {
+        expect(() => parseWarden(fields)).toThrow(
+            expect.objectContaining({
+                code: "INVALID_CONTENT_PACK",
+                message: expect.stringContaining(place),
             })
         );
     });
