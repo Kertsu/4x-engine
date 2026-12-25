@@ -238,6 +238,7 @@ export * from "./rally/rally-errors.js";
 export * from "./rally/rally-repository.js";
 
 export * from "./power/power.js";
+export * from "./power/power-leaderboard-repository.js";
 
 export * from "./reinforcement/reinforcement.js";
 export * from "./reinforcement/reinforcement-commands.js";

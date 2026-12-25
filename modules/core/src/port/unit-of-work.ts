@@ -17,6 +17,7 @@ import type { IdentityRepository } from "../identity/identity-repository.js";
 import type { LiveTicketRepository } from "../live/live-ticket-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
 import type { NotificationRepository } from "../notification/notification-repository.js";
+import type { PowerLeaderboardRepository } from "../power/power-leaderboard-repository.js";
 import type { PrizeRepository } from "../prize/prize-repository.js";
 import type { RallyRepository } from "../rally/rally-repository.js";
 import type { ReceiptRepository } from "../receipt/receipt-repository.js";
@@ -52,6 +53,7 @@ export type Repositories = {
     chat: ChatRepository;
     notifications: NotificationRepository;
     events: EventRepository;
+    powerLeaderboard: PowerLeaderboardRepository;
     worlds: WorldRepository;
     matches: MatchRepository;
     seasons: SeasonRepository;

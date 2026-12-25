@@ -86,7 +86,7 @@ export type AppConfig = {
      * (RATE_LIMIT_READS_PER_SECOND); default 20, 0 for no limit on reads.
      */
     rateLimitReadsPerSecond?: number;
-    /** Reads an account may send at once (RATE_LIMIT_READS_BURST); default 40. */
+    /** Reads an account may send at once (RATE_LIMIT_READS_BURST); default 41. */
     rateLimitReadsBurst?: number;
     /** Which proxies tell whom a request came from (TRUST_PROXY); by default none. */
     trustProxy?: TrustProxy;

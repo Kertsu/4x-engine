@@ -391,6 +391,13 @@ export const bases = pgTable(
         unique("bases_position_key").on(t.mapWorldId, t.x, t.y),
         unique(BASE_ACCOUNT_WORLD_KEY).on(t.accountId, t.homeWorldId),
         uniqueIndex(BASE_NAME_INDEX).on(t.homeWorldId, baseNameKey(t.name)),
+        // For the leaderboards of power (see docs/content-pack/power.md#what-a-page-costs). Not
+        // `power_as_of`, though the order goes by it: every save changes that, so with it in an
+        // index no save could keep its row where the other indexes point (a HOT update). `id`
+        // never changes, and lets the sums of the alliances read the index alone. Nulls first, as in
+        // a plain `power desc`: Postgres doesn't use the index for it otherwise, though power has
+        // none.
+        index("bases_home_world_power_idx").on(t.homeWorldId, t.power.desc().nullsFirst(), t.id),
     ]
 );
 

@@ -39,6 +39,7 @@ import { NotificationDispatcher } from "./notification/notification-dispatcher.j
 import { listenForNotifications } from "./notification/notification-listeners.js";
 import { NotificationOutbox } from "./notification/notification-outbox.js";
 import { NotificationService } from "./notification/notification-service.js";
+import { PowerLeaderboardService } from "./power/power-leaderboard-service.js";
 import { PrizeService } from "./prize/prize-service.js";
 import { ProfileService } from "./profile/profile-service.js";
 import { QuestService } from "./quest/quest-service.js";
@@ -111,6 +112,8 @@ export * from "./live/live-topics.js";
 export * from "./live/live-view.js";
 export * from "./maintenance/maintenance-service.js";
 export * from "./maintenance/prune-service.js";
+export * from "./power/power-leaderboard-service.js";
+export * from "./power/power-leaderboard-view.js";
 export * from "./prize/prize-service.js";
 export * from "./prize/prize-view.js";
 export * from "./profile/profile-service.js";
@@ -194,6 +197,7 @@ export type Services = {
     notificationDispatcher: NotificationDispatcher | null;
     events: EventService;
     freezer: EventFreezeService;
+    powerLeaderboard: PowerLeaderboardService;
     prizes: PrizeService;
     quests: QuestService;
     worlds: WorldService;
@@ -334,6 +338,7 @@ export function createServices({
             : null,
         events,
         freezer,
+        powerLeaderboard: new PowerLeaderboardService(pack, unitOfWork),
         prizes: new PrizeService(pack, clock, unitOfWork, actions),
         quests: new QuestService(pack, clock, unitOfWork, actions),
         worlds: new WorldService(pack, clock, unitOfWork, events, freezer),

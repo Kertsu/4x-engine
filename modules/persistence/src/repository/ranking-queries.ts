@@ -2,7 +2,7 @@ import type { RankingPlace } from "@4x-engine/core";
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 
 /** The parts of a place in a ranking, as columns or as values. */
-type PlaceSql = Record<keyof RankingPlace, SQLWrapper>;
+export type PlaceSql = Record<keyof RankingPlace, SQLWrapper>;
 
 /** A cursor's place, for `isAfterPlace`. */
 export const placeSql = ({ points, reachedAt, id }: RankingPlace<number | string>): PlaceSql => ({

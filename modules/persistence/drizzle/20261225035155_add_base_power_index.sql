@@ -1,0 +1,1 @@
+CREATE INDEX "bases_home_world_power_idx" ON "bases" USING btree ("home_world_id","power" DESC NULLS FIRST,"id");

@@ -806,6 +806,13 @@
       "when": 1798156642363,
       "tag": "20261224235722_rally_landings_on_time",
       "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1798170715306,
+      "tag": "20261225035155_add_base_power_index",
+      "breakpoints": true
     }
   ]
 }

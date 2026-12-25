@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { AppConfig } from "../src/app.js";
 import { serverLogger } from "../src/log/server-logger.js";
 import { createAccount, type TestAccount } from "./accounts.js";
+import { routesOf } from "./api-routes.js";
 import { copyFixturePack, fixturePack, writePackInfo } from "./content-packs.js";
 import { createApp, createAppAsSent } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres, WAIT } from "./test-database.js";
@@ -212,6 +213,24 @@ describe("reads per account", () => {
         later(1);
         expect((await write(app, player.headers)).statusCode).toBe(404);
         expect((await read(app, player.headers)).statusCode).toBe(200);
+    });
+
+    it("let a client load every route of one base at once by default", async () => {
+        const defaults = { rateLimitReadsPerSecond: undefined, rateLimitReadsBurst: undefined };
+        const app = await startApp(defaults);
+        const { headers } = await createAccount(app);
+        const urls = (await routesOf(app))
+            .filter((route) => /^GET \/(?!health|ready|admin\/|content\/files\/)/.test(route))
+            .map((route) => route.replace("GET ", "").replaceAll(/:\w+/g, NO_BASE));
+
+        const answers = await statuses(
+            urls.map((url) => app.inject({ url, headers, remoteAddress: PLAYER }))
+        );
+
+        expect(answers).not.toContain(429);
+        // The burst has room for them and no more, as docs/content-pack/rate-limits.md says.
+        expect(await statuses([read(app, headers)])).toEqual([429]);
+        expect(urls).toHaveLength(41);
     });
 
     it("are off with 0 per second, as are writes, each on its own", async () => {
