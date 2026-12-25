@@ -3,10 +3,11 @@ import type { SpawnPoint } from "../map/spawn.js";
 import type { Tile } from "../map/tile.js";
 import type { AnchorRange } from "../map/viewport.js";
 import type { BaseProfile, ProfileIdentity } from "../profile/base-profile.js";
+import type { TransferIntake } from "../transfer/transfer-intake.js";
 import type { World } from "../world/world.js";
 import type { Base } from "./base.js";
-import type { ShieldParts } from "./shield-sources.js";
-import type { ShieldState } from "./shield.js";
+import type { GrantParts } from "./grant-sources.js";
+import type { GrantState } from "./grants.js";
 
 export type BasePosition = Tile & { id: string };
 export type ProfileMoment = { baseId: string; at: Date };
@@ -20,11 +21,23 @@ export type ProfileParts = Pick<Base, "id" | "profile" | "vipPoints" | "power">;
 
 /** A base as other players see it, with its shield still to be worked out (see isShielded). */
 export type PublicProfile = ProfileParts & {
-    shieldState: ShieldState;
+    grantState: GrantState;
 };
 export type MapBase = PublicProfile &
     BasePosition &
     Pick<Base, "homeWorldId"> & { allianceTag: string | null };
+
+/**
+ * Where a shipment to a base goes, what was sent to it so far (null when nothing ever was), and
+ * what its limit is to be worked out from.
+ */
+export type TransferReceiver = Pick<Base, "mapWorldId" | "position"> & {
+    intake: TransferIntake | null;
+    grantState: GrantState;
+};
+
+/** A base as its allies see it, with what it may still receive today to be worked out. */
+export type IntakeProfile = ProfileParts & Pick<TransferReceiver, "intake" | "grantState">;
 
 /**
  * How long to wait for a lock, when not as long as for any other: once that has passed, the work
@@ -65,19 +78,36 @@ export type BaseRepository = {
      * What other players see of a base: its profile state, VIP points and power, and what `shieldParts`
      * asks for to tell whether it is shielded, in one read without a lock.
      */
-    findPublicProfile(id: string, shieldParts: ShieldParts): Promise<PublicProfile | null>;
+    findPublicProfile(id: string, shieldParts: GrantParts): Promise<PublicProfile | null>;
     /** Profile state, VIP points and power for a roster, without owners or gameplay state. */
     profilesByIds(ids: Array<string>): Promise<Array<ProfileParts>>;
     /** The same with the exact sum of their stored power, both as of one moment. */
     rosterByIds(ids: Array<string>): Promise<{ profiles: Array<ProfileParts>; power: number }>;
+    /**
+     * The same with what was sent to each base so far, and what `intakeParts` asks for to tell how
+     * much more it may receive (see intakeLeftAt), in the same one read without a lock.
+     */
+    rosterWithIntake(
+        ids: Array<string>,
+        intakeParts: GrantParts
+    ): Promise<{ profiles: Array<IntakeProfile>; power: number }>;
     /** Reads the identity in effect for each report time, falling back to current when unchanged. */
     profilesAt(moments: Array<ProfileMoment>): Promise<Array<ProfileAtMoment>>;
     /** Deletes every name and avatar the bases had before, so no report shows them again. */
     forgetProfileHistory(baseIds: ReadonlyArray<string>): Promise<void>;
     /** Keep the previous identity through this instant; ties retain the first replacement. */
     recordProfileReplacement(baseId: string, at: Date, previous: ProfileIdentity): Promise<void>;
-    /** The base's map and tile without loading its private state. */
-    findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null>;
+    /**
+     * What a shipment to the base needs of it, and what `intakeParts` asks for to tell how much
+     * more it may receive (see intakeLeftAt), without loading or settling the base.
+     */
+    findReceiver(id: string, intakeParts: GrantParts): Promise<TransferReceiver | null>;
+    /**
+     * Saves what was sent to the base today, and nothing else of it: no version, no settle. Work
+     * that calls it holds the base's lock since before it read the intake. No other save of a base
+     * writes it.
+     */
+    saveIntake(id: string, intake: TransferIntake): Promise<void>;
     /**
      * Locks these rows in ascending id order, without loading them. With `wait`, gives up on them
      * after its time instead of the ordinary limit. Returns the moment each locked base has been
@@ -156,7 +186,7 @@ export type BaseRepository = {
      */
     mapBases(
         mapWorldId: string,
-        shieldParts: ShieldParts,
+        shieldParts: GrantParts,
         anchors?: AnchorRange
     ): Promise<Array<MapBase>>;
     /**

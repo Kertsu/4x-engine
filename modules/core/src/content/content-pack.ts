@@ -101,6 +101,7 @@ export type Grants = {
     garrisonCapacity: number | null;
     transfers: number;
     transferLoad: number | null;
+    transferIntake: number | null;
     scouts: number;
     scoutDetail: number;
     antiScout: number;

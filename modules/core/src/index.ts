@@ -92,6 +92,7 @@ export * from "./base/modifiers.js";
 export * from "./base/requirements.js";
 export * from "./base/retired-holdings.js";
 export * from "./base/reward.js";
+export * from "./base/grant-sources.js";
 export * from "./base/shield.js";
 export * from "./base/shield-sources.js";
 export * from "./game-time/game-time.js";
@@ -249,6 +250,7 @@ export * from "./reinforcement/reinforcement-repository.js";
 export * from "./transfer/transfer.js";
 export * from "./transfer/transfer-commands.js";
 export * from "./transfer/transfer-errors.js";
+export * from "./transfer/transfer-intake.js";
 export * from "./transfer/transfer-landing.js";
 export * from "./transfer/transfer-repository.js";
 

@@ -813,6 +813,13 @@
       "when": 1798170715306,
       "tag": "20261225035155_add_base_power_index",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1798172064106,
+      "tag": "20261225041424_add_transfer_intake",
+      "breakpoints": true
     }
   ]
 }

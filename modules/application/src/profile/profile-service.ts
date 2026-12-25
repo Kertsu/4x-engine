@@ -9,10 +9,10 @@ import {
     withPower,
     type Clock,
     type ContentPack,
+    type NarrowedPack,
     type ProfileChanges,
     type ProfileUnlocks,
     type RandomSource,
-    type ShieldSources,
     type UnitOfWork,
 } from "@4x-engine/core";
 
@@ -23,7 +23,7 @@ import { recordProfileReplacement, resetToFallbackName } from "./profile-reset.j
 import { toProfileView, type ProfileView, type PublicProfileView } from "./profile-view.js";
 
 export class ProfileService {
-    private readonly shields: ShieldSources;
+    private readonly shields: NarrowedPack;
 
     constructor(
         private readonly pack: ContentPack,
@@ -45,7 +45,7 @@ export class ProfileService {
 
             return {
                 ...toProfileView(this.pack, found, await alliances.currentTag(found.id)),
-                shielded: isShielded(this.shields.pack, found.shieldState, this.clock.now()),
+                shielded: isShielded(this.shields.pack, found.grantState, this.clock.now()),
             };
         });
     }

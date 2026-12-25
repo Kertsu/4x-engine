@@ -3,6 +3,11 @@ import type { Base, IncomingAttack, March, QueuedJob } from "@4x-engine/core";
 import type * as schema from "../schema.js";
 
 export type BaseRow = typeof schema.bases.$inferSelect;
+/**
+ * The columns that a save of a base writes. What was sent to it isn't among them: only the
+ * dispatch of a shipment writes that (see BaseRepository.saveIntake).
+ */
+export type SavedBaseRow = Omit<BaseRow, "transferIntakeDay" | "transferIntake">;
 export type JobRow = typeof schema.queueJobs.$inferSelect;
 export type MarchRow = typeof schema.marches.$inferSelect;
 export type AttackRow = typeof schema.baseAttacks.$inferSelect;
@@ -33,7 +38,7 @@ type StoredJob = QueuedJob &
 /** The parts every job has, whichever queue it is in. */
 const commonOf = ({ id, startedAt, endsAt }: QueuedJob): QueuedJob => ({ id, startedAt, endsAt });
 
-export function toBaseRow(base: Base): BaseRow {
+export function toBaseRow(base: Base): SavedBaseRow {
     return {
         id: base.id,
         accountId: base.accountId,
@@ -84,7 +89,7 @@ export function toBaseRow(base: Base): BaseRow {
     };
 }
 
-export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
+export function fromBaseRow(row: SavedBaseRow): Omit<Base, BaseChildren> {
     return {
         id: row.id,
         accountId: row.accountId,

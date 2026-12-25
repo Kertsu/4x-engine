@@ -65,7 +65,7 @@ beforeAll(async () => {
         JSON.stringify({
             ...settings,
             rallyWaitSeconds: [WAIT_SECONDS],
-            grants: { ...settings.grants, marches: 2, rallySize: 6 },
+            grants: { ...settings.grants, marches: 2, rallySize: 6, transferIntake: 500 },
         })
     );
 }, 120_000);
@@ -496,6 +496,7 @@ describe("the feed", () => {
         const roster = (await act(other, member, "GET", "/alliance")).json<{
             alliance: { members: Array<AllianceMemberView> };
         }>().alliance.members;
+        expect(roster[1]).toMatchObject({ intakeLeft: 500 });
         const joined = courier(allianceId, "member.joined", 2, roster[1]);
         expect(await leaderSocket.next(ofCursor("member.joined", 2))).toEqual(joined);
         // Its own join may come before it follows the alliance; it follows it.

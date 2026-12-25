@@ -13,7 +13,7 @@ import {
     wholeMap,
     type Clock,
     type ContentPack,
-    type ShieldSources,
+    type NarrowedPack,
     type UnitOfWork,
     type Viewport,
 } from "@4x-engine/core";
@@ -30,7 +30,7 @@ import type { MapInfoView, MapView, NodeView, SpawnView } from "./map-view.js";
  * nodes asked for: nothing at another spawn or node changes one's state.
  */
 export class MapService {
-    private readonly shields: ShieldSources;
+    private readonly shields: NarrowedPack;
 
     constructor(
         private readonly pack: ContentPack,
@@ -152,7 +152,7 @@ export class MapService {
                     x: base.x,
                     y: base.y,
                     profile: toProfileView(this.pack, base, base.allianceTag),
-                    shielded: isShielded(this.shields.pack, base.shieldState, now),
+                    shielded: isShielded(this.shields.pack, base.grantState, now),
                 })),
                 spawns: spawnViews,
                 nodes: nodeViews,

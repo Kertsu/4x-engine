@@ -8,14 +8,16 @@ import {
     type BasePosition,
     type BaseRepository,
     type BaseSaveOptions,
+    type GrantParts,
     type LockWait,
     type NodePoint,
     type ProfileIdentity,
     type ProfileMoment,
     scheduleIdOf,
-    type ShieldParts,
     type SpawnPoint,
     type Tile,
+    type TransferIntake,
+    type TransferReceiver,
     type EventProgress,
     type QuestProgress,
     type ContentPack,
@@ -53,6 +55,7 @@ import {
     toJobRows,
     toMarchRow,
     type BaseRow,
+    type SavedBaseRow,
 } from "../mapper/base-mapper.js";
 import {
     fromReinforcementRow,
@@ -64,15 +67,43 @@ import * as schema from "../schema.js";
 import type { PendingSnapshots } from "../unit-of-work/pending-snapshots.js";
 import { withLockWait } from "../unit-of-work/pg-transaction.js";
 import { waitBriefly } from "./brief-wait.js";
+import { grantColumns, withGrantStates } from "./grant-columns.js";
 import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.js";
 import { PgEventRepository, scheduleIdIn } from "./pg-event-repository.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
 import { PgReportRepository } from "./pg-report-repository.js";
 import { allianceTagColumn, profileColumns } from "./profile-columns.js";
-import { shieldColumns, withShieldStates } from "./shield-columns.js";
 
 /** Two bases may not share a tile of one map; see the bases table. */
 const POSITION_CONSTRAINT = "bases_position_key";
+
+/** The exact sum of the power of all selected bases, on each row; see withoutTotal. */
+const totalPower = sql<number>`sum(${schema.bases.power}) over ()`.mapWith(Number);
+
+/** The rows of a select with `totalPower` as `total`, with the sum once beside them. */
+function withoutTotal<Row extends { total: number }>(rows: ReadonlyArray<Row>) {
+    return {
+        profiles: rows.map((row) => {
+            const { total: _, ...profile } = row;
+            return profile;
+        }),
+        power: rows[0]?.total ?? 0,
+    };
+}
+
+const intakeColumns = {
+    transferIntakeDay: schema.bases.transferIntakeDay,
+    transferIntake: schema.bases.transferIntake,
+};
+
+/** A row that selected `intakeColumns`, with the intake they hold in their place. */
+function withIntake<Row extends Pick<BaseRow, keyof typeof intakeColumns>>({
+    transferIntakeDay: day,
+    transferIntake: received,
+    ...row
+}: Row) {
+    return { ...row, intake: day && { day, received } };
+}
 
 /** The key of a block's lock, within BASE_BLOCK_LOCK_CLASS. */
 function blockLockKey(mapWorldId: string, { x, y }: Tile): SQL {
@@ -193,7 +224,7 @@ export class PgBaseRepository implements BaseRepository {
 
     async findPublicProfile(
         id: string,
-        shieldParts: ShieldParts
+        shieldParts: GrantParts
     ): ReturnType<BaseRepository["findPublicProfile"]> {
         const { bases } = schema;
         const isBase = eq(bases.id, id);
@@ -203,11 +234,11 @@ export class PgBaseRepository implements BaseRepository {
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
                 power: bases.power,
-                shield: shieldColumns(shieldParts, isBase),
+                granting: grantColumns(shieldParts, isBase),
             })
             .from(bases)
             .where(isBase);
-        const [found] = withShieldStates(shieldParts, rows);
+        const [found] = withGrantStates(shieldParts, rows);
         return found ?? null;
     }
 
@@ -232,18 +263,34 @@ export class PgBaseRepository implements BaseRepository {
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
                 power: bases.power,
-                total: sql<number>`sum(${bases.power}) over ()`.mapWith(Number),
+                total: totalPower,
             })
             .from(bases)
             .where(inArray(bases.id, ids));
 
-        return {
-            profiles: rows.map((row) => {
-                const { total: _, ...profile } = row;
-                return profile;
-            }),
-            power: rows[0]?.total ?? 0,
-        };
+        return withoutTotal(rows);
+    }
+
+    async rosterWithIntake(
+        ids: Array<string>,
+        intakeParts: GrantParts
+    ): ReturnType<BaseRepository["rosterWithIntake"]> {
+        const { bases } = schema;
+        const isListed = inArray(bases.id, ids);
+        const rows = await this.db
+            .select({
+                id: bases.id,
+                profile: profileColumns,
+                vipPoints: bases.vipPoints,
+                power: bases.power,
+                total: totalPower,
+                ...intakeColumns,
+                granting: grantColumns(intakeParts, isListed),
+            })
+            .from(bases)
+            .where(isListed);
+
+        return withoutTotal(withGrantStates(intakeParts, rows).map(withIntake));
     }
 
     profilesAt(moments: Array<ProfileMoment>): ReturnType<BaseRepository["profilesAt"]> {
@@ -398,7 +445,7 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     /** The one way to a row that `insert` and `update` write, so every save stores the power. */
-    private rowOf(base: Base): BaseRow {
+    private rowOf(base: Base): SavedBaseRow {
         return toBaseRow(this.pack ? withPower(this.pack, base) : base);
     }
 
@@ -539,7 +586,7 @@ export class PgBaseRepository implements BaseRepository {
 
     async mapBases(
         mapWorldId: string,
-        shieldParts: ShieldParts,
+        shieldParts: GrantParts,
         anchors?: AnchorRange
     ): ReturnType<BaseRepository["mapBases"]> {
         const { bases } = schema;
@@ -558,22 +605,38 @@ export class PgBaseRepository implements BaseRepository {
                 vipPoints: bases.vipPoints,
                 power: bases.power,
                 allianceTag: allianceTagColumn,
-                shield: shieldColumns(shieldParts, isShown),
+                granting: grantColumns(shieldParts, isShown),
             })
             .from(bases)
             .where(isShown)
             .orderBy(asc(bases.x), asc(bases.y));
 
-        return withShieldStates(shieldParts, rows);
+        return withGrantStates(shieldParts, rows);
     }
 
-    async findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null> {
+    async findReceiver(id: string, intakeParts: GrantParts): Promise<TransferReceiver | null> {
         const { bases } = schema;
-        const [location] = await this.db
-            .select({ mapWorldId: bases.mapWorldId, x: bases.x, y: bases.y })
+        const isBase = eq(bases.id, id);
+        const rows = await this.db
+            .select({
+                id: bases.id,
+                vipPoints: bases.vipPoints,
+                mapWorldId: bases.mapWorldId,
+                position: { x: bases.x, y: bases.y },
+                ...intakeColumns,
+                granting: grantColumns(intakeParts, isBase),
+            })
             .from(bases)
-            .where(eq(bases.id, id));
-        return location ? { mapWorldId: location.mapWorldId, position: location } : null;
+            .where(isBase);
+        const [receiver] = withGrantStates(intakeParts, rows);
+        return receiver ? withIntake(receiver) : null;
+    }
+
+    async saveIntake(id: string, { day, received }: TransferIntake): Promise<void> {
+        await this.db
+            .update(schema.bases)
+            .set({ transferIntakeDay: day, transferIntake: received })
+            .where(eq(schema.bases.id, id));
     }
 
     async pruneQuestProgress(before: Date): Promise<number> {

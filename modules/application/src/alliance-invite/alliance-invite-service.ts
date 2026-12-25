@@ -20,8 +20,8 @@ import {
 import type { PlayerActions } from "../action/player-actions.js";
 import { admitBase, lockForAdmission, requireNoAlliance } from "../alliance/alliance-admissions.js";
 import { lockAllianceOf } from "../alliance/alliance-lock.js";
-import type { AllianceView } from "../alliance/alliance-view.js";
-import { readAlliance } from "../alliance/read-alliance.js";
+import type { OwnAllianceView } from "../alliance/alliance-view.js";
+import { AllianceReader } from "../alliance/read-alliance.js";
 import { requireOwnedBase } from "../base/base-settlement.js";
 import {
     toAllianceInvitesView,
@@ -40,12 +40,16 @@ const INVITE_PAGE_SIZE = 50;
  * Every operation on a base throws `NOT_FOUND` for a base the account doesn't own.
  */
 export class AllianceInviteService {
+    private readonly reader: AllianceReader;
+
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
         private readonly actions: PlayerActions
-    ) {}
+    ) {
+        this.reader = new AllianceReader(pack);
+    }
 
     /** The invites the base has; none for a member of an alliance. */
     listInvites(
@@ -180,7 +184,7 @@ export class AllianceInviteService {
      * Throws `ALREADY_IN_ALLIANCE`, `UNKNOWN_INVITE`, `WRONG_WORLD`, `ALLIANCE_COOLDOWN`,
      * `ALLIANCE_FULL` and `RANK_FULL`.
      */
-    acceptInvite(accountId: string, baseId: string, allianceId: string): Promise<AllianceView> {
+    acceptInvite(accountId: string, baseId: string, allianceId: string): Promise<OwnAllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const { alliances, allianceInvites } = repositories;
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
@@ -201,7 +205,7 @@ export class AllianceInviteService {
                 admission
             );
 
-            return readAlliance(this.pack, repositories, joined);
+            return this.reader.forMembers(repositories, joined, this.clock.now());
         });
     }
 

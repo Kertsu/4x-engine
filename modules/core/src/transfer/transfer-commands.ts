@@ -9,13 +9,15 @@ import { requireSameMap } from "../map/same-map.js";
 import { baseCentre, travelSecondsAtRate } from "../map/tile.js";
 import { isEmpty, total, type Amounts } from "../shared/amounts.js";
 import { floorPercentOf, PERCENT } from "../shared/percent.js";
-import { addSeconds, SECONDS_PER_HOUR } from "../shared/time.js";
+import { addSeconds, latestDate, SECONDS_PER_HOUR } from "../shared/time.js";
 import { TransferErrors } from "./transfer-errors.js";
+import type { TransferIntake } from "./transfer-intake.js";
 import { isTransferInFlight, type Transfer } from "./transfer.js";
 
 type TransferOrder = {
     id: string;
-    receiver: Pick<Base, "id" | "mapWorldId" | "position">;
+    /** `intake` is what it has received so far, as last counted; none if it is left out. */
+    receiver: Pick<Base, "id" | "mapWorldId" | "position"> & { intake?: TransferIntake | null };
     allied: boolean;
     transfers: ReadonlyArray<Transfer>;
     extraGrants?: Array<GrantSource>;
@@ -23,7 +25,10 @@ type TransferOrder = {
 
 /**
  * Dispatches from a sender settled to `now`. The caller supplies current alliance membership
- * (`allied`) and all outgoing shipments. The receiver's state is not read or changed.
+ * (`allied`) and all outgoing shipments. The receiver's state is not read or changed:
+ * whether it may receive this much is countIntake's to say, which the caller asks after this. When
+ * a server whose clock is ahead has counted for the receiver's next game day already, the shipment
+ * starts with that day, so that it is sent on the day it counts for.
  * Throws `CANNOT_TRANSFER_TO_SELF`, `DIFFERENT_MAP` for a receiver on another world's map,
  * `TRANSFERS_NOT_ALLOWED` at zero slots, `NOT_SAME_ALLIANCE`,
  * `TOO_MANY_TRANSFERS` at the slot limit, `INVALID_TRANSFER_RESOURCES` for an empty or invalid
@@ -79,6 +84,7 @@ export function startTransfer(
         throw ContentErrors.INVALID_CONTENT_PACK("a positive speed is required to send transfers");
     }
     const speed = baseTravelSpeed(pack, sender, "transferSpeed", defaultSpeed);
+    const sentAt = latestDate(now, receiver.intake?.day ?? now);
     const travel = travelSecondsAtRate(
         baseCentre(pack, sender.position),
         baseCentre(pack, receiver.position),
@@ -93,8 +99,8 @@ export function startTransfer(
             toBaseId: receiver.id,
             sent: { ...sent },
             delivered,
-            sentAt: now,
-            arrivesAt: addSeconds(now, travel),
+            sentAt,
+            arrivesAt: addSeconds(sentAt, travel),
         },
     };
 }
