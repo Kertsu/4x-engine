@@ -9,6 +9,7 @@ import {
     type RandomSource,
     type LiveRelay,
     type ReceiptProvider,
+    type NotingUnitOfWork,
     type UnitOfWork,
 } from "@4x-engine/core";
 
@@ -29,7 +30,7 @@ export type ServiceDependencies = {
     clock: Clock;
     /** Where every roll of luck comes from: a cryptographically secure source in production. */
     random: RandomSource;
-    unitOfWork: UnitOfWork;
+    unitOfWork: NotingUnitOfWork;
     /**
      * Runs the heavy reads: those whose time grows with a world, such as a ranking that is worked
      * out anew. The server lets only a few at once hold a connection. Default `unitOfWork`.

@@ -146,8 +146,9 @@ export type ArrivalRepository = {
      * Notes a failure, unless another one was noted since it saw `seen`: two servers that fail it
      * at once note one failure, which adds one to its tries if it counted, and to its failures if
      * it wasn't a time limit; neither grows past the largest `integer`. Returns whether it noted it.
-     * Takes the row's lock only: it changes no base the arrival lists. It never waits for it: a row
-     * that is locked is being tried, ended or recalled, and whoever does that notes how it went.
+     * Takes the row's lock only: it changes no base the arrival lists. The try that failed holds it
+     * already, as a rule. A note in another transaction never waits for it: a row that is locked is
+     * being tried, ended or recalled, and whoever does that notes how it went.
      */
     recordFailure(id: string, seen: SeenFailures, note: ArrivalFailureNote): Promise<boolean>;
     /**
@@ -158,9 +159,10 @@ export type ArrivalRepository = {
     /** Until when a pause of the kind holds; null for none. */
     pausedUntil(kind: string): Promise<Date | null>;
     /**
-     * The same, and takes the pause's lock until the transaction ends, before any arrival's row:
-     * a failure noted and a wake-up of the kind (see wake) come one after the other, and a failure
-     * sees a pause that another server holds meanwhile.
+     * The same, and takes the pause's lock until the transaction ends. Whoever holds it waits for
+     * no other lock, so it may be taken while an arrival's row is held. A failure noted and a
+     * wake-up of the kind (see wake) come one after the other, and a failure sees a pause that
+     * another server holds meanwhile.
      */
     lockPause(kind: string): Promise<Date | null>;
     /**

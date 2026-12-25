@@ -82,6 +82,8 @@ export function startWorker(
         clock?: Clock;
         limits?: Partial<DatabaseLimits>;
         pack?: ContentPack;
+        /** Whose listeners get the events of its arrivals; without it, one with none. */
+        domainEvents?: DomainEventBus;
     } = {}
 ): ArrivalService {
     const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl, { poolSize: 2 }), {
@@ -93,7 +95,7 @@ export function startWorker(
         options.pack ?? pack,
         options.clock ?? clock,
         unitOfWork,
-        new DomainEventBus(() => {}),
+        options.domainEvents ?? new DomainEventBus(() => {}),
         kinds,
         {
             lockWaitMs: options.lockWaitMs ?? PATIENT.lockMs,

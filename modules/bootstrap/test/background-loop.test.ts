@@ -1,4 +1,4 @@
-import { defineErrors, type Repositories, type UnitOfWork, type Work } from "@4x-engine/core";
+import { defineErrors, type NotingUnitOfWork, type Repositories, type Work } from "@4x-engine/core";
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -170,8 +170,9 @@ it("refuses after a pause what was asked for before its end, however long it wai
     // No unit here uses them.
     const repositories: Repositories = Object.create(null);
     const run = async <T>(work: Work<T>) => work(repositories);
-    const database: UnitOfWork = {
+    const database: NotingUnitOfWork = {
         run,
+        runNoting: (work) => work(repositories, async () => {}),
         runWithoutWorkLock: run,
         runLong: run,
         runAlone: run,

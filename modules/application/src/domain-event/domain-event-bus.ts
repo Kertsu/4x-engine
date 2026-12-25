@@ -1,4 +1,4 @@
-import type { Repositories, UnitOfWork } from "@4x-engine/core";
+import type { FailureNote, NotingUnitOfWork, Repositories, UnitOfWork } from "@4x-engine/core";
 
 import type { DomainEvent, DomainEvents, DomainEventType } from "./domain-events.js";
 
@@ -42,6 +42,9 @@ export type AfterCommitFailure = (error: unknown, type: DomainEventType) => void
 
 type PendingWork = { type: DomainEventType; work: AfterCommit };
 
+/** What a try came to, with the work to start once it is committed. */
+type Published<Result> = { result: Result; afterCommit: ReadonlyArray<PendingWork> };
+
 /**
  * The in-process, synchronous domain-event bus. Work publishes events while it runs; once it has
  * finished, still in its transaction, each one goes to its listeners, in the order they were
@@ -84,16 +87,37 @@ export class DomainEventBus {
         unitOfWork: Pick<UnitOfWork, "run">,
         work: (repositories: Repositories, domainEvents: DomainEventPublisher) => Promise<Result>
     ): Promise<Result> {
-        const { result, afterCommit } = await unitOfWork.run(async (repositories) => {
-            // Made for each try, so one that is run again starts with nothing.
-            const published = new PublishedEvents();
-            const outcome = await work(repositories, published);
+        const { result, afterCommit } = await unitOfWork.run((repositories) =>
+            this.publishing(repositories, (published) => work(repositories, published))
+        );
 
-            return {
-                result: outcome,
-                afterCommit: await this.deliver(published.close(), repositories),
-            };
-        });
+        this.start(afterCommit);
+        return result;
+    }
+
+    /**
+     * The same with NotingUnitOfWork.runNoting: a listener that throws fails the work too, and
+     * nothing of work that failed is delivered or started, though its note is saved.
+     */
+    async runNoting<Result>(
+        unitOfWork: Pick<NotingUnitOfWork, "runNoting">,
+        work: (
+            repositories: Repositories,
+            domainEvents: DomainEventPublisher,
+            keepLocks: () => Promise<void>
+        ) => Promise<Result>,
+        note: FailureNote<Result>
+    ): Promise<Result> {
+        const { result, afterCommit } = await unitOfWork.runNoting<Published<Result>>(
+            (repositories, keepLocks) =>
+                this.publishing(repositories, (published) =>
+                    work(repositories, published, keepLocks)
+                ),
+            async (error, repositories) => ({
+                result: await note(error, repositories),
+                afterCommit: [],
+            })
+        );
 
         this.start(afterCommit);
         return result;
@@ -104,6 +128,18 @@ export class DomainEventBus {
         while (this.running.size > 0) {
             await Promise.all(this.running);
         }
+    }
+
+    /** Runs one try of `work` and delivers what it published. */
+    private async publishing<Result>(
+        repositories: Repositories,
+        work: (domainEvents: DomainEventPublisher) => Promise<Result>
+    ): Promise<Published<Result>> {
+        // Made for each try, so one that is run again starts with nothing.
+        const published = new PublishedEvents();
+        const result = await work(published);
+
+        return { result, afterCommit: await this.deliver(published.close(), repositories) };
     }
 
     private async deliver(

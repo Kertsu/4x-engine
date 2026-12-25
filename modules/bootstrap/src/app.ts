@@ -32,7 +32,7 @@ import {
     PackErrors,
     retiredKeys,
     type ReceiptProvider,
-    type UnitOfWork,
+    type NotingUnitOfWork,
 } from "@4x-engine/core";
 import {
     activatePack,
@@ -259,7 +259,7 @@ export async function createApp(
     };
     // A request admitted before the server knew starts no work after it.
     const anyWork = new PgUnitOfWork(db, limits, analytics, pack.content);
-    const refusing = (unit: UnitOfWork) => refuseWork(unit, refusal, work.pauseSignal);
+    const refusing = (unit: NotingUnitOfWork) => refuseWork(unit, refusal, work.pauseSignal);
     const unitOfWork = refusing(anyWork);
     // The slot of the background's lane (below), which every loop outside the prompt lane shares.
     const laneSlot = new Slots(1);

@@ -1,9 +1,12 @@
 import {
     MS_PER_SECOND,
     RetryWork,
+    ServerBusy,
     type ContentPack,
+    type FailureNote,
+    type NotedWork,
+    type NotingUnitOfWork,
     type Repositories,
-    type UnitOfWork,
     type Work,
 } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
@@ -48,7 +51,7 @@ import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
 import { PgWorldRepository } from "../repository/pg-world-repository.js";
 import { PendingSnapshots } from "./pending-snapshots.js";
-import { inTransaction, setLockLimit } from "./pg-transaction.js";
+import { inTransaction, Savepoint, setLockLimit } from "./pg-transaction.js";
 
 type WorkOptions = {
     /** How it holds the work lock: "none" doesn't take it. */
@@ -76,7 +79,7 @@ const WORK_LOCK_FUNCTION: Record<"shared" | "exclusive", string> = {
  * off unless given, and its saves of a base work out the base's power by `pack`, or keep the last
  * one without it. A server gives both.
  */
-export class PgUnitOfWork implements UnitOfWork {
+export class PgUnitOfWork implements NotingUnitOfWork {
     constructor(
         private readonly db: Db,
         private readonly limits: DatabaseLimits = DEFAULT_DATABASE_LIMITS,
@@ -86,6 +89,10 @@ export class PgUnitOfWork implements UnitOfWork {
 
     run<T>(work: Work<T>): Promise<T> {
         return this.runLocked({ lock: "shared", long: false }, work);
+    }
+
+    runNoting<T>(work: NotedWork<T>, note: FailureNote<T>): Promise<T> {
+        return this.runLocked({ lock: "shared", long: false }, work, note);
     }
 
     runWithoutWorkLock<T>(work: Work<T>): Promise<T> {
@@ -117,7 +124,11 @@ export class PgUnitOfWork implements UnitOfWork {
         }
     }
 
-    private async runLocked<T>({ lock, long, workLockMs }: WorkOptions, work: Work<T>): Promise<T> {
+    private async runLocked<T>(
+        { lock, long, workLockMs }: WorkOptions,
+        work: NotedWork<T>,
+        note?: FailureNote<T>
+    ): Promise<T> {
         const { longTransactionMs } = this.limits;
         const limits = {
             ...this.limits,
@@ -127,19 +138,28 @@ export class PgUnitOfWork implements UnitOfWork {
         for (;;) {
             try {
                 return await inTransaction(this.db.$client, limits, async (executor) => {
-                    const snapshots = new PendingSnapshots(executor);
-                    const repositories = repositoriesOf(
-                        executor,
-                        this.analytics,
-                        snapshots,
-                        this.pack
-                    );
+                    const savepoint = new Savepoint(executor);
                     const runWork = async () => {
-                        const result = await work(repositories);
-                        // Last: whoever holds a snapshot waits for nothing but its commit.
-                        await snapshots.take(repositories.events);
+                        try {
+                            return await this.withRepositories(executor, (repositories) =>
+                                work(repositories, () => savepoint.set())
+                            );
+                        } catch (error) {
+                            if (
+                                !note ||
+                                error instanceof RetryWork ||
+                                !(await savepoint.goBack())
+                            ) {
+                                throw error;
+                            }
 
-                        return result;
+                            const limit = limitReached(error);
+                            const reason = limit ? new ServerBusy(limit, error) : error;
+                            // With repositories of its own: nothing the work left in them counts.
+                            return this.withRepositories(executor, (repositories) =>
+                                note(reason, repositories)
+                            );
+                        }
                     };
                     if (lock === "none") {
                         return runWork();
@@ -165,6 +185,17 @@ export class PgUnitOfWork implements UnitOfWork {
                 }
             }
         }
+    }
+
+    /** Runs `work` in the transaction of `executor`, and takes the snapshots its saves need. */
+    private async withRepositories<T>(executor: Executor, work: Work<T>): Promise<T> {
+        const snapshots = new PendingSnapshots(executor);
+        const repositories = repositoriesOf(executor, this.analytics, snapshots, this.pack);
+        const result = await work(repositories);
+        // Last: whoever holds a snapshot waits for nothing but its commit.
+        await snapshots.take(repositories.events);
+
+        return result;
     }
 }
 

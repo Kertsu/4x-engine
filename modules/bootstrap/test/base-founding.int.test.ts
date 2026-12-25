@@ -16,7 +16,7 @@ import {
     placeBase,
     type Base,
     type Tile,
-    type UnitOfWork,
+    type NotingUnitOfWork,
 } from "@4x-engine/core";
 import {
     connect,
@@ -72,7 +72,7 @@ beforeAll(async () => {
     await runMigrations(database.db);
     await openFirstWorld(database.db, clock.now());
     transactions = new PgUnitOfWork(database.db);
-    const unitOfWork: UnitOfWork = {
+    const unitOfWork: NotingUnitOfWork = {
         run: (work) =>
             transactions.run((repositories) => {
                 const insert = repositories.bases.insert.bind(repositories.bases);
@@ -87,6 +87,7 @@ beforeAll(async () => {
                 };
                 return work(repositories);
             }),
+        runNoting: (work, note) => transactions.runNoting(work, note),
         runWithoutWorkLock: (work) => transactions.runWithoutWorkLock(work),
         runLong: (work) => transactions.runLong(work),
         runAlone: (work) => transactions.runAlone(work),

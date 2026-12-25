@@ -455,7 +455,7 @@ export class PgArrivalRepository implements ArrivalRepository {
             })
             .where(
                 and(
-                    // Passed over while another server holds the row: its own try notes itself.
+                    // Passed over while another transaction holds the row: its try notes itself.
                     sql`${arrivals.id} in (
                         select id from arrivals where id = ${id} for update skip locked
                     )`,

@@ -1708,19 +1708,20 @@ describe("a kind whose arrivals fail", () => {
         expect(order.lastIndexOf(failed)).toBeLessThanOrEqual(4);
     });
 
-    it("notes no failure of an arrival that another server tries meanwhile, without waiting for it", async () => {
+    it("notes no failure of a try whose transaction is gone while another server tries the arrival, without waiting for it", async () => {
         const [baseId] = await insertBases(state, 1);
-        // The first server's try runs past a limit; the other, waiting for the base meanwhile, gets
-        // it, and holds the arrival's row until the first has noted its failure.
+        // The first server's transaction ends, as at a limit on all of it, and its locks with it;
+        // the other gets the base, and holds the arrival's row until the first would note its
+        // failure.
         const entered = Promise.withResolvers<void>();
-        const waiting = Promise.withResolvers<void>();
+        const gone = Promise.withResolvers<void>();
         const taken = Promise.withResolvers<void>();
         const noted = Promise.withResolvers<void>();
         const slow = testKind({
             beforeApply: async () => {
                 entered.resolve();
-                await waiting.promise;
-                throw new ServerBusy("query_limit", null);
+                await gone.promise;
+                throw new ServerBusy("transaction_limit", null);
             },
         });
         const working = testKind({
@@ -1729,7 +1730,9 @@ describe("a kind whose arrivals fail", () => {
                 await noted.promise;
             },
         });
-        const first = startWorker(state, [slow], { limits: { lockMs: 20_000 } });
+        const firstUrl = new URL(state.databaseUrl);
+        firstUrl.searchParams.set("application_name", "first");
+        const first = startWorker({ ...state, databaseUrl: firstUrl.href }, [slow]);
         const second = startWorker(state, [working]);
         const id = await add(state, { dueAt: after(1), baseIds: [baseId] });
 
@@ -1751,7 +1754,8 @@ describe("a kind whose arrivals fail", () => {
         await entered.promise;
         const applying = second.processDue();
         await expectRowLockWaiters(state.database, "bases", 1);
-        waiting.resolve();
+        expect(await terminateSessions(state.database, "application_name = 'first'")).toBe(1);
+        gone.resolve();
         await holdingPause;
 
         const pass = await failing;

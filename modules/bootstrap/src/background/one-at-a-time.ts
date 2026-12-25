@@ -1,4 +1,4 @@
-import type { UnitOfWork, Work } from "@4x-engine/core";
+import type { FailureNote, NotedWork, NotingUnitOfWork, Work } from "@4x-engine/core";
 
 import { Slots } from "../shared/slots.js";
 
@@ -14,9 +14,11 @@ export function queue(slot = new Slots(1)): Queue {
 }
 
 /** `unitOfWork`, but each unit starts when it is its turn in `inTurn`. */
-export function takingTurns(unitOfWork: UnitOfWork, inTurn: Queue): UnitOfWork {
+export function takingTurns(unitOfWork: NotingUnitOfWork, inTurn: Queue): NotingUnitOfWork {
     return {
         run: <T>(work: Work<T>) => inTurn(() => unitOfWork.run(work)),
+        runNoting: <T>(work: NotedWork<T>, note: FailureNote<T>) =>
+            inTurn(() => unitOfWork.runNoting(work, note)),
         runWithoutWorkLock: <T>(work: Work<T>) => inTurn(() => unitOfWork.runWithoutWorkLock(work)),
         runLong: <T>(work: Work<T>) => inTurn(() => unitOfWork.runLong(work)),
         runAlone: <T>(work: Work<T>) => inTurn(() => unitOfWork.runAlone(work)),
@@ -31,6 +33,6 @@ export function takingTurns(unitOfWork: UnitOfWork, inTurn: Queue): UnitOfWork {
  *
  * Never start a unit inside another here: it would wait for itself.
  */
-export function oneAtATime(unitOfWork: UnitOfWork, slot?: Slots): UnitOfWork {
+export function oneAtATime(unitOfWork: NotingUnitOfWork, slot?: Slots): NotingUnitOfWork {
     return takingTurns(unitOfWork, queue(slot));
 }

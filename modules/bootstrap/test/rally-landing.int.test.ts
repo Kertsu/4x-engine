@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { ARRIVAL_KINDS, rallyLandingArrivals, type ArrivalKind } from "@4x-engine/application";
@@ -384,6 +385,42 @@ describe("a landing that can't be processed", () => {
             await expectNoFight(bases);
         }
     );
+
+    it("counts a failed try also while the requests of its players queue for the next", async () => {
+        const { arrivesAt } = await underWay();
+        // A note of a failure takes the kind's pause first. It comes a little late here, as on a
+        // server whose connections are all taken by those requests.
+        await state.database.execute(
+            "insert into arrival_pauses values ('rally-landing', '2000-01-01', '2000-01-01')"
+        );
+        const over = new AbortController();
+        const holding = (async () => {
+            while (!over.signal.aborted) {
+                await state.database.execute(
+                    "select pg_sleep(0.1) from (select from arrival_pauses for update) as pause"
+                );
+            }
+        })();
+        const requests = 6;
+        let tries = 0;
+        const broken: ArrivalKind = {
+            ...rallyLandingArrivals,
+            apply: async () => {
+                tries++;
+                await setTimeout(300);
+                throw new Error("told to fail");
+            },
+        };
+        const kinds = [...ARRIVAL_KINDS.filter((kind) => kind !== rallyLandingArrivals), broken];
+        state.now = arrivesAt;
+
+        await Promise.all(Array.from({ length: requests }, () => worker(kinds).processDue()));
+        over.abort();
+        await holding;
+
+        // The clock stands still, so nobody tries it again once the first has failed.
+        expect(tries).toBe(1);
+    });
 });
 
 /** What the database holds of a result saved by a server from before landings were on the list. */

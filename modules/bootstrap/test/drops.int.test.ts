@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { buildApi } from "@4x-engine/api";
 import { createServices, DomainEventBus } from "@4x-engine/application";
-import { RetryWork, type ActionKeyRepository, type UnitOfWork } from "@4x-engine/core";
+import { RetryWork, type ActionKeyRepository, type NotingUnitOfWork } from "@4x-engine/core";
 import { PgUnitOfWork, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -226,11 +226,12 @@ describe("using drop items", () => {
                 await actionKeys.saveResult(action, result);
             },
         });
-        const unitOfWork: UnitOfWork = {
+        const unitOfWork: NotingUnitOfWork = {
             run: (work) =>
                 transactions.run((repositories) =>
                     work({ ...repositories, actionKeys: failOnce(repositories.actionKeys) })
                 ),
+            runNoting: (work, note) => transactions.runNoting(work, note),
             runWithoutWorkLock: (work) => transactions.runWithoutWorkLock(work),
             runLong: (work) => transactions.runLong(work),
             runAlone: (work) => transactions.runAlone(work),
