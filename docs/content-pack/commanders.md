@@ -41,7 +41,9 @@ A patch can [only add entries at the end](versioning.md#lists-only-grow) of eith
 
 ## Owning them
 
-A base owns a commander once and for good, with the time it unlocked it. The [base view](../getting-started.md#api) lists them for its owner in `commanders`, in the pack's order, each `{ id, unlockedAt }`. No other player sees them.
+A base owns a commander once and for good, with the time it unlocked it. The [base view](../getting-started.md#api) lists them for its owner in `commanders`, in the pack's order, each `{ id, unlockedAt, level, maxLevel, xp, stars }`: `xp` is its experience in all, and `maxLevel` the cap its stars give its level. No other player sees them.
+
+The base keeps a commander's experience and its stars. The level follows from them and from the pack, so a patch that changes `levels` or a `maxLevel` applies at once. A commander can then have more than the pack allows: experience over the cap, or more stars than there are. It keeps both, and the view shows them as they are, while its level stops at the cap and extra stars count as the last one. Once a pack allows more again, they count in full.
 
 They stay when the pack [retires](versioning.md#retiring-an-entry) one, and the pack can't leave out a commander it had. They go when the player's [account is deleted](accounts.md#what-is-deleted-and-what-is-kept).
 

@@ -3,7 +3,7 @@ import { sql, type SQL } from "drizzle-orm";
 
 import * as schema from "../schema.js";
 
-type StoredCommander = [commanderId: string, unlockedAt: string];
+type StoredCommander = [commanderId: string, unlockedAt: string, xp: number, stars: number];
 
 /** Not the column: in a query of one table, Drizzle leaves out its table. */
 const OWN_ROW = sql`${schema.bases}.id`;
@@ -19,7 +19,7 @@ export function commandersColumn(baseId: string | SQL = OWN_ROW) {
     const { baseCommanders } = schema;
     return sql<Array<StoredCommander> | null>`(
         select json_agg(
-            json_build_array(owned.commander_id, owned.unlocked_at)
+            json_build_array(owned.commander_id, owned.unlocked_at, owned.xp, owned.stars)
             order by owned.unlocked_at, owned.commander_id
         )
         from ${baseCommanders} as owned
@@ -30,8 +30,10 @@ export function commandersColumn(baseId: string | SQL = OWN_ROW) {
 export function fromCommandersColumn(
     commanders: ReadonlyArray<StoredCommander> | null
 ): Array<OwnedCommander> {
-    return (commanders ?? []).map(([commanderId, unlockedAt]) => ({
+    return (commanders ?? []).map(([commanderId, unlockedAt, xp, stars]) => ({
         commanderId,
         unlockedAt: new Date(unlockedAt),
+        xp,
+        stars,
     }));
 }

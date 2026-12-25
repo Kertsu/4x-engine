@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+    commanderLevel,
     DomainError,
     foundBase,
     parseContentPack,
@@ -144,6 +145,33 @@ describe("the levels and stars of a commander", () => {
     });
 });
 
+describe("the level of a commander", () => {
+    const stars = [{ maxLevel: 1 }, { ...paid, maxLevel: 2 }, { ...paid, maxLevel: 3 }];
+    const starred = parseWarden({ levels: [...levels, { xp: 50 }], stars });
+
+    it.each([
+        ["starts at 1", { xp: 0, stars: 3 }, { level: 1, maxLevel: 3 }],
+        ["stays below a level's xp", { xp: 9, stars: 3 }, { level: 1, maxLevel: 3 }],
+        ["rises exactly at it", { xp: 10, stars: 3 }, { level: 2, maxLevel: 3 }],
+        ["ends at the cap of the last star", { xp: 1000, stars: 3 }, { level: 3, maxLevel: 3 }],
+        ["stops at the cap of the stars", { xp: 30, stars: 2 }, { level: 2, maxLevel: 2 }],
+        [
+            "counts more stars than there are as the last",
+            { xp: 50, stars: 9 },
+            { level: 3, maxLevel: 3 },
+        ],
+    ])("%s", (_, owned, expected) => {
+        expect(commanderLevel(starred, owned)).toEqual(expected);
+    });
+
+    it("rises to the last level without stars, and stays 1 without levels", () => {
+        const owned = { xp: 30, stars: 1 };
+
+        expect(commanderLevel(parseWarden({ levels }), owned)).toEqual({ level: 3, maxLevel: 3 });
+        expect(commanderLevel(parseWarden({}), owned)).toEqual({ level: 1, maxLevel: 1 });
+    });
+});
+
 const withItem = (effect: object) => () =>
     parseContentPack({ ...files, items: [...files.items, { id: "x", effect }] });
 
@@ -183,10 +211,13 @@ const retiredPack = parseContentPack({
 const t0 = new Date("2026-01-01T00:00:00Z");
 const now = new Date("2026-01-01T00:10:00Z");
 
+/** What a commander has when a base gets it. */
+const newOne = { xp: 0, stars: 1 };
+
 const baseWith = (items: Record<string, number>, ...commanderIds: Array<string>): Base => ({
     ...foundBase(pack, { id: "b1", accountId: "a1", homeWorldId: "world" }, t0),
     items,
-    commanders: commanderIds.map((commanderId) => ({ commanderId, unlockedAt: t0 })),
+    commanders: commanderIds.map((commanderId) => ({ commanderId, unlockedAt: t0, ...newOne })),
 });
 
 const code = (fn: () => unknown) => {
@@ -211,8 +242,8 @@ describe("using an item that unlocks a commander", () => {
         );
 
         expect(base.commanders).toEqual([
-            { commanderId: "warden", unlockedAt: t0 },
-            { commanderId: "beetle", unlockedAt: now },
+            { commanderId: "warden", unlockedAt: t0, ...newOne },
+            { commanderId: "beetle", unlockedAt: now, ...newOne },
         ]);
         expect(base.items).toEqual({ "beetle-call": 1 });
     });
@@ -246,12 +277,12 @@ describe("using an item that unlocks a commander", () => {
 
         expect(useItem(retiredPack, baseWith(items), "warden-call", now).base).toMatchObject({
             items: { "warden-call": 0 },
-            commanders: [{ commanderId: "warden", unlockedAt: now }],
+            commanders: [{ commanderId: "warden", unlockedAt: now, ...newOne }],
         });
         const owner = baseWith(items, "warden");
         expect(useItem(retiredPack, owner, "warden-call", now).base).toMatchObject({
             items: { "warden-call": 0, fragment: 2 },
-            commanders: [{ commanderId: "warden", unlockedAt: t0 }],
+            commanders: [{ commanderId: "warden", unlockedAt: t0, ...newOne }],
         });
     });
 });
@@ -265,8 +296,8 @@ describe("synthesizing a commander", () => {
 
         expect(base.items).toEqual({ fragment: 2 });
         expect(base.commanders).toEqual([
-            { commanderId: "beetle", unlockedAt: t0 },
-            { commanderId: "warden", unlockedAt: now },
+            { commanderId: "beetle", unlockedAt: t0, ...newOne },
+            { commanderId: "warden", unlockedAt: now, ...newOne },
         ]);
     });
 

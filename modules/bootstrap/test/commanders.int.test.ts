@@ -22,6 +22,12 @@ const call = (commander: string) => ({
     effect: { type: "unlock", commander },
 });
 
+/** Levels 1 to 3; the second star costs 4 fragments and 50 food, and allows level 3. */
+const growing = {
+    levels: [{ xp: 0 }, { xp: 10 }, { xp: 30 }],
+    stars: [{ maxLevel: 2 }, { itemCost: { fragment: 4 }, cost: { food: 50 }, maxLevel: 3 }],
+};
+
 const packFiles = {
     resources: [{ id: "food", starting: 100, defaultStorage: 1000 }],
     buildings: [],
@@ -43,12 +49,14 @@ const packFiles = {
             slots: ["leader"],
             synthesize: { itemCost: { fragment: 3 } },
             duplicateItems: { fragment: 2 },
+            ...growing,
         },
         { id: "beetle", slots: ["companion"] },
         {
             id: "relic",
             slots: ["leader", "companion"],
             synthesize: { itemCost: { fragment: 1 } },
+            ...growing,
             retired: true,
         },
     ],
@@ -86,7 +94,13 @@ async function startApp(): Promise<FastifyInstance> {
     return app;
 }
 
-type Holdings = { items?: Record<string, number>; commanders?: Record<string, Date> };
+type Holdings = {
+    items?: Record<string, number>;
+    /** When each was unlocked, or also what it has gained since. */
+    commanders?: Record<string, Date | Gained>;
+};
+
+type Gained = { xp?: number; stars?: number };
 
 /** A player whose base holds these items and commanders. */
 async function player(app: FastifyInstance, { items = {}, commanders = {} }: Holdings = {}) {
@@ -98,9 +112,12 @@ async function player(app: FastifyInstance, { items = {}, commanders = {} }: Hol
         await bases.update({
             ...base,
             items,
-            commanders: Object.entries(commanders).map(([commanderId, unlockedAt]) => ({
+            commanders: Object.entries(commanders).map(([commanderId, held]) => ({
                 commanderId,
-                unlockedAt,
+                unlockedAt: now,
+                xp: 0,
+                stars: 1,
+                ...(held instanceof Date ? { unlockedAt: held } : held),
             })),
         });
     });
@@ -129,7 +146,16 @@ const use = (app: FastifyInstance, owner: Player, itemId: string) =>
 const synthesize = (app: FastifyInstance, owner: Player, commanderId: string, key?: string) =>
     post(app, owner, `/commanders/${commanderId}/synthesize`, key);
 
-const view = (id: string, unlockedAt = now) => ({ id, unlockedAt: unlockedAt.toISOString() });
+/** A commander as the base view shows it: a new one, but for what `changed` says. */
+const view = (id: string, unlockedAt = now, changed: object = {}) => ({
+    id,
+    unlockedAt: unlockedAt.toISOString(),
+    level: 1,
+    maxLevel: id === "beetle" ? 1 : 2,
+    xp: 0,
+    stars: 1,
+    ...changed,
+});
 
 describe("the commanders a base owns", () => {
     it("are listed in the pack's order, with the retired ones", async () => {
@@ -141,6 +167,19 @@ describe("the commanders a base owns", () => {
             retired: { commanders: ["relic"] },
         });
         expect((await (await player(app)).read()).commanders).toEqual([]);
+    });
+
+    it("show their level and its cap, also with more than the pack allows now", async () => {
+        const app = await startApp();
+        const owner = await player(app, {
+            commanders: { warden: { xp: 10 }, beetle: { xp: 7, stars: 3 }, relic: { xp: 99 } },
+        });
+
+        expect((await owner.read()).commanders).toEqual([
+            view("warden", now, { level: 2, xp: 10 }),
+            view("beetle", now, { xp: 7, stars: 3 }),
+            view("relic", now, { level: 2, xp: 99 }),
+        ]);
     });
 
     it("are shown to nobody else", async () => {
