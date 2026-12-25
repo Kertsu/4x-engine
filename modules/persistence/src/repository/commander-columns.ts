@@ -1,24 +1,29 @@
 import type { OwnedCommander } from "@4x-engine/core";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 
 import * as schema from "../schema.js";
 
 type StoredCommander = [commanderId: string, unlockedAt: string];
 
+/** Not the column: in a query of one table, Drizzle leaves out its table. */
+const OWN_ROW = sql`${schema.bases}.id`;
+
 /**
  * The commanders of a base, as a column of a query that reads or writes its row in `bases`: every
  * load and save needs them, and so they cost no query of their own. Null when it owns none.
+ *
+ * A query that joins other rows to the base's gives the base's id as `baseId`: Postgres then reads
+ * the commanders once, not again for each joined row.
  */
-export function commandersColumn() {
-    const { bases, baseCommanders } = schema;
-    // `${bases}.id` instead of the column: in a query of one table, Drizzle leaves out its table.
+export function commandersColumn(baseId: string | SQL = OWN_ROW) {
+    const { baseCommanders } = schema;
     return sql<Array<StoredCommander> | null>`(
         select json_agg(
             json_build_array(owned.commander_id, owned.unlocked_at)
             order by owned.unlocked_at, owned.commander_id
         )
         from ${baseCommanders} as owned
-        where owned.base_id = ${bases}.id
+        where owned.base_id = ${baseId}
     )`;
 }
 

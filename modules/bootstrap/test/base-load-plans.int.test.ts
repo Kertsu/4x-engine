@@ -123,14 +123,14 @@ beforeAll(async () => {
 afterAll(() => postgres?.stop());
 
 /** A busy base among many others, and the plans of what a connection to its database runs. */
-async function recordPlans() {
+async function recordPlans(options?: Parameters<typeof sendPlansAsNotices>[1]) {
     const databaseUrl = await postgres.createDatabase();
     const setup = connectForTest(databaseUrl);
     await runMigrations(setup);
     await openFirstWorld(setup, savedAt);
     const base = await insertBusyBase(setup);
     await insertFillerRows(setup);
-    await sendPlansAsNotices(setup);
+    await sendPlansAsNotices(setup, options);
 
     return { ...connectRecordingPlans(databaseUrl), base };
 }
@@ -161,6 +161,24 @@ it("loads a base without reading a table in full", async () => {
         .map((node) => node["Relation Name"] ?? node["Index Name"]);
     expect(nodes.map((node) => node["Index Name"])).toEqual(expect.arrayContaining(READ_BY_TIME));
     expect(new Set(readInFull)).toEqual(new Set(READ_IN_FULL));
+}, 120_000);
+
+it("reads the commanders of a base once, however many reinforcements it has", async () => {
+    const { database, plans, base } = await recordPlans({ analyze: true });
+    const stationed = await database.select().from(schema.reinforcements);
+    const { id: _, ...stay } = stationed.find(({ hostBaseId }) => hostBaseId === base.id)!;
+    await database
+        .insert(schema.reinforcements)
+        .values([1, 2, 3].map(() => ({ ...stay, id: randomUUID() })));
+    plans.length = 0;
+
+    const loaded = await new PgUnitOfWork(database).run(({ bases }) => bases.findById(base.id));
+
+    expect(loaded!.reinforcements.length).toBeGreaterThan(3);
+    const reads = plans
+        .flatMap(nodesOf)
+        .filter((node) => node["Relation Name"] === "base_commanders");
+    expect(reads.map((node) => node["Actual Loops"])).toEqual([1]);
 }, 120_000);
 
 it("finds who is in a march's attack without reading a table in full", async () => {
