@@ -36,4 +36,14 @@ An [item](items.md) with the effect `{ "type": "unlock", "commander": "commander
 
 This stays so when the commander is [retired](versioning.md#retiring-an-entry), for the items that bases still have. Live content may not name a retired one, so an item that unlocks it has to be retired with it.
 
-What commanders do follows.
+`POST /bases/:id/commanders/:commanderId/synthesize` makes one from items: it pays the `itemCost` of `synthesize` and unlocks the commander, and returns the base. Whatever refuses it spends nothing:
+
+| Code                 | Status | When                                                      |
+| -------------------- | ------ | --------------------------------------------------------- |
+| `UNKNOWN_COMMANDER`  | 400    | The pack has no commander with this id.                   |
+| `ALREADY_UNLOCKED`   | 409    | The base owns it. Synthesis never gives `duplicateItems`. |
+| `RETIRED`            | 409    | The pack has retired it.                                  |
+| `NOT_SYNTHESIZABLE`  | 409    | It has no `synthesize`.                                   |
+| `INSUFFICIENT_ITEMS` | 409    | The base has too few of an item.                          |
+
+So far a base can only own commanders. Levels, stars and skills follow, and then leading marches and garrisons.

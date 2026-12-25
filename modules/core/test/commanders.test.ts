@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { DomainError, foundBase, parseContentPack, useItem, type Base } from "../src/index.js";
+import {
+    DomainError,
+    foundBase,
+    parseContentPack,
+    synthesizeCommander,
+    useItem,
+    type Base,
+} from "../src/index.js";
 
 const token = (id: string) => ({
     id,
@@ -177,5 +184,30 @@ describe("using an item that unlocks a commander", () => {
             items: { "warden-call": 0, fragment: 2 },
             commanders: [{ commanderId: "warden", unlockedAt: t0 }],
         });
+    });
+});
+
+const synthesize = (base: Base, commanderId = "warden", from = pack) =>
+    synthesizeCommander(from, base, commanderId, now);
+
+describe("synthesizing a commander", () => {
+    it("pays its items and unlocks it", () => {
+        const base = synthesize(baseWith({ fragment: 5 }, "beetle"));
+
+        expect(base.items).toEqual({ fragment: 2 });
+        expect(base.commanders).toEqual([
+            { commanderId: "beetle", unlockedAt: t0 },
+            { commanderId: "warden", unlockedAt: now },
+        ]);
+    });
+
+    it("is refused when the base can't have it, or can't pay", () => {
+        const rich = { fragment: 9 };
+
+        expect(code(() => synthesize(baseWith({ fragment: 2 })))).toBe("INSUFFICIENT_ITEMS");
+        expect(code(() => synthesize(baseWith(rich, "warden")))).toBe("ALREADY_UNLOCKED");
+        expect(code(() => synthesize(baseWith(rich), "beetle"))).toBe("NOT_SYNTHESIZABLE");
+        expect(code(() => synthesize(baseWith(rich), "relic"))).toBe("UNKNOWN_COMMANDER");
+        expect(code(() => synthesize(baseWith(rich), "warden", retiredPack))).toBe("RETIRED");
     });
 });

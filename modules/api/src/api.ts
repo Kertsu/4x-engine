@@ -16,6 +16,7 @@ import { registerArrivalAdminRoutes } from "./arrival/arrival-routes.js";
 import { registerBaseRoutes } from "./base/base-routes.js";
 import { registerChatRoutes } from "./chat/chat-routes.js";
 import { refuseOldClients } from "./client/client-floor.js";
+import { registerCommanderRoutes } from "./commander/commander-routes.js";
 import { registerContentRoutes, sendPackHash } from "./content/content-routes.js";
 import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
@@ -199,6 +200,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerWorldRoutes(context);
     registerStoreRoutes(context);
     registerDropRoutes(context);
+    registerCommanderRoutes(context);
     registerVipRoutes(context);
     registerSignInRoutes(context);
     registerReceiptRoutes(context);

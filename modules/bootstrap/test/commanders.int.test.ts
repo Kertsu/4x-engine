@@ -38,9 +38,19 @@ const packFiles = {
         },
     ],
     commanders: [
-        { id: "warden", slots: ["leader"], duplicateItems: { fragment: 2 } },
+        {
+            id: "warden",
+            slots: ["leader"],
+            synthesize: { itemCost: { fragment: 3 } },
+            duplicateItems: { fragment: 2 },
+        },
         { id: "beetle", slots: ["companion"] },
-        { id: "relic", slots: ["leader", "companion"], retired: true },
+        {
+            id: "relic",
+            slots: ["leader", "companion"],
+            synthesize: { itemCost: { fragment: 1 } },
+            retired: true,
+        },
     ],
 };
 
@@ -115,6 +125,9 @@ const post = (app: FastifyInstance, owner: Player, path: string, key = crypto.ra
 
 const use = (app: FastifyInstance, owner: Player, itemId: string) =>
     post(app, owner, `/items/${itemId}/use`);
+
+const synthesize = (app: FastifyInstance, owner: Player, commanderId: string, key?: string) =>
+    post(app, owner, `/commanders/${commanderId}/synthesize`, key);
 
 const view = (id: string, unlockedAt = now) => ({ id, unlockedAt: unlockedAt.toISOString() });
 
@@ -191,5 +204,74 @@ describe("unlocking a commander with an item", () => {
             items: { "warden-call": 0, fragment: 2 },
             commanders: [view("warden")],
         });
+    });
+});
+
+describe("synthesizing a commander", () => {
+    it("pays once for two requests at the same moment, on two servers", async () => {
+        const servers = [await startApp(), await startApp()];
+        const owner = await player(servers[0], { items: { fragment: 7 } });
+
+        const answers = await behindBaseLock(database, owner.id, () =>
+            servers.map(async (app) => synthesize(app, owner, "warden"))
+        );
+
+        const refused = answers.filter(({ statusCode }) => statusCode !== 200);
+        expect(refused).toHaveLength(1);
+        expect(refused[0].json().error).toBe("ALREADY_UNLOCKED");
+        expect(await owner.read()).toMatchObject({
+            items: { fragment: 4 },
+            commanders: [view("warden")],
+        });
+    });
+
+    it("answers a repeat with the base, and pays nothing more", async () => {
+        const app = await startApp();
+        const owner = await player(app, { items: { fragment: 7 } });
+        const key = crypto.randomUUID();
+
+        const first = await synthesize(app, owner, "warden", key);
+        const repeat = await synthesize(app, owner, "warden", key);
+
+        expect([first.statusCode, repeat.statusCode]).toEqual([200, 200]);
+        expect(repeat.headers["idempotent-replayed"]).toBe("true");
+        expect(repeat.json()).toEqual(first.json());
+        expect(repeat.json().items).toEqual({ fragment: 4 });
+    });
+
+    it.each([
+        ["INSUFFICIENT_ITEMS", 409, "warden", { items: { fragment: 2 } }],
+        [
+            "ALREADY_UNLOCKED",
+            409,
+            "warden",
+            { items: { fragment: 7 }, commanders: { warden: now } },
+        ],
+        ["NOT_SYNTHESIZABLE", 409, "beetle", { items: { fragment: 7 } }],
+        ["RETIRED", 409, "relic", { items: { fragment: 7 } }],
+        ["UNKNOWN_COMMANDER", 400, "nobody", { items: { fragment: 7 } }],
+    ])("is refused with %s, and spends nothing", async (error, status, commanderId, holdings) => {
+        const app = await startApp();
+        const owner = await player(app, holdings);
+        const before = await owner.read();
+
+        const refused = await synthesize(app, owner, commanderId);
+
+        expect({ status: refused.statusCode, error: refused.json().error }).toEqual({
+            status,
+            error,
+        });
+        expect(await owner.read()).toEqual(before);
+    });
+
+    it("is for the owner of the base only", async () => {
+        const app = await startApp();
+        const owner = await player(app, { items: { fragment: 7 } });
+        const { headers } = await player(app);
+
+        const refused = await synthesize(app, { ...owner, headers }, "warden");
+
+        expect(refused.statusCode).toBe(404);
+        expect((await owner.read()).items).toEqual({ fragment: 7 });
     });
 });
