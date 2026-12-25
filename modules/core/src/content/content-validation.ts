@@ -884,6 +884,15 @@ function validateItems(pack: UncheckedPack, known: KnownIds, report: ReportIssue
         if (effect.type === "vipPoints" && !pack.vip) {
             report(["items", itemIndex, "effect", "type"], "vipPoints items require vip.json");
         }
+        if (
+            effect.type === "commanderXp" &&
+            !pack.commanders.some(({ levels }) => levels.length > 1)
+        ) {
+            report(
+                ["items", itemIndex, "effect", "type"],
+                "commanderXp items require a commander with more than one level"
+            );
+        }
         if (effect.type === "unlock") {
             const { slot, id } = effect;
             const catalogs = {

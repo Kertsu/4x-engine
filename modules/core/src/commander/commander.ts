@@ -1,3 +1,4 @@
+import { BaseErrors } from "../base/base-errors.js";
 import type { Base } from "../base/base.js";
 import type { CommanderDef, ContentPack } from "../content/content-pack.js";
 import { ProfileErrors } from "../profile/profile-errors.js";
@@ -48,6 +49,36 @@ export function commanderLevel(
     const reached = levels.findLastIndex(({ xp }) => xp <= owned.xp) + 1;
 
     return { level: Math.min(reached, maxLevel), maxLevel };
+}
+
+/**
+ * Adds experience to a commander, up to what the highest level its stars allow takes. What is over
+ * is lost.
+ *
+ * Throws `MAX_LEVEL_REACHED` when it has that much already, so it would gain nothing.
+ */
+export function gainCommanderXp(
+    commander: CommanderDef,
+    owned: OwnedCommander,
+    amount: number
+): OwnedCommander {
+    const { maxLevel } = commanderLevel(commander, owned);
+    const maxXp = commander.levels[maxLevel - 1].xp;
+    if (owned.xp >= maxXp) {
+        throw BaseErrors.MAX_LEVEL_REACHED(`commander "${commander.id}" can't gain experience`);
+    }
+
+    return { ...owned, xp: Math.min(owned.xp + amount, maxXp) };
+}
+
+/** The base with `changed` in place of what it had of that commander. */
+export function replaceCommander(base: Base, changed: OwnedCommander): Base {
+    return {
+        ...base,
+        commanders: base.commanders.map((owned) =>
+            owned.commanderId === changed.commanderId ? changed : owned
+        ),
+    };
 }
 
 /** Throws `UNKNOWN_COMMANDER` for a commander the pack doesn't have. */

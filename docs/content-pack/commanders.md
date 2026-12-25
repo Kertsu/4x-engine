@@ -66,4 +66,12 @@ This stays so when the commander is [retired](versioning.md#retiring-an-entry), 
 | `NOT_SYNTHESIZABLE`  | 409    | It has no `synthesize`.                                   |
 | `INSUFFICIENT_ITEMS` | 409    | The base has too few of an item.                          |
 
-So far a base can only own commanders. Levels, stars and skills follow, and then leading marches and garrisons.
+## Experience
+
+An [item](items.md) with the effect `{ "type": "commanderXp", "amount": 50 }` gives experience to the commander it is used on, `{ "target": { "commanderId": "commander-a" } }`. Any `count` can be used at once, for `count × amount`, and one use may raise it several levels.
+
+Experience stops at the `xp` of the highest level its stars allow, `maxLevel`. What is over is lost, as resources past their storage cap are, and every item used is spent. When the commander is there already, the use is refused with `MAX_LEVEL_REACHED` and spends nothing. A commander the base doesn't own, or no target, is `INVALID_TARGET`.
+
+A [retired](versioning.md#retiring-an-entry) commander goes on gaining experience.
+
+Stars can't be bought yet. They follow, then skills, and then leading marches and garrisons.

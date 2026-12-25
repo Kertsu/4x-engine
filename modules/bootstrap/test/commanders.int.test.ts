@@ -36,6 +36,7 @@ const packFiles = {
         call("warden"),
         call("beetle"),
         { id: "egg", effect: { type: "drop", drop: "egg" } },
+        { id: "book", effect: { type: "commanderXp", amount: 6 } },
     ],
     drops: [
         {
@@ -132,16 +133,25 @@ async function player(app: FastifyInstance, { items = {}, commanders = {} }: Hol
 
 type Player = Awaited<ReturnType<typeof player>>;
 
-const post = (app: FastifyInstance, owner: Player, path: string, key = crypto.randomUUID()) =>
+const post = (
+    app: FastifyInstance,
+    owner: Player,
+    path: string,
+    key = crypto.randomUUID(),
+    payload: object = {}
+) =>
     app.inject({
         method: "POST",
         url: `/bases/${owner.id}${path}`,
         headers: { ...owner.headers, "idempotency-key": key },
-        payload: {},
+        payload,
     });
 
 const use = (app: FastifyInstance, owner: Player, itemId: string) =>
     post(app, owner, `/items/${itemId}/use`);
+
+const train = (app: FastifyInstance, owner: Player, commanderId: string, count: number) =>
+    post(app, owner, "/items/book/use", undefined, { count, target: { commanderId } });
 
 const synthesize = (app: FastifyInstance, owner: Player, commanderId: string, key?: string) =>
     post(app, owner, `/commanders/${commanderId}/synthesize`, key);
@@ -243,6 +253,43 @@ describe("unlocking a commander with an item", () => {
             items: { "warden-call": 0, fragment: 2 },
             commanders: [view("warden")],
         });
+    });
+});
+
+describe("training a commander with items", () => {
+    it("gives it experience up to the cap, and spends every item used", async () => {
+        const app = await startApp();
+        const owner = await player(app, { items: { book: 9 }, commanders: { warden: now } });
+
+        const trained = await train(app, owner, "warden", 1);
+        expect(trained.json()).toMatchObject({
+            items: { book: 8 },
+            commanders: [view("warden", now, { xp: 6 })],
+        });
+        const capped = await train(app, owner, "warden", 3);
+        const expected = {
+            items: { book: 5 },
+            commanders: [view("warden", now, { level: 2, xp: 10 })],
+        };
+        expect(capped.json()).toMatchObject(expected);
+        expect(await owner.read()).toMatchObject(expected);
+    });
+
+    it.each([
+        ["MAX_LEVEL_REACHED", 409, "relic"],
+        ["INVALID_TARGET", 400, "beetle"],
+    ])("is refused with %s, and spends nothing", async (error, status, commanderId) => {
+        const app = await startApp();
+        const owner = await player(app, { items: { book: 9 }, commanders: { relic: { xp: 10 } } });
+        const before = await owner.read();
+
+        const refused = await train(app, owner, commanderId, 2);
+
+        expect({ status: refused.statusCode, error: refused.json().error }).toEqual({
+            status,
+            error,
+        });
+        expect(await owner.read()).toEqual(before);
     });
 });
 

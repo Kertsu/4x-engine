@@ -8,6 +8,7 @@ import {
     synthesizeCommander,
     useItem,
     type Base,
+    type ItemTarget,
 } from "../src/index.js";
 
 const token = (id: string) => ({
@@ -284,6 +285,94 @@ describe("using an item that unlocks a commander", () => {
             items: { "warden-call": 0, fragment: 2 },
             commanders: [{ commanderId: "warden", unlockedAt: t0, ...newOne }],
         });
+    });
+});
+
+const book = { id: "book", effect: { type: "commanderXp", amount: 4 } };
+/** Levels up to 4: one star allows level 2, two allow level 3. */
+const starred = {
+    ...warden,
+    levels: [...levels, { xp: 50 }],
+    stars: [{ maxLevel: 2 }, { ...paid, cost: { food: 5 }, maxLevel: 3 }],
+};
+const packWith = (commander: object, items: Array<object> = [...files.items, book]) =>
+    parseContentPack({ ...files, items, commanders: [commander, beetle] });
+const training = packWith(starred);
+
+/** A base with a new beetle and a warden that has gained this much. */
+const owner = (gained: object, items: Record<string, number> = { book: 9 }): Base => ({
+    ...baseWith(items),
+    commanders: [
+        { commanderId: "beetle", unlockedAt: t0, ...newOne },
+        { commanderId: "warden", unlockedAt: t0, ...newOne, ...gained },
+    ],
+});
+const readBook = (base: Base, target?: ItemTarget, count?: number, from = training) =>
+    useItem(from, base, "book", now, { count, target }).base;
+const onWarden = { commanderId: "warden" };
+
+describe("using an item that gives a commander experience", () => {
+    it.each([
+        ["below a level", {}, 2, 8, 1],
+        ["past the cap", { xp: 8 }, 1, 10, 2],
+        ["exactly at the cap", { xp: 2 }, 2, 10, 2],
+        ["over several levels at once, with two stars", { stars: 2 }, 8, 30, 3],
+        ["over one level, short of the next", { stars: 2 }, 5, 20, 2],
+    ])("adds it: %s", (_, gained, count, xp, level) => {
+        const before = owner(gained);
+        const base = readBook(before, onWarden, count);
+
+        expect(base.items).toEqual({ book: 9 - count });
+        expect(base.commanders).toEqual([before.commanders[0], { ...before.commanders[1], xp }]);
+        expect(commanderLevel(training.commanders[0], base.commanders[1]).level).toBe(level);
+    });
+
+    it("is refused at the cap, until a star or the pack raises it", () => {
+        expect(code(() => readBook(owner({ xp: 10 }), onWarden))).toBe("MAX_LEVEL_REACHED");
+        expect(code(() => readBook(owner({ xp: 40 }), onWarden))).toBe("MAX_LEVEL_REACHED");
+        expect(readBook(owner({ xp: 10, stars: 2 }), onWarden).commanders[1].xp).toBe(14);
+
+        const raised = packWith({ ...starred, stars: [{ maxLevel: 4 }] });
+        expect(readBook(owner({ xp: 40 }), onWarden, 1, raised).commanders[1].xp).toBe(44);
+    });
+
+    it("needs a commander the base owns as its target", () => {
+        const nobody = { ...owner({}), commanders: [] };
+
+        expect(code(() => readBook(owner({})))).toBe("INVALID_TARGET");
+        expect(code(() => readBook(owner({}), { commanderId: "nobody" }))).toBe("INVALID_TARGET");
+        expect(code(() => readBook(owner({}), { queue: "build", jobId: "warden" }))).toBe(
+            "INVALID_TARGET"
+        );
+        expect(code(() => readBook(nobody, onWarden))).toBe("INVALID_TARGET");
+        expect(code(() => readBook(owner({}, {}), onWarden))).toBe("INSUFFICIENT_ITEMS");
+        // It has one level, so there is nothing to gain.
+        expect(code(() => readBook(owner({}), { commanderId: "beetle" }))).toBe(
+            "MAX_LEVEL_REACHED"
+        );
+    });
+
+    it("isn't what a speed-up targets", () => {
+        const hourglass = { id: "hour", effect: { type: "speedup", queue: "any", seconds: 60 } };
+        const from = packWith(starred, [...files.items, hourglass]);
+        const base = owner({}, { hour: 1 });
+
+        expect(code(() => useItem(from, base, "hour", now, { target: onWarden }))).toBe(
+            "INVALID_TARGET"
+        );
+    });
+
+    it("works the same once the commander is retired", () => {
+        const items = [...files.items.map((item) => ({ ...item, retired: true })), book];
+        const from = packWith({ ...starred, retired: true }, items);
+
+        expect(readBook(owner({}), onWarden, 1, from).commanders[1].xp).toBe(4);
+    });
+
+    it("stops the boot when no commander has levels, or it gives nothing", () => {
+        expect(() => packWith(warden)).toThrow(/more than one level[^]*items\[3\]\.effect\.type/);
+        const empty = { id: "book", effect: { type: "commanderXp", amount: 0 } };
+        expect(() => packWith(starred, [...files.items, empty])).toThrow(/effect\.amount/);
     });
 });
 

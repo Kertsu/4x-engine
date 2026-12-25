@@ -6,7 +6,14 @@ import { addItems, deductItems } from "../base/inventory.js";
 import { speedUpQueuedJob } from "../base/queue-speedup.js";
 import { isValidCount } from "../combat/army.js";
 import { CombatErrors } from "../combat/combat-errors.js";
-import { getCommander, ownsCommander, unlockCommander } from "../commander/commander.js";
+import {
+    gainCommanderXp,
+    getCommander,
+    ownedCommanders,
+    ownsCommander,
+    replaceCommander,
+    unlockCommander,
+} from "../commander/commander.js";
 import type { ContentPack, ItemDef, ItemEffect } from "../content/content-pack.js";
 import { openDrop, type DropOpening } from "../drop/drop-commands.js";
 import { getDropTable, MAX_DROP_ROLLS } from "../drop/drop.js";
@@ -24,16 +31,23 @@ export type QueueKind = "build" | "training" | "heal" | "research";
 /** A running job: its queue and its id. Its place in the queue changes when another job ends. */
 export type JobTarget = { queue: QueueKind; jobId: string };
 
+/** A commander the base owns. */
+export type CommanderTarget = { commanderId: string };
+
+export type ItemTarget = JobTarget | CommanderTarget;
+
 /**
- * How many items to use at once (default 1; every one asked for is spent), for a speed-up the
- * running job it targets, and for a drop item the source of its rolls.
+ * How many items to use at once (default 1; every one asked for is spent), what they are used on
+ * (the running job of a speed-up, the commander of a `commanderXp` item), and for a drop item the
+ * source of its rolls.
  */
-export type UseItemOptions = { count?: number; target?: JobTarget; random?: RandomSource };
+export type UseItemOptions = { count?: number; target?: ItemTarget; random?: RandomSource };
 
 /** The base after an item was used, and for a drop item what its rolls gave. */
 export type ItemUse = { base: Base; opened: DropOpening | null };
 
 type UnlockEffect = Extract<ItemEffect, { type: "unlock" }>;
+type CommanderXpEffect = Extract<ItemEffect, { type: "commanderXp" }>;
 type SpeedupEffect = Extract<ItemEffect, { type: "speedup" }>;
 
 const QUEUE_FIELDS = {
@@ -46,13 +60,16 @@ const QUEUE_FIELDS = {
 /**
  * Uses `count` of an item from a base's inventory, settled to `now`, applies its effect `count`
  * times and records an `item.used` fact at `now`. A speed-up needs `target`, a running job in its
- * queue, and ends it `count × seconds` sooner. A drop item needs `random` and rolls `count` times
+ * queue, and ends it `count × seconds` sooner. A `commanderXp` item needs `target`, a commander the
+ * base owns, and gives it `count × amount` experience, up to the cap of its stars. A drop item needs `random` and rolls `count` times
  * on its table, counting towards the table's guarantee one by one.
  *
  * Throws `UNKNOWN_ITEM`, `INVALID_COUNT` unless count is a positive integer (1 for perks and
  * unlocks, at most `MAX_DROP_ROLLS` for drop items), `INSUFFICIENT_ITEMS`, `ALREADY_UNLOCKED` for
  * a cosmetic already usable or a commander already owned that has no `duplicateItems`, and
- * `INVALID_TARGET` for a speed-up without a running job to target, also when that job has ended.
+ * `INVALID_TARGET` for a speed-up without a running job to target, also when that job has ended, or
+ * a `commanderXp` item without a commander the base owns, and `MAX_LEVEL_REACHED` when that
+ * commander can gain nothing more.
  */
 export function useItem(
     pack: ContentPack,
@@ -94,7 +111,7 @@ function applyEffect(
     itemId: string,
     effect: ItemEffect,
     now: Date,
-    { count, target, random }: { count: number; target?: JobTarget; random?: RandomSource }
+    { count, target, random }: { count: number; target?: ItemTarget; random?: RandomSource }
 ): ItemUse {
     if (effect.type === "unlock") {
         return fixed(unlock(pack, settled, itemId, effect, now));
@@ -114,6 +131,9 @@ function applyEffect(
     }
     if (effect.type === "speedup") {
         return fixed(speedUp(pack, spent, effect, count, target, now));
+    }
+    if (effect.type === "commanderXp") {
+        return fixed(trainCommander(pack, spent, effect, count, target));
     }
     if (effect.type === "perk") {
         return fixed(startPerk(pack, spent, itemId, effect, now));
@@ -180,10 +200,14 @@ function speedUp(
     base: Base,
     effect: SpeedupEffect,
     count: number,
-    target: JobTarget | undefined,
+    target: ItemTarget | undefined,
     now: Date
 ): Base {
-    if (!target || (effect.queue !== "any" && target.queue !== effect.queue)) {
+    if (
+        !target ||
+        !("queue" in target) ||
+        (effect.queue !== "any" && target.queue !== effect.queue)
+    ) {
         const queueName = effect.queue === "any" ? "" : `${effect.queue} `;
         throw ItemErrors.INVALID_TARGET(`needs a running ${queueName}job`);
     }
@@ -195,6 +219,28 @@ function speedUp(
     }
 
     return speedUpQueuedJob(pack, base, field, job, effect.seconds * count, now);
+}
+
+/** Gives the target commander `count × amount` experience, also when the pack has retired it. */
+function trainCommander(
+    pack: ContentPack,
+    base: Base,
+    effect: CommanderXpEffect,
+    count: number,
+    target: ItemTarget | undefined
+): Base {
+    if (!target || !("commanderId" in target)) {
+        throw ItemErrors.INVALID_TARGET("needs a commander");
+    }
+    const found = ownedCommanders(pack, base).find(
+        ({ commander }) => commander.id === target.commanderId
+    );
+    if (!found) {
+        throw ItemErrors.INVALID_TARGET("the base has no such commander");
+    }
+
+    const { commander, owned } = found;
+    return replaceCommander(base, gainCommanderXp(commander, owned, effect.amount * count));
 }
 
 /** One perk per group: re-using an active one restarts it, never stacks or extends it. */
