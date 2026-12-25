@@ -381,3 +381,20 @@ it("counts troops that a clock ahead sent for the host's garrison at once", asyn
     });
     expect(refused.json().error).toBe("GARRISON_FULL");
 });
+
+it("brings a hunt home before the next one that counts from a later fight at the spawn", async () => {
+    const [hunter, rival] = [await player(), await player()];
+    await rival.call("/marches", { spawnId: "spawn-1", army }, ahead);
+    const fight = (await rival.stored()).marches[0].arrivesAt;
+    now = addSeconds(now, 1);
+    await rival.save(ahead);
+    // There and back before that fight, and nobody has looked.
+    await hunter.call("/marches", { spawnId: "spawn-2", army });
+    expect((await hunter.stored()).marches[0].returnsAt < fight).toBe(true);
+
+    await hunter.call("/marches", { spawnId: "spawn-1", army });
+
+    const [home, next] = (await hunter.stored()).marches;
+    expect(home).toMatchObject({ result: { outcome: "fought" }, returned: true });
+    expect(next.startedAt).toEqual(fight);
+});

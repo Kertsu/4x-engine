@@ -170,6 +170,11 @@ function earlierAtPoints(points: ReadonlyArray<MapPoint>, place: Place): SQL {
     )`;
 }
 
+/** The key of a map point's lock, within ARRIVAL_POINT_LOCK_CLASS. */
+function pointLockKey(worldId: SQL, pointId: SQL): SQL {
+    return sql`hashtext(${worldId} || '/' || ${pointId})`;
+}
+
 /** `ids` as a parameter of type `uuid[]`. */
 function uuids(ids: ReadonlyArray<string>): SQL {
     return sql`${sql.param(ids)}::uuid[]`;
@@ -206,7 +211,7 @@ export class PgArrivalRepository implements ArrivalRepository {
         }
 
         if (point) {
-            await this.lockPoints([point]);
+            await this.sharePoint(point);
         }
         await this.db.insert(arrivals).values({
             ...arrival,
@@ -247,7 +252,7 @@ export class PgArrivalRepository implements ArrivalRepository {
 
         // One point at a time in the order of their keys, so two lockers never wait in a circle.
         const { rows } = await this.db.execute<{ key: number }>(sql`
-            select distinct hashtext(world_id || '/' || point_id) as "key"
+            select distinct ${pointLockKey(sql`world_id`, sql`point_id`)} as "key"
             from unnest(${sql.param(points.map(({ worldId }) => worldId))}::text[],
                 ${sql.param(points.map(({ pointId }) => pointId))}::text[])
                 as point(world_id, point_id)
@@ -260,6 +265,13 @@ export class PgArrivalRepository implements ArrivalRepository {
                 );
             }
         });
+    }
+
+    async sharePoint({ worldId, pointId }: MapPoint): Promise<void> {
+        const key = pointLockKey(sql`${worldId}::text`, sql`${pointId}::text`);
+        await this.db.execute(
+            sql`select pg_advisory_xact_lock_shared(${ARRIVAL_POINT_LOCK_CLASS}, ${key})`
+        );
     }
 
     async remove(id: string): Promise<boolean> {

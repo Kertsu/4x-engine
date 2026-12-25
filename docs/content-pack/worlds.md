@@ -20,7 +20,7 @@ Anything that walks needs both ends on the same map: an attack, starting a rally
 
 Any signed-in player can read any world's map at any time with `GET /map?worldId=` (see [Getting started](../getting-started.md)), whether it has a base there or not. It shows only the bases standing on that map, each marker with its `homeWorldId`, so a client can tell who is visiting, and that map's spawns and nodes.
 
-Every world's spawns and nodes have a state of their own, though they have the same ids and tiles everywhere: a spawn defeated in one world is still up in the others, and a node held or emptied in one is untouched in the rest. A march to a spawn or a node goes to the one on its sender's map, and every arrival row records that map, so its replay, its [pruning](pruning.md) and the map's view read only that world's arrivals.
+Every world's spawns and nodes have a state of their own, though they have the same ids and tiles everywhere: a spawn defeated in one world is still up in the others, and a node held or emptied in one is untouched in the rest. A march to a spawn or a node goes to the one on its sender's map, and what is kept of it records that map: the [state of a spawn](map-encounters-marches.md#at-the-spawn), and the arrival rows of a node, so its replay, its [pruning](pruning.md) and the map's view read only that world's.
 
 ## Event rankings
 

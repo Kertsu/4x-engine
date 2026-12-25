@@ -7,7 +7,6 @@ import { endShields } from "../base/shield.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { MapErrors } from "../map/map-errors.js";
-import type { RallySpawnArrival } from "../map/spawn.js";
 import { baseCentre, travelSeconds, type Tile } from "../map/tile.js";
 import {
     attackDestination,
@@ -20,7 +19,7 @@ import { total } from "../shared/amounts.js";
 import { addSeconds } from "../shared/time.js";
 import { RallyErrors } from "./rally-errors.js";
 import {
-    rallyParticipantsAt,
+    rallyParticipants,
     rallyTargetCentre,
     type Rally,
     type RallyDeployment,
@@ -35,7 +34,7 @@ type RallyStart = {
 };
 
 /**
- * Reserves the leader's deployment on a settled base and creates its single spawn arrival.
+ * Reserves the leader's deployment on a settled base.
  * Throws `NOT_IN_ALLIANCE`, `INVALID_RALLY_WAIT`, `UNKNOWN_SPAWN`, `RALLY_FULL` or the march dispatch errors.
  */
 export function startSpawnRally(
@@ -45,7 +44,7 @@ export function startSpawnRally(
     army: Army,
     allianceId: string | null,
     now: Date
-): { base: Base; rally: Rally; arrival: RallySpawnArrival } {
+): { base: Base; rally: Rally } {
     requireRallyStart(pack, allianceId, request.waitSeconds);
     const { destination } = spawnDestination(pack, request);
     const target = {
@@ -54,18 +53,7 @@ export function startSpawnRally(
         level: destination.level,
         position: destination.target,
     };
-    const started = startRally(pack, base, target, { ...request, allianceId, army, now });
-
-    return {
-        ...started,
-        arrival: {
-            worldId: started.rally.worldId,
-            spawnId: request.spawnId,
-            marchId: request.id,
-            arrivesAt: started.rally.arrivesAt,
-            rallyId: request.id,
-        },
-    };
+    return startRally(pack, base, target, { ...request, allianceId, army, now });
 }
 
 /**
@@ -215,7 +203,7 @@ export function joinRally(
             ),
         }
     );
-    const committed = rallyParticipantsAt(rally, now).reduce(
+    const committed = rallyParticipants(rally).reduce(
         (size, participant) => size + total(participant.army),
         0
     );
@@ -233,7 +221,7 @@ export function recallRally(rally: Rally, baseId: string, now: Date): Rally {
         throw MarchErrors.MARCH_NOT_RECALLABLE();
     }
 
-    const caller = rallyParticipantsAt(rally, now).find((entry) => entry.baseId === baseId);
+    const caller = rallyParticipants(rally).find((entry) => entry.baseId === baseId);
     if (!caller) {
         throw MarchErrors.MARCH_NOT_RECALLABLE();
     }

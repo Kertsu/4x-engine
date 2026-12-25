@@ -494,6 +494,8 @@ it("keeps a state of each spawn and node per world, and sends troops to the send
         (await gatherer.post("/marches", { nodeId: "node-1", army: { "unit-a": 3 } })).statusCode
     ).toBe(201);
     advance(100);
+    // The map waits for nobody and this server has no worker, so the hunter's own read lands it.
+    await reportsOf(app, hunter);
     const [first, second] = [await mapOf(app, firstWorld), await mapOf(app, secondWorld)];
     expect(first.spawns[0]).toMatchObject({ id: "spawn-1", up: false });
     expect(first.nodes[0]).toMatchObject({ id: "node-1", occupiedBy: gatherer.id });
@@ -529,7 +531,7 @@ it("keeps a state of each spawn and node per world, and sends troops to the send
     }
 });
 
-it("prunes each world's spawns and nodes by that world's arrivals alone", async () => {
+it("prunes each world's nodes by that world's arrivals alone, and finds spawns by them", async () => {
     const world = await startWorld();
     const { app, database, firstWorld } = world;
     const secondWorld = await openWorld(app);
@@ -564,15 +566,13 @@ it("prunes each world's spawns and nodes by that world's arrivals alone", async 
     });
     expect(pruned.statusCode).toBe(200);
     // Only World 1's first visits go: as one timeline, World 2's rows before them would too.
-    expect(pruned.json()).toMatchObject({ spawnArrivals: 1, nodeArrivals: 1 });
+    expect(pruned.json()).toMatchObject({ nodeArrivals: 1 });
     const rowsOf = async (table: string, worldId: string) =>
         (
             await database.execute(
                 `select march_id from ${table} where world_id = '${worldId}' order by arrives_at`
             )
         ).rows.length;
-    expect(await rowsOf("spawn_arrivals", firstWorld)).toBe(1);
-    expect(await rowsOf("spawn_arrivals", secondWorld)).toBe(2);
     expect(await rowsOf("node_arrivals", firstWorld)).toBe(1);
     expect(await rowsOf("node_arrivals", secondWorld)).toBe(1);
     // What World 2's players saw stays as it was.

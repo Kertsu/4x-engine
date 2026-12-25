@@ -7,14 +7,15 @@ import {
     isShielded,
     levelOf,
     replayNode,
-    replaySpawn,
     requireValidViewport,
     requireViewportArea,
     shieldSourcesOf,
+    spawnMapPoint,
     wholeMap,
     type Clock,
     type ContentPack,
     type NarrowedPack,
+    type SpawnDef,
     type UnitOfWork,
     type Viewport,
 } from "@4x-engine/core";
@@ -22,7 +23,6 @@ import {
 import { settleSourcesOf } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
 import { getWorld } from "../world/get-world.js";
-import { launchedArrivals } from "./launched-arrivals.js";
 import type { MapInfoView, MapView, NodeView, SpawnView } from "./map-view.js";
 
 /**
@@ -32,9 +32,9 @@ import type { MapInfoView, MapView, NodeView, SpawnView } from "./map-view.js";
 const MAX_LIGHT_BASES = 500;
 
 /**
- * Responsible for each world's map. Read-only: each spawn's and node's state on that map is
- * replayed on read from that map's arrivals alone, and only from the arrivals at the spawns and
- * nodes asked for: nothing at another spawn or node changes one's state.
+ * Responsible for each world's map. Read-only: each spawn's state is what the last arrival there
+ * saved, and a view waits for none that is overdue. Each node's is replayed on read from the
+ * arrivals at it alone.
  */
 export class MapService {
     private readonly shields: NarrowedPack;
@@ -95,12 +95,11 @@ export class MapService {
             const { width, height, baseSize } = this.pack.map;
             const spawns = this.pack.map.spawns.filter((spawn) => isInViewport(spawn, area));
             const nodes = this.pack.map.nodes.filter((node) => isInViewport(node, area));
-            const allSpawnArrivals = viewport
-                ? await repositories.spawns.arrivals(
-                      now,
-                      spawns.map((spawn) => ({ worldId, spawnId: spawn.id }))
-                  )
-                : await repositories.spawns.worldArrivals(worldId, now);
+            const gone = await repositories.mapPoints.findGone(
+                worldId,
+                now,
+                viewport && spawns.map((spawn) => pointIdOf(worldId, spawn))
+            );
             const nodeArrivals = viewport
                 ? await repositories.nodes.arrivals(
                       now,
@@ -109,10 +108,6 @@ export class MapService {
                 : await repositories.nodes.worldArrivals(worldId, now);
             const sources = settleSourcesOf(repositories);
             const allied = await alliesAt(sources, nodeArrivals);
-            const { arrivals: spawnArrivals, rallies } = await launchedArrivals(
-                repositories,
-                allSpawnArrivals
-            );
             const anchors = viewport ? anchorsOverlapping(this.pack.map, area) : undefined;
             const bases =
                 anchors === null
@@ -120,8 +115,7 @@ export class MapService {
                     : await repositories.bases.mapBases(worldId, this.shields.parts, anchors);
 
             const spawnViews = spawns.map((spawn): SpawnView => {
-                const point = { worldId, spawnId: spawn.id };
-                const state = replaySpawn(this.pack, point, spawnArrivals, now, rallies);
+                const respawnsAt = gone.get(pointIdOf(worldId, spawn));
 
                 return {
                     id: spawn.id,
@@ -130,8 +124,8 @@ export class MapService {
                     ...(levelOf(this.pack, spawn)?.rallyOnly && { rallyOnly: true }),
                     x: spawn.x,
                     y: spawn.y,
-                    up: state.up,
-                    respawnsAt: state.respawnsAt?.toISOString() ?? null,
+                    up: !respawnsAt,
+                    respawnsAt: respawnsAt?.toISOString() ?? null,
                 };
             });
 
@@ -169,4 +163,8 @@ export class MapService {
             };
         });
     }
+}
+
+function pointIdOf(worldId: string, spawn: SpawnDef): string {
+    return spawnMapPoint({ worldId, spawnId: spawn.id }).pointId;
 }

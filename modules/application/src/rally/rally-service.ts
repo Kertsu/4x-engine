@@ -8,6 +8,7 @@ import {
     rallyChangeTime,
     recallRally,
     requireRallyStart,
+    spawnMapPoint,
     startBaseRally,
     startSpawnRally,
     type Army,
@@ -31,8 +32,8 @@ import { toRallyViews, type RallyView } from "./rally-view.js";
 
 /**
  * Rally writes lock the alliance and every base in the rally, with its target: its launch, which a
- * start adds to the scheduled list, lists them, and so does its landing on a base, which the launch
- * adds.
+ * start adds to the scheduled list, lists them, and so does its landing, which the launch adds. One
+ * on a spawn shares the lock of the spawn's point too when it starts.
  * Two joiners cannot both reserve the last space.
  * Every operation throws `NOT_FOUND` for an unowned base or unknown rally.
  * Starting and joining publish `march.dispatched` for the march they send, and a leader's recall
@@ -58,10 +59,7 @@ export class RallyService {
         });
     }
 
-    /**
-     * Starts a rally and records its launch and its landing. Throws what the spawn or base rally
-     * start throws.
-     */
+    /** Starts a rally and records its launch. Throws what the spawn or base rally start throws. */
     start(
         accountId: string,
         baseId: string,
@@ -73,7 +71,11 @@ export class RallyService {
             baseId,
             (base, now, repositories, allianceId) =>
                 this.dispatch(repositories, base, allianceId, target, army, now),
-            { lockAlso: "baseId" in target ? [target.baseId] : [] }
+            "baseId" in target
+                ? { lockAlso: [target.baseId] }
+                : {
+                      sendsTo: (worldId) => spawnMapPoint({ worldId, spawnId: target.spawnId }),
+                  }
         );
     }
 
@@ -120,7 +122,6 @@ export class RallyService {
             now
         );
         await repositories.rallies.insert(started.rally);
-        await repositories.spawns.addArrival(started.arrival);
         await repositories.arrivals.add(launchArrival(started.rally));
         publishMarchDispatched(repositories.domainEvents, base.id, getMarch(started.base, id));
         return started.base;
@@ -178,17 +179,13 @@ export class RallyService {
 
     /**
      * Takes the arrival that is still to come of a rally that its leader calls off or back from the
-     * list, its launch or its landing on a base, and the rally from what the target sees coming.
+     * list, its launch or its landing, and the rally from what a target base sees coming.
      */
     private async forgetArrival(
         { arrivals, attacks }: Pick<Repositories, "arrivals" | "attacks">,
         { id, launchId, roster, target }: Rally
     ): Promise<void> {
-        if (!roster) {
-            await arrivals.remove(launchId);
-        } else if ("baseId" in target) {
-            await arrivals.remove(id);
-        }
+        await arrivals.remove(roster ? id : launchId);
         if ("baseId" in target) {
             await attacks.take(id);
         }

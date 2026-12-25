@@ -121,19 +121,19 @@ it("gives way to a slow request, then carries on with the later steps", async ()
 
     const pass = prune(app);
     await expectSessions(database, WAITS_ALONE, 1);
-    // It queues behind the first step, the one for spawn-1, so its answer means that gave up.
+    // It queues behind the first step, the one for node-1, so its answer means that gave up.
     expect((await read()).statusCode).toBe(200);
     expect(slow.isRunning()).toBe(true);
     await slow.finish();
 
     const counts = await pass;
     expect(counts.statusCode).toBe(200);
-    expect(counts.json()).toMatchObject({ spawnArrivals: 0, memberships: 1 });
+    expect(counts.json()).toMatchObject({ nodeArrivals: 0, memberships: 1 });
     expect(counts.json().skippedSteps).toBeGreaterThanOrEqual(1);
     expect(counts.json().skippedSteps).toBeLessThan(STEPS);
 
     expect((await prune(app)).json()).toMatchObject({
-        spawnArrivals: 1,
+        nodeArrivals: 1,
         memberships: 0,
         skippedSteps: 0,
     });
@@ -151,7 +151,7 @@ it("finishes a pass that gave way at every step", async () => {
 
     expect(answer.statusCode).toBe(200);
     expect(answer.json()).toMatchObject({
-        spawnArrivals: 0,
+        nodeArrivals: 0,
         memberships: 0,
         skippedSteps: STEPS,
     });
@@ -323,16 +323,16 @@ it("keeps the connection pool open until the step in progress has ended", async 
 it("keeps the alliance history that a waiting arrival may ask about", async () => {
     const app = await startApp();
     const { id } = await player(app);
-    // Among them a stint that ended on 2 January.
+    // Among them a stint that ended on 31 December 2019.
     await insertOldRows(database, id);
     // Of a kind this server doesn't know, so it stays.
     const arrival = { id: crypto.randomUUID(), kind: "other", rank: 30 };
-    const dueAt = new Date("2020-01-02");
+    const dueAt = new Date("2019-12-31");
     await database.insert(schema.arrivals).values({ ...arrival, dueAt });
 
     expect((await prune(app)).json()).toMatchObject({ memberships: 0 });
 
     // It ended before this one is due, which therefore can't ask about it.
-    await database.update(schema.arrivals).set({ dueAt: new Date("2020-01-03") });
+    await database.update(schema.arrivals).set({ dueAt: new Date("2020-01-01") });
     expect((await prune(app)).json()).toMatchObject({ memberships: 1 });
 });

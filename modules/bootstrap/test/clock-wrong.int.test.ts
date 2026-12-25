@@ -378,7 +378,7 @@ it("cuts an operator's pass short, also when the clock is right before its step 
         });
     // The pass sees these rows only once its step can go on.
     const { pass } = await database.transaction(async (transaction) => {
-        await transaction.execute("lock table spawn_arrivals in access exclusive mode");
+        await transaction.execute("lock table node_arrivals in access exclusive mode");
         await insertOldRows(transaction, baseId);
         const answer = prune();
         await expectSessions(database, "wait_event_type = 'Lock'", 1);

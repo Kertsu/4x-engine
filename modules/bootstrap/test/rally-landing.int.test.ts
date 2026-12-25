@@ -465,7 +465,7 @@ describe("beside a server from before landings were on the list", () => {
             }
             const applied = when === "on its way" ? 1 : 0;
             const pruneNow = () =>
-                transaction(state, ({ rallies }) => rallies.pruneOnBases(addSeconds(arrivesAt, 1)));
+                transaction(state, ({ rallies }) => rallies.prune(addSeconds(arrivesAt, 1)));
             if (applied > 0) {
                 expect(await pruneNow()).toBe(0);
             }
@@ -481,7 +481,7 @@ describe("beside a server from before landings were on the list", () => {
                 url: "/maintenance/prune",
                 headers: { authorization: "Bearer maintenance" },
             });
-            expect(pruned.json()).toMatchObject({ baseAttacks: 1 });
+            expect(pruned.json()).toMatchObject({ rallies: 1 });
             expect(await attackRows()).toEqual([]);
             expect(await state.database.select().from(schema.rallies)).toEqual([]);
         }
@@ -555,7 +555,7 @@ describe("the migration", () => {
 
         await migrate();
 
-        expect(await arrivalKinds()).toEqual(["base-rally-launch", "rally-launch"]);
+        expect(await arrivalKinds()).toEqual(["base-rally-launch", "spawn-rally-launch"]);
         state.now = addSeconds(bases.arrivesAt, 1);
         expect(await worker().processDue()).toMatchObject({ applied: 3, failures: [] });
         await sameForAll(bases);

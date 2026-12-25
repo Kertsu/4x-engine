@@ -85,9 +85,9 @@ beforeAll(async () => {
     await rm(packDir, { recursive: true, force: true });
     databaseUrl = url;
     // Spawn state is shared by every base and the clock restarts each run, so a reused test
-    // database would replay the previous run's arrivals. Migrations have run by now.
+    // database would keep the previous run's. Migrations have run by now.
     const { db, close } = connect(url);
-    await db.delete(schema.spawnArrivals);
+    await db.delete(schema.mapPoints);
     await db.delete(schema.nodeArrivals);
     await close();
 }, 120_000);
@@ -890,45 +890,31 @@ describe("base flow against Postgres", () => {
         });
     });
 
-    it("prunes arrival rows nobody can need again, and keeps the rest", async () => {
+    it("saves the hunts of a player who never comes back", async () => {
         expect((await prune("wrong")).statusCode).toBe(401);
         const { db, close } = connect(databaseUrl);
-        const rowsOf = async (...ids: Array<string>) =>
-            (await db.select().from(schema.spawnArrivals)).filter((r) => ids.includes(r.marchId));
 
-        // spawn-2's 5 unit-a beat 3, so it stays up and every arrival can be cut at the next.
-        const a = await armedBase();
-        const b = await armedBase();
-        const ma = (await a.march({ spawnId: "spawn-2", army: { "unit-a": 3 } })).json().marches[0];
-        advanceTo(ma.returnsAt);
-        clock.advance(1);
-        const mb = (await b.march({ spawnId: "spawn-2", army: { "unit-a": 3 } })).json().marches[0];
-        // a saves its result; b's player never comes back.
-        await inbox(a);
+        // spawn-2's 5 unit-a beat 3, so it stays up.
+        const away = await armedBase();
+        const { id, returnsAt } = (
+            await away.march({ spawnId: "spawn-2", army: { "unit-a": 3 } })
+        ).json().marches[0];
+        advanceTo(returnsAt);
         clock.advance(25 * 3600);
         const res = await prune();
         expect(res.statusCode).toBe(200);
-        expect(res.json().spawnArrivals).toBeGreaterThanOrEqual(1);
-        // b1 is the latest arrival, where the cut falls, so its row stays.
-        expect((await rowsOf(ma.id, mb.id)).map((r) => r.marchId)).toEqual([mb.id]);
-        // The prune settled and saved b for its absent player, so b1 no longer holds rows back.
-        expect(res.json().settledBases).toBeGreaterThanOrEqual(1);
-        const [saved] = (await db.select().from(schema.marches)).filter((m) => m.id === mb.id);
-        expect(saved.result).toMatchObject({ outcome: "fought" });
-        // Every attack left is still needed by one side.
         expect(res.json()).toMatchObject({
-            baseAttacks: expect.any(Number),
+            settledBases: expect.any(Number),
             nodeArrivals: expect.any(Number),
+            rallies: expect.any(Number),
             memberships: expect.any(Number),
         });
-        const marches = await db.select().from(schema.marches);
-        for (const row of await db.select().from(schema.baseAttacks)) {
-            const m = marches.find((x) => x.id === row.marchId);
-            expect(row.result === null || (m !== undefined && m.result === null)).toBe(true);
-        }
+        expect(res.json().settledBases).toBeGreaterThanOrEqual(1);
 
-        // b's player sees the same result when they do come back.
-        expect((await b.get()).marches[0].result).toMatchObject({ outcome: "fought" });
+        const [saved] = (await db.select().from(schema.marches)).filter((march) => march.id === id);
+        expect(saved).toMatchObject({ result: { outcome: "fought" }, returned: true });
+        expect(await db.select().from(schema.arrivals)).toEqual([]);
+        expect((await away.get()).marches[0].result).toEqual(saved.result);
         await close();
     });
 

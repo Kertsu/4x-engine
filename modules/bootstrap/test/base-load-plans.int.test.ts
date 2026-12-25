@@ -59,8 +59,6 @@ const FILLER_ROWS = {
     rally_joins: `(rally_id, base_id, march_id, deployment, started_at, reaches_leader_at,
             launched)
         select other_id, id, id, '{}', at, at, true`,
-    spawn_arrivals: `(world_id, spawn_id, march_id, arrives_at, army, modifiers)
-        select world_id, 'filler-' || i, id, at, '{}', '[]'`,
     node_arrivals: `(world_id, node_id, march_id, base_id, arrives_at, army, modifiers,
             load_percent, speed_percent)
         select world_id, 'filler-' || i, id, id, at, '{}', '[]', 0, 0`,
@@ -308,7 +306,15 @@ async function insertTravel(
     const [rallying, gathering] = await database
         .insert(schema.marches)
         .values([
-            { ...march, id: randomUUID(), ...spawn, ...rally },
+            {
+                ...march,
+                id: randomUUID(),
+                ...spawn,
+                ...rally,
+                // It has landed and comes home, so its report names who was in the rally.
+                rallyParticipantBaseIds: [ally.id, base.id],
+                result: { outcome: "no-target" },
+            },
             {
                 ...march,
                 id: randomUUID(),
@@ -369,14 +375,6 @@ async function insertTravel(
         reachesLeaderAt: savedAt,
         launched: true,
     });
-    await database.insert(schema.spawnArrivals).values({
-        worldId,
-        spawnId: spawn.spawnId,
-        marchId: rally.rallyId,
-        rallyId: rally.rallyId,
-        arrivesAt: trip.arrivesAt,
-    });
-
     const arrival = { ...force, arrivesAt: trip.arrivesAt, loadPercent: 0 };
     await database.insert(schema.nodeArrivals).values({
         ...arrival,

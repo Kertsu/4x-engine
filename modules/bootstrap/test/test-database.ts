@@ -155,7 +155,7 @@ export async function startProxy(databaseUrl: string) {
     };
 }
 
-/** Leaves the first step, for spawn-1, one row to delete, and the later memberships step too. */
+/** Leaves the first step, for node-1, one row to delete, and the later memberships step too. */
 export async function insertOldRows(
     database: Pick<Connection["db"], "insert" | "execute">,
     baseId: string
@@ -166,21 +166,26 @@ export async function insertOldRows(
     } = await database.execute<{ worldId: string }>(
         `select map_world_id as "worldId" from bases where id = '${baseId}'`
     );
-    await database.insert(schema.spawnArrivals).values(
+    await database.insert(schema.nodeArrivals).values(
         [first, second].map((arrivesAt) => ({
-            // spawn-1 on the base's map.
+            // node-1 on the base's map.
             worldId,
-            spawnId: "spawn-1",
+            nodeId: "node-1",
+            baseId,
             marchId: crypto.randomUUID(),
             arrivesAt,
-            army: { "unit-a": 1 },
+            // Enough to empty it, so it has refilled before the next one.
+            army: { "unit-a": 3 },
             modifiers: [],
+            loadPercent: 0,
+            speedPercent: 0,
         }))
     );
     await database.insert(schema.allianceMemberships).values({
         baseId,
         allianceId: crypto.randomUUID(),
-        joinedAt: first,
-        leftAt: second,
+        // Over before the first of those rows, which may ask about it.
+        joinedAt: new Date("2019-12-30"),
+        leftAt: new Date("2019-12-31"),
     });
 }

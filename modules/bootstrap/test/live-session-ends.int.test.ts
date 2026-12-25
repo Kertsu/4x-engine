@@ -608,7 +608,7 @@ describe("a relay that missed messages", () => {
 
         await database.transaction(async (transaction) => {
             // A step of maintenance waits for it, and the check behind that step.
-            await transaction.execute("lock table spawn_arrivals in access exclusive mode");
+            await transaction.execute("lock table node_arrivals in access exclusive mode");
             await expectSessions(database, "wait_event_type = 'Lock'", 1);
             await database.execute(`select pg_notify('${LIVE_CHANNEL}', '{"missed":true}')`);
             await vi.waitUntil(

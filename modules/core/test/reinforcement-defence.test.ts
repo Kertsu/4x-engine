@@ -53,7 +53,6 @@ let rallies: Map<string, Rally>;
 /** The leaders of `rallies`, each in an alliance of its own. */
 let stints: Array<Membership>;
 const sources: SettleSources = {
-    spawnArrivals: async () => [],
     rallies: async (ids) => ids.flatMap((id) => rallies.get(id) ?? []),
     nodeArrivals: async () => [],
     memberships: async (baseIds) => stints.filter(({ baseId }) => baseIds.includes(baseId)),

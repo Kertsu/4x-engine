@@ -16,7 +16,7 @@ import type { ContentPack } from "../content/content-pack.js";
 import { garrison } from "../garrison/garrison.js";
 import { carryCapacity } from "../gather/node.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
-import { getRallyReplay, rallyLandingParticipants, type RallyReplays } from "../rally/rally.js";
+import { getRally, rallyLandingParticipants, type Rally } from "../rally/rally.js";
 import { stationedGarrisons, withDefence } from "../reinforcement/reinforcement.js";
 import { fileReport } from "../report/report.js";
 import { total, type Amounts } from "../shared/amounts.js";
@@ -36,15 +36,15 @@ export function attackLands(
     base: Base,
     marchId: string,
     allied: Allied,
-    rallies: RallyReplays | undefined
+    rallies: ReadonlyMap<string, Rally> | undefined
 ): Base {
     const attack = base.incoming.find((incoming) => incoming.marchId === marchId)!;
     if ("rallyId" in attack && !rallies) {
-        throw new Error(`missing rally replay for attack ${attack.rallyId}`);
+        throw new Error(`missing rally for attack ${attack.rallyId}`);
     }
     const participants =
         "rallyId" in attack && rallies
-            ? rallyLandingParticipants(getRallyReplay(rallies, attack.rallyId))
+            ? rallyLandingParticipants(getRally(rallies, attack.rallyId))
             : undefined;
     if (participants?.length === 0) {
         return withResult(base, attack, { outcome: "recalled" });
@@ -127,7 +127,7 @@ export function attackLands(
             loot,
         };
     } else {
-        throw new Error(`missing rally replay for attack ${attack.rallyId}`);
+        throw new Error(`missing rally for attack ${attack.rallyId}`);
     }
 
     const units = { ...base.units };

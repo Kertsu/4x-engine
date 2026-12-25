@@ -1,9 +1,9 @@
 import { scheduleArrival, type ScheduledArrival } from "../arrival/arrival.js";
 import { replaceMarch, unresolvedMarch, type Base } from "../base/base.js";
 import type { ContentPack } from "../content/content-pack.js";
+import { marchLanded } from "../march/march-landing.js";
 import type { March } from "../march/march.js";
 import { fileReport } from "../report/report.js";
-import { attackLanded } from "../settle/march-completions.js";
 import { garrisonFought } from "../settle/reinforcement-returns.js";
 import { attackResultFor, type AttackResult, type SoloBaseAttack } from "./incoming-attack.js";
 
@@ -52,12 +52,7 @@ export function attackLandedAt(
 
     const march = unresolvedMarch(base, attackId);
     const landed = march
-        ? attackLanded(
-              pack,
-              withRoster(base, march, attackerBaseIds),
-              march.id,
-              attackResultFor(result, base.id)
-          )
+        ? marchLanded(pack, base, march, attackResultFor(result, base.id), attackerBaseIds)
         : base;
     return target.reinforcements
         .filter((row) => row.senderBaseId === base.id)
@@ -70,16 +65,6 @@ export function attackLandedAt(
             const reinforcements = ally.reinforcements.map((row) => (row === own ? hosted : row));
             return garrisonFought({ ...ally, reinforcements }, hosted, fight);
         }, landed);
-}
-
-/** The march of a rally notes who landed with it, whom the report of its return names. */
-function withRoster(base: Base, march: March, attackerBaseIds: ReadonlyArray<string>): Base {
-    return march.rally
-        ? replaceMarch(base, {
-              ...march,
-              rally: { ...march.rally, participantBaseIds: [...attackerBaseIds] },
-          })
-        : base;
 }
 
 /**

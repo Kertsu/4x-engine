@@ -36,6 +36,7 @@ import { PgChatRepository } from "../repository/pg-chat-repository.js";
 import { PgEventRepository } from "../repository/pg-event-repository.js";
 import { PgIdentityRepository } from "../repository/pg-identity-repository.js";
 import { PgLiveTicketRepository } from "../repository/pg-live-ticket-repository.js";
+import { PgMapPointRepository } from "../repository/pg-map-point-repository.js";
 import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
 import { PgNotificationRepository } from "../repository/pg-notification-repository.js";
@@ -48,7 +49,6 @@ import { PgReportRepository } from "../repository/pg-report-repository.js";
 import { PgScoutRepository } from "../repository/pg-scout-repository.js";
 import { PgSeasonRepository } from "../repository/pg-season-repository.js";
 import { PgSessionRepository } from "../repository/pg-session-repository.js";
-import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
 import { PgWorldRepository } from "../repository/pg-world-repository.js";
 import { PendingSnapshots } from "./pending-snapshots.js";
@@ -216,7 +216,7 @@ function repositoriesOf(
         identities: new PgIdentityRepository(executor),
         liveTickets: new PgLiveTicketRepository(executor),
         bases: new PgBaseRepository(executor, snapshots, analytics, pack),
-        spawns: new PgSpawnRepository(executor),
+        mapPoints: new PgMapPointRepository(executor),
         rallies: new PgRallyRepository(executor),
         reinforcements: new PgReinforcementRepository(executor),
         scouts: new PgScoutRepository(executor),

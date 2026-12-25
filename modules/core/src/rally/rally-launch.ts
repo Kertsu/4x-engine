@@ -2,15 +2,14 @@ import { scheduleArrival, type ScheduledArrival } from "../arrival/arrival.js";
 import { replaceMarch, unresolvedMarch, type Base } from "../base/base.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { fileReport } from "../report/report.js";
-import { rallyTurnaround, turnedMarch, type Rally } from "./rally.js";
-
-/** The kind of the launch of a rally on a spawn on the scheduled list. */
-export const LAUNCH_ARRIVAL_KIND = "rally-launch";
+import { rallyTargetPlace, rallyTurnaround, turnedMarch, type Rally } from "./rally.js";
 
 /**
- * The kind of the launch of a rally on a base. A server from before the landing was on the list
- * knows only the other one: it would launch this rally without adding its landing.
+ * The kinds of the launch of a rally on a spawn and on a base on the scheduled list. A server from
+ * before landings at spawns were on the list knows `rally-launch` for the first: it would launch
+ * the rally without adding its landing.
  */
+export const SPAWN_LAUNCH_ARRIVAL_KIND = "spawn-rally-launch";
 export const BASE_LAUNCH_ARRIVAL_KIND = "base-rally-launch";
 
 /**
@@ -18,26 +17,20 @@ export const BASE_LAUNCH_ARRIVAL_KIND = "base-rally-launch";
  * target, as the landing it leads to does: the base, or the spawn's point on its map. So nothing
  * passes that landing while nobody has saved who is in it.
  */
-export function launchArrival({
-    id,
-    launchId,
-    worldId,
-    launchAt,
-    leader,
-    joins,
-    target,
-}: Rally): ScheduledArrival {
+export function launchArrival(rally: Rally): ScheduledArrival {
+    const { id, launchId, launchAt, leader, joins, target } = rally;
+    const place = rallyTargetPlace(rally);
     return scheduleArrival({
         id: launchId,
-        kind: "baseId" in target ? BASE_LAUNCH_ARRIVAL_KIND : LAUNCH_ARRIVAL_KIND,
+        kind: "baseId" in target ? BASE_LAUNCH_ARRIVAL_KIND : SPAWN_LAUNCH_ARRIVAL_KIND,
         stage: "rallyLaunch",
         dueAt: launchAt,
         baseIds: [
             leader.baseId,
             ...joins.filter(({ recalledAt }) => !recalledAt).map(({ baseId }) => baseId),
-            ...("baseId" in target ? [target.baseId] : []),
+            ...place.baseIds,
         ],
-        point: "spawnId" in target ? { worldId, pointId: `spawn:${target.spawnId}` } : null,
+        point: place.point,
         detailId: id,
     });
 }

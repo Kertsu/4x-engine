@@ -4,18 +4,11 @@ import { fileURLToPath } from "node:url";
 
 import {
     ARRIVAL_KINDS,
-    ArrivalGuard,
     baseLaunchArrivals,
-    launchArrivals,
+    spawnLaunchArrivals,
     type ArrivalKind,
 } from "@4x-engine/application";
-import {
-    addMilliseconds,
-    addSeconds,
-    endOf,
-    MAX_TRIES,
-    type RallyRepository,
-} from "@4x-engine/core";
+import { addMilliseconds, addSeconds, MAX_TRIES } from "@4x-engine/core";
 import { schema } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -80,8 +73,8 @@ const worker = (kinds: ReadonlyArray<ArrivalKind> = ARRIVAL_KINDS) =>
 /** A worker that fails every launch. */
 const failing = () =>
     worker([
-        ...ARRIVAL_KINDS.filter(({ apply }) => apply !== launchArrivals.apply),
-        ...[launchArrivals, baseLaunchArrivals].map((kind) => ({
+        ...ARRIVAL_KINDS.filter(({ apply }) => apply !== spawnLaunchArrivals.apply),
+        ...[spawnLaunchArrivals, baseLaunchArrivals].map((kind) => ({
             ...kind,
             apply: () => Promise.reject(new Error("told to fail")),
         })),
@@ -137,7 +130,7 @@ async function launches() {
     const { rows } = await state.database.execute<{ id: string; bases: Array<string> }>(`
         select arrivals.id, array_agg(base_id::text order by base_id) as bases
         from arrivals join arrival_bases on arrival_id = arrivals.id
-        where kind in ('rally-launch', 'base-rally-launch') group by arrivals.id
+        where kind in ('spawn-rally-launch', 'base-rally-launch') group by arrivals.id
     `);
     return rows;
 }
@@ -186,7 +179,7 @@ describe("the launch on the list", () => {
         const { leader, joiner } = await rallyOn({ spawnId: "spawn-1" });
 
         const rows = await state.database.select().from(schema.arrivals);
-        expect(rows).toMatchObject([{ kind: "rally-launch", pointId: "spawn:spawn-1" }]);
+        expect(rows).toMatchObject([{ kind: "spawn-rally-launch", pointId: "spawn:spawn-1" }]);
         expect((await launches())[0].bases).toEqual(idsOf(leader, joiner));
     });
 });
@@ -315,25 +308,6 @@ describe("a launch", () => {
 });
 
 describe("a race with the launch", () => {
-    it("gives a settle the roster that is saved while it reads the rally", async () => {
-        const { leader, joiner, rallyId, launchAt } = await rallyOnBase();
-        state.now = launchAt;
-
-        const [rally] = await transaction(state, (repositories) => {
-            const rallies: RallyRepository = Object.create(repositories.rallies);
-            rallies.findByIds = async (ids) => {
-                const read = await repositories.rallies.findByIds(ids);
-                // Launched after the first read, and off the list before the guard looks there.
-                await worker().processDue();
-                return read;
-            };
-            const guard = new ArrivalGuard(ARRIVAL_KINDS, repositories, () => endOf(launchAt));
-            return guard.guard({ ...repositories, rallies }).rallies.findByIds([rallyId]);
-        });
-
-        expect(rally.roster?.toSorted()).toEqual(idsOf(leader, joiner));
-    });
-
     it("takes no join that waited for it", async () => {
         const { founder, leader, joiner, rallyId, launchAt } = await rallyOnBase();
         const slow = await server(-1000);
@@ -435,8 +409,11 @@ describe("a race with the launch", () => {
         await founder.save(await server(4000));
         expect(await roster()).toBeNull();
 
-        // The launch comes before the founder does, so it is processed first.
+        // The founder comes too late for the launch, which nobody has processed yet.
         expect((await joinRally(founder, rallyId)).json().error).toBe("RALLY_NOT_GATHERING");
+        expect(await roster()).toBeNull();
+        state.now = launchAt;
+        await worker().processDue();
         expect(await roster()).toEqual(idsOf(leader, joiner));
     });
 });
@@ -449,27 +426,22 @@ async function prune() {
         headers: { authorization: "Bearer maintenance" },
     });
     expect(pruned.statusCode, pruned.body).toBe(200);
-    return pruned.json<{ memberships: number; spawnArrivals: number }>();
+    return pruned.json<{ memberships: number; rallies: number }>();
 }
 
-it("prunes a rally on a spawn that was called off, once another came after it", async () => {
-    const { leader, rallyId, arrivesAt } = await rallyOn({ spawnId: "spawn-1" });
+it("prunes a rally on a spawn once everyone in it has saved how it ended", async () => {
+    const { leader, joiner, rallyId, arrivesAt } = await rallyOn({ spawnId: "spawn-1" });
     expect((await recall(leader, rallyId)).statusCode).toBe(200);
-    state.now = addSeconds(state.now, 40);
-    const again = await leader.call("POST", "/rallies", {
-        spawnId: "spawn-1",
-        waitSeconds: RALLY_WAIT_SECONDS,
-        army: { "unit-a": 5 },
-    });
-    expect(again.statusCode, again.body).toBe(201);
-    const second = again.json<{ marches: Array<{ rallyId: string }> }>().marches.at(-1)!;
-    expect((await recall(leader, second.rallyId)).statusCode).toBe(200);
-    state.now = addSeconds(arrivesAt, 3600);
+    const pruneNow = () =>
+        transaction(state, ({ rallies }) => rallies.prune(addSeconds(arrivesAt, 1)));
 
-    expect(await prune()).toMatchObject({ spawnArrivals: 1 });
-    expect(await state.database.select().from(schema.rallies)).toMatchObject([
-        { id: second.rallyId },
-    ]);
+    // The joiner hasn't saved its way home yet, which it works out from the rally.
+    expect(await pruneNow()).toBe(0);
+    state.now = addSeconds(arrivesAt, 3600);
+    // The pass saves it first.
+    expect(await prune()).toMatchObject({ rallies: 1 });
+    expect(await state.database.select().from(schema.rallies)).toEqual([]);
+    await expectHomeWhole(joiner);
 });
 
 it("keeps the alliance history until the launch is processed, and no longer", async () => {
@@ -486,11 +458,10 @@ it("keeps the alliance history until the launch is processed, and no longer", as
     expect(await prune()).toMatchObject({ memberships: 0 });
 
     await nextTry(state.now);
-    expect(await worker().processDue()).toMatchObject({ applied: 1 });
+    // It adds the landing, which is overdue too.
+    expect(await worker().processDue()).toMatchObject({ applied: 2 });
     expect(await roster()).toEqual(idsOf(leader, joiner));
     expect(await prune()).toMatchObject({ memberships: 1 });
-    // The rally is kept as the last at its spawn, and needs none of it.
-    expect(await roster()).toEqual(idsOf(leader, joiner));
 });
 
 describe("a launch that can't be processed", () => {

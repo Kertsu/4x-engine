@@ -235,7 +235,7 @@ it("stops an operator's maintenance pass after the step in progress", async () =
     const founded = await old.inject({ method: "POST", url: "/bases", headers: player.headers });
     // The pass sees these rows only once its step can go on.
     const { pass } = await database.transaction(async (transaction) => {
-        await transaction.execute("lock table spawn_arrivals in access exclusive mode");
+        await transaction.execute("lock table node_arrivals in access exclusive mode");
         await insertOldRows(transaction, founded.json().id);
         const answer = old.inject({
             method: "POST",
@@ -352,7 +352,7 @@ it("stops its loops after the step in progress, and still shuts down cleanly", a
     const { id } = await (await post("/bases", accessToken)).json();
     // The pass sees these rows only once its step can go on.
     await database.transaction(async (transaction) => {
-        await transaction.execute("lock table spawn_arrivals in access exclusive mode");
+        await transaction.execute("lock table node_arrivals in access exclusive mode");
         await insertOldRows(transaction, id);
         await expectSessions(database, "wait_event_type = 'Lock'", 1);
 

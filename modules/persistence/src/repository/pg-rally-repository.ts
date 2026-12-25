@@ -1,5 +1,5 @@
 import type { Rally, RallyDeployment, RallyRepository } from "@4x-engine/core";
-import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { arrivals, baseAttacks, marches, rallies, rallyJoins } from "../schema.js";
@@ -82,23 +82,6 @@ export class PgRallyRepository implements RallyRepository {
         return this.withJoins(await this.db.select().from(rallies).where(inArray(rallies.id, ids)));
     }
 
-    async findDecided(ids: Array<string>): Promise<Array<Rally>> {
-        if (ids.length === 0) {
-            return [];
-        }
-        return this.withJoins(
-            await this.db
-                .select()
-                .from(rallies)
-                .where(
-                    and(
-                        inArray(rallies.id, ids),
-                        or(isNotNull(rallies.launched), isNotNull(rallies.recalledAt))
-                    )
-                )
-        );
-    }
-
     async outbound(allianceId: string, now: Date): Promise<Array<Rally>> {
         const rows = await this.db
             .select()
@@ -108,11 +91,10 @@ export class PgRallyRepository implements RallyRepository {
         return this.withJoins(rows);
     }
 
-    async pruneOnBases(before: Date): Promise<number> {
+    async prune(before: Date): Promise<number> {
         const { rows } = await this.db.execute<{ id: string }>(sql`
             select id from ${rallies}
             where arrives_at < ${before.toISOString()}::timestamptz
-                and target->>'baseId' is not null
                 and not exists (
                     select from ${arrivals} where ${arrivals.id} in (${rallies.id}, launch_id)
                 )

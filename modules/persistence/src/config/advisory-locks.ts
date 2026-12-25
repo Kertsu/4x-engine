@@ -27,8 +27,9 @@ export const EVENT_WINDOW_LOCK_CLASS = 1;
 export const BASE_NAME_LOCK_CLASS = 2;
 
 /**
- * The class of a map point's lock, taken for its arrivals (see ArrivalRepository.lockPoint):
- * `pg_advisory_xact_lock(ARRIVAL_POINT_LOCK_CLASS, hashtext(worldId || '/' || pointId))`.
+ * The class of a map point's lock, taken for its arrivals (see ArrivalRepository.lockPoints):
+ * `pg_advisory_xact_lock(ARRIVAL_POINT_LOCK_CLASS, hashtext(worldId || '/' || pointId))`. Those who
+ * add one share it (see ArrivalRepository.sharePoint).
  */
 export const ARRIVAL_POINT_LOCK_CLASS = 3;
 

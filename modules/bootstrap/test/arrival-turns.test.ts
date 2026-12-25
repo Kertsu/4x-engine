@@ -180,7 +180,7 @@ function memoryList(
                 lockReinforcementsOf: async () => {},
             },
             events: { limitSnapshotWait: () => {} },
-            rallies: {},
+            mapPoints: {},
         });
         let keeps = false;
         try {

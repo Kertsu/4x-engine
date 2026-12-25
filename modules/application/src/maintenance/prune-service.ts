@@ -12,19 +12,16 @@ import {
     nodePruneBefore,
     scheduleIdOf,
     reservationMatchSince,
-    spawnPruneBefore,
     type Clock,
     type ContentPack,
     type HiddenReports,
     type NodePoint,
     type Repositories,
-    type SpawnPoint,
     type UnitOfWork,
     type Work,
 } from "@4x-engine/core";
 
 import { settleBase, settleSourcesOf } from "../base/base-settlement.js";
-import { launchedArrivals } from "../map/launched-arrivals.js";
 
 /**
  * How many rows one step may delete, so a transaction stays short when a big event is cleaned up.
@@ -62,10 +59,9 @@ export const ENDED_ARRIVAL_DAYS = 30;
 export type PruneCounts = {
     /** Bases settled and saved because they still waited on something past the margin. */
     settledBases: number;
-    spawnArrivals: number;
     nodeArrivals: number;
-    /** Rallies on bases that are over. */
-    baseAttacks: number;
+    /** Rallies that are over. */
+    rallies: number;
     reinforcements: number;
     scouts: number;
     /** Alliance stints older than every retained replay and cooldown. */
@@ -112,15 +108,14 @@ type PrunePass = {
 };
 
 /**
- * Responsible for deleting rows no settle or read can need again, keys of old actions, and
- * sessions past their time (see docs/content-pack/pruning.md). A spawn's rows on one world's map
- * are cut at spawnPruneBefore and a node's at nodePruneBefore, each limited to `margin` before now
- * and to the earliest arrival of any saved march there that has no result yet; a rally on a base
- * goes once everyone in it has a saved result. Each step (one target on one map, or the rallies)
- * runs alone (see UnitOfWork.tryAlone), so no request is part-way through a read when rows it loads
- * go: one that loaded a march without a result, just before another saved it, finishes first.
- * Requests wait only for one short step, and a step that can't start within about a second is
- * skipped. Safe to run at any time and from several servers.
+ * Responsible for deleting rows no settle or read can need again, keys of old actions, and sessions
+ * past their time (see docs/content-pack/pruning.md). A node's rows on one world's map are cut at
+ * nodePruneBefore, limited to `margin` before now and to the earliest arrival of any saved march
+ * there that has no result yet; a rally goes once everyone in it has a saved result. Each step (one
+ * target on one map, or the rallies) runs alone (see UnitOfWork.tryAlone), so no request is
+ * part-way through a read when rows it loads go: one that loaded a march without a result, just
+ * before another saved it, finishes first. Requests wait only for one short step, and a step that
+ * can't start within about a second is skipped. Safe to run at any time and from several servers.
  */
 export class PruneService {
     constructor(
@@ -143,16 +138,15 @@ export class PruneService {
         const { horizon } = pass;
 
         const settledBases = await this.settleStaleBases(pass);
-        const spawnArrivals = await this.pruneSpawnArrivals(pass);
         const nodeArrivals = await this.pruneNodeArrivals(pass);
         const memberships = await this.pruneMemberships(pass);
         const roleStints = await this.runStep(pass, ({ alliances }) =>
             alliances.pruneRoleStints(allianceRewardCutoff(this.pack, this.clock.now()))
         );
 
-        // An attack goes when it lands; the rally stays until all in it have saved their results.
-        const baseAttacks = await this.runStep(pass, ({ rallies }) =>
-            rallies.pruneOnBases(horizon)
+        // The rally stays until all in it have saved their results.
+        const rallies = await this.runStep(pass, (repositories) =>
+            repositories.rallies.prune(horizon)
         );
         const reinforcements = await this.runStep(pass, (repositories) =>
             repositories.reinforcements.prune(horizon)
@@ -183,9 +177,8 @@ export class PruneService {
 
         return {
             settledBases,
-            spawnArrivals,
             nodeArrivals,
-            baseAttacks,
+            rallies,
             reinforcements,
             scouts,
             memberships,
@@ -227,9 +220,9 @@ export class PruneService {
     }
 
     /**
-     * A base nobody reads keeps its marches without a result, and those would hold every later
-     * row at their targets forever. Settles and saves each such base, exactly as its player's
-     * next request would: the same results, saved now instead. Returns how many.
+     * A base nobody reads keeps its marches without a result, and those would hold every later row
+     * at their nodes, or their rally, forever. Settles and saves each such base, exactly as its
+     * player's next request would: the same results, saved now instead. Returns how many.
      */
     private async settleStaleBases(pass: PrunePass): Promise<number> {
         const { horizon, signal } = pass;
@@ -262,32 +255,9 @@ export class PruneService {
     }
 
     /**
-     * One step per spawn of the pack on each world's map that has rows: each world's are cut by
+     * One step per node of the pack on each world's map that has rows: each world's are cut by
      * that world's arrivals and marches alone.
      */
-    private async pruneSpawnArrivals(pass: PrunePass): Promise<number> {
-        pass.signal?.throwIfAborted();
-        const spawnIds = new Set(this.pack.map.spawns.map((spawn) => spawn.id));
-        const points = await this.unitOfWork.runLong(({ spawns }) => spawns.points());
-        let removedCount = 0;
-
-        for (const point of points.filter(({ spawnId }) => spawnIds.has(spawnId))) {
-            removedCount += await this.runStep(pass, async (repositories) => {
-                const limit = await this.pruneLimit(repositories, point, pass.horizon);
-                const { arrivals, rallies } = await launchedArrivals(
-                    repositories,
-                    await repositories.spawns.arrivals(limit, [point])
-                );
-                const cut = spawnPruneBefore(this.pack, point, arrivals, limit, rallies);
-
-                return cut ? repositories.spawns.removeBefore(point, cut) : 0;
-            });
-        }
-
-        return removedCount;
-    }
-
-    /** Like pruneSpawnArrivals: one step per node of the pack on each world's map with rows. */
     private async pruneNodeArrivals(pass: PrunePass): Promise<number> {
         pass.signal?.throwIfAborted();
         const nodeIds = new Set(this.pack.map.nodes.map((node) => node.id));
@@ -628,12 +598,12 @@ export class PruneService {
     }
 
     /**
-     * No row from the earliest arrival of the saved marches without a result at that spawn or node
-     * of that world's map may go.
+     * No row from the earliest arrival of the saved marches without a result at that node of that
+     * world's map may go.
      */
     private async pruneLimit(
         repositories: Repositories,
-        point: SpawnPoint | NodePoint,
+        point: NodePoint,
         horizon: Date
     ): Promise<Date> {
         const pendingSince = await repositories.bases.pendingSince(point);
