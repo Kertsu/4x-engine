@@ -6,6 +6,7 @@ import {
     grantsAt,
     hospitalFor,
     marchPhase,
+    ownedCommanders,
     retiredHoldings,
     SECONDS_PER_HOUR,
     slotLevels,
@@ -48,6 +49,8 @@ export type UnitJobView = JobView & { unitId: string; count: number };
 export type ResearchJobView = JobView & { researchId: string; targetLevel: number };
 
 export type PerkView = TimesView & { itemId: string };
+
+export type CommanderView = { id: string; unlockedAt: string };
 
 /** How many jobs each queue may run at once, from grants; `training` is per training building. */
 export type QueueLimits = { build: number; training: number; research: number };
@@ -128,6 +131,8 @@ export type BaseView = {
     items: Record<string, number>;
     /** Perks active now. */
     perks: Array<PerkView>;
+    /** The commanders it owns, in the pack's order. */
+    commanders: Array<CommanderView>;
     /** Null when the pack has none, or the base is from before foundings were recorded. */
     beginnerProtection: BeginnerProtectionView | null;
     queueLimits: QueueLimits;
@@ -223,6 +228,10 @@ export function toBaseView(pack: ContentPack, base: Base, unclaimedPrizes: numbe
         perks: activePerks(base, asOf).map((perk) => ({
             itemId: perk.itemId,
             ...toTimesView(perk),
+        })),
+        commanders: ownedCommanders(pack, base).map(({ commander, owned }) => ({
+            id: commander.id,
+            unlockedAt: owned.unlockedAt.toISOString(),
         })),
         beginnerProtection: toBeginnerProtectionView(beginnerProtectionAt(pack, base, asOf)),
         queueLimits: {

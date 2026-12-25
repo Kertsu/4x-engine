@@ -12,6 +12,7 @@ import {
     type GrantParts,
     type LockWait,
     type NodePoint,
+    type OwnedCommander,
     type ProfileIdentity,
     type ProfileMoment,
     scheduleIdOf,
@@ -67,6 +68,7 @@ import * as schema from "../schema.js";
 import type { PendingSnapshots } from "../unit-of-work/pending-snapshots.js";
 import { withLockWait } from "../unit-of-work/pg-transaction.js";
 import { waitBriefly } from "./brief-wait.js";
+import { commandersColumn, fromCommandersColumn } from "./commander-columns.js";
 import { grantColumns, withGrantStates } from "./grant-columns.js";
 import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.js";
 import { PgEventRepository, scheduleIdIn } from "./pg-event-repository.js";
@@ -110,6 +112,9 @@ function blockLockKey(mapWorldId: string, { x, y }: Tile): SQL {
     return sql`hashtext(${mapWorldId}::text || ' ' || ${x}::int || ' ' || ${y}::int)`;
 }
 
+/** A base's own row, with what its query reads beside it. */
+type LoadedRow = { base: BaseRow; commanders: Parameters<typeof fromCommandersColumn>[0] };
+
 /** Reached times by id, leaving out rows saved before they were kept. */
 function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date> {
     return Object.fromEntries(
@@ -118,9 +123,9 @@ function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date
 }
 
 /**
- * Bases and the parts stored in their own tables: marches, queue jobs, and the attacks on them.
- * A save also adds the reports the base filed and the facts it recorded for analytics, and writes
- * only the marches and jobs that changed.
+ * Bases and the parts stored in their own tables: marches, queue jobs, commanders, and the attacks
+ * on them. A save also adds the reports the base filed and the facts it recorded for analytics, and
+ * writes only the marches, jobs and commanders that changed.
  */
 export class PgBaseRepository implements BaseRepository {
     constructor(
@@ -150,20 +155,20 @@ export class PgBaseRepository implements BaseRepository {
             throw error;
         }
 
-        await this.saveChildren(base);
+        await this.saveChildren(base, { savedCommanders: [] });
     }
 
     async findById(id: string): Promise<Base | null> {
         const { bases, reinforcements } = schema;
         const rows = await this.db
-            .select({ base: bases, reinforcement: reinforcements })
+            .select({ base: bases, commanders: commandersColumn(), reinforcement: reinforcements })
             .from(bases)
             .leftJoin(reinforcements, reinforcementsForBase(bases.id, bases.resourcesAt))
             .where(eq(bases.id, id))
             .orderBy(asc(reinforcements.startedAt), asc(reinforcements.id));
 
         return this.withChildren(
-            rows[0]?.base,
+            rows[0],
             rows.flatMap(({ reinforcement }) => reinforcement ?? [])
         );
     }
@@ -323,6 +328,11 @@ export class PgBaseRepository implements BaseRepository {
             .leftJoinLateral(previous, sql`true`);
     }
 
+    async deleteCommanders(baseIds: ReadonlyArray<string>): Promise<void> {
+        const { baseCommanders } = schema;
+        await this.db.delete(baseCommanders).where(inArray(baseCommanders.baseId, [...baseIds]));
+    }
+
     async forgetProfileHistory(baseIds: ReadonlyArray<string>): Promise<void> {
         if (baseIds.length === 0) {
             return;
@@ -414,7 +424,11 @@ export class PgBaseRepository implements BaseRepository {
         includeEventWindows: Array<string> = []
     ): Promise<Base | null> {
         await this.lockByIds([id]);
-        const [row] = await this.db.select().from(schema.bases).where(eq(schema.bases.id, id));
+        const { bases } = schema;
+        const [row] = await this.db
+            .select({ base: bases, commanders: commandersColumn() })
+            .from(bases)
+            .where(eq(bases.id, id));
 
         if (!row) {
             return null;
@@ -424,7 +438,7 @@ export class PgBaseRepository implements BaseRepository {
         const active = await this.db
             .select()
             .from(reinforcements)
-            .where(reinforcementsForBase(row.id, row.resourcesAt))
+            .where(reinforcementsForBase(id, row.base.resourcesAt))
             .orderBy(asc(reinforcements.startedAt), asc(reinforcements.id));
         return this.withChildren(row, active, includeEventWindows);
     }
@@ -434,7 +448,7 @@ export class PgBaseRepository implements BaseRepository {
             .update(schema.bases)
             .set({ ...this.rowOf(base), version: base.version + 1 })
             .where(and(eq(schema.bases.id, base.id), eq(schema.bases.version, base.version)))
-            .returning({ id: schema.bases.id })
+            .returning({ commanders: commandersColumn() })
             .catch((error: unknown) => {
                 if (uniqueViolation(error) === schema.BASE_NAME_INDEX) {
                     throw ProfileErrors.NAME_TAKEN();
@@ -446,7 +460,10 @@ export class PgBaseRepository implements BaseRepository {
             throw CommonErrors.CONFLICT("base was modified concurrently");
         }
 
-        await this.saveChildren(base, new Set(replaceEventClaimsIn));
+        await this.saveChildren(base, {
+            savedCommanders: fromCommandersColumn(updated[0].commanders),
+            replaceEventClaimsIn: new Set(replaceEventClaimsIn),
+        });
     }
 
     /** The one way to a row that `insert` and `update` write, so every save stores the power. */
@@ -667,14 +684,15 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     private async withChildren(
-        row: BaseRow | undefined,
+        found: LoadedRow | undefined,
         reinforcements: Array<ReinforcementRow>,
         includeEventWindows: Array<string> = []
     ): Promise<Base | null> {
-        if (!row) {
+        if (!found) {
             return null;
         }
 
+        const { base: row, commanders } = found;
         const marches = await this.db
             .select()
             .from(schema.marches)
@@ -708,6 +726,7 @@ export class PgBaseRepository implements BaseRepository {
         return {
             ...fromBaseRow(row),
             ...fromJobRows(jobs),
+            commanders: fromCommandersColumn(commanders),
             marches: marches.map(fromMarchRow),
             reinforcements: reinforcements.map(fromReinforcementRow),
             reports: [],
@@ -1003,13 +1022,24 @@ export class PgBaseRepository implements BaseRepository {
         }
     }
 
-    private async saveChildren(base: Base, replaceEventClaimsIn: ReadonlySet<string> = new Set()) {
+    private async saveChildren(
+        base: Base,
+        {
+            savedCommanders,
+            replaceEventClaimsIn = new Set(),
+        }: {
+            /** Those in the database, as the write of the base's row found them. */
+            savedCommanders: ReadonlyArray<OwnedCommander>;
+            replaceEventClaimsIn?: ReadonlySet<string>;
+        }
+    ) {
         await this.saveReinforcements(base);
         await this.saveMarches(base);
         await new PgReportRepository(this.db).add(
             base.reports.map((report) => ({ baseId: base.id, report }))
         );
         await this.saveJobs(base);
+        await this.saveCommanders(base, savedCommanders);
         await this.saveEvents(base, replaceEventClaimsIn);
         await this.saveQuestProgress(base);
         await this.analytics.appendFacts(base);
@@ -1156,6 +1186,22 @@ export class PgBaseRepository implements BaseRepository {
         }
         if (inserted.length > 0) {
             await this.db.insert(jobs).values(inserted);
+        }
+    }
+
+    /**
+     * Adds the commanders that are new; nothing of one the base keeps ever changes, and none is
+     * ever deleted here, so a base built without them loses none (see deleteCommanders). The update
+     * of the base's row read `saved` under the base's lock, so this needs no query to compare with.
+     */
+    private async saveCommanders(base: Base, saved: ReadonlyArray<OwnedCommander>) {
+        const savedIds = new Set(saved.map(({ commanderId }) => commanderId));
+        const inserted = base.commanders.filter(({ commanderId }) => !savedIds.has(commanderId));
+
+        if (inserted.length > 0) {
+            await this.db
+                .insert(schema.baseCommanders)
+                .values(inserted.map((owned) => ({ baseId: base.id, ...owned })));
         }
     }
 }

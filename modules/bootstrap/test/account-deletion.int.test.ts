@@ -638,6 +638,29 @@ describe("carrying a deletion out", () => {
         ]);
     });
 
+    it("deletes the commanders of its bases, and nobody else's", async () => {
+        const app = await startApp();
+        const player = await device(app, "player");
+        const other = await device(app, "other");
+        const baseIds = [await found(app, player), await found(app, other)];
+        await database.insert(schema.baseCommanders).values(
+            baseIds.flatMap((baseId) =>
+                ["warden", "beetle"].map((commanderId) => ({
+                    baseId,
+                    commanderId,
+                    unlockedAt: START,
+                }))
+            )
+        );
+        await askToDelete(app, player.headers);
+
+        now = DUE;
+        expect(await deleteDue(app)).toMatchObject({ deletedAccounts: 1 });
+
+        const left = await database.select().from(schema.baseCommanders);
+        expect(left.map(({ baseId }) => baseId)).toEqual([baseIds[1], baseIds[1]]);
+    });
+
     it("keeps the receipts and the account's row", async () => {
         const app = await startApp();
         const player = await device(app, "player");

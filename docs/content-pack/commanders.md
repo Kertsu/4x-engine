@@ -21,4 +21,10 @@ A commander is a leader or a companion of a base's troops. The pack lists them, 
 
 An unknown item, slot or field, or an id that is there twice, stops the boot.
 
-So far a pack can only define commanders. How a base gets and uses them follows.
+## Owning them
+
+A base owns a commander once and for good, with the time it unlocked it. The [base view](../getting-started.md#api) lists them for its owner in `commanders`, in the pack's order, each `{ id, unlockedAt }`. No other player sees them.
+
+They stay when the pack [retires](versioning.md#retiring-an-entry) one, and the pack can't leave out a commander it had. They go when the player's [account is deleted](accounts.md#what-is-deleted-and-what-is-kept).
+
+How a base gets commanders, and what they do, follows.

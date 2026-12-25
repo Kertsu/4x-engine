@@ -48,6 +48,7 @@ const FILLER_ROWS = {
     base_profile_history: `(base_id, replaced_at, name, avatar) select id, at, 'old', 'old'`,
     queue_jobs: `(base_id, kind, position, target, amount, started_at, ends_at)
         select id, 'build', 0, 'storehouse', 1, at, at`,
+    base_commanders: `(base_id, commander_id, unlocked_at) select id, 'warden', at`,
     quest_progress: `(base_id, quest_id, period_start, points, claimed_steps)
         select id, 'quest', at, '[]', '[]'`,
     marches: `(id, base_id, world_id, target_x, target_y, army, started_at, arrives_at, returns_at,

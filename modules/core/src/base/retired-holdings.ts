@@ -3,7 +3,14 @@ import { isRetired } from "../content/retired.js";
 import type { Base } from "./base.js";
 
 /** The kinds of retired entries a base can hold. */
-export type RetiredKind = "resources" | "buildings" | "units" | "research" | "items" | "roles";
+export type RetiredKind =
+    | "resources"
+    | "buildings"
+    | "units"
+    | "research"
+    | "items"
+    | "roles"
+    | "commanders";
 
 /** By kind, the ids of what a base holds that its pack has retired; kinds without any left out. */
 export type RetiredHoldings = Partial<Record<RetiredKind, Array<string>>>;
@@ -11,7 +18,8 @@ export type RetiredHoldings = Partial<Record<RetiredKind, Array<string>>>;
 /**
  * What the base holds of retired entries: resources it has or owes, buildings with a built or
  * queued instance, units at home, wounded, training, healing or out on a march, research with a
- * level or queued, items in stock or with a perk running, and its role. All of it keeps working.
+ * level or queued, items in stock or with a perk running, its role, and its commanders. All of it
+ * keeps working.
  */
 export function retiredHoldings(pack: ContentPack, base: Base): RetiredHoldings {
     const held: Record<RetiredKind, Set<string>> = {
@@ -45,6 +53,7 @@ export function retiredHoldings(pack: ContentPack, base: Base): RetiredHoldings 
             ...base.perks.map((perk) => perk.itemId),
         ]),
         roles: new Set(base.role === null ? [] : [base.role]),
+        commanders: new Set(base.commanders.map(({ commanderId }) => commanderId)),
     };
     const entries: Array<[RetiredKind, ReadonlyArray<{ id: string; retired?: boolean }>]> = [
         ["resources", pack.resources],
@@ -53,6 +62,7 @@ export function retiredHoldings(pack: ContentPack, base: Base): RetiredHoldings 
         ["research", pack.research],
         ["items", pack.items],
         ["roles", pack.roles],
+        ["commanders", pack.commanders],
     ];
 
     const holdings: RetiredHoldings = {};

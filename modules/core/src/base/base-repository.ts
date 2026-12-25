@@ -97,6 +97,8 @@ export type BaseRepository = {
     profilesAt(moments: Array<ProfileMoment>): Promise<Array<ProfileAtMoment>>;
     /** Deletes every name and avatar the bases had before, so no report shows them again. */
     forgetProfileHistory(baseIds: ReadonlyArray<string>): Promise<void>;
+    /** Deletes every commander the bases own. Nothing else takes one away: a save only adds. */
+    deleteCommanders(baseIds: ReadonlyArray<string>): Promise<void>;
     /** Keep the previous identity through this instant; ties retain the first replacement. */
     recordProfileReplacement(baseId: string, at: Date, previous: ProfileIdentity): Promise<void>;
     /**
