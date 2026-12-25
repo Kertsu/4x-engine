@@ -157,10 +157,17 @@ describe("a kind as a folder", () => {
             entries: [{ id: "alpha", weight: 1, reward: { resources: { alpha: 5 } } }],
         }));
         await writeFile(join(directory, "drops.json"), JSON.stringify(drops));
+        const commanders = [
+            { id: "warden", slots: ["leader"] },
+            { id: "beetle", slots: ["companion"] },
+        ];
+        await writeFile(join(directory, "commanders.json"), JSON.stringify(commanders));
         const asFiles = loadContentPack(directory);
+        expect(asFiles.commanders).toEqual(commanders);
         expect(asFiles.drops.map(({ id }) => id)).toEqual(["egg", "crate"]);
 
-        const kinds = "buildings units encounters research items roles events store products drops";
+        const kinds =
+            "buildings units encounters research items roles commanders events store products drops";
         for (const kind of kinds.split(" ")) {
             const entries = JSON.parse(await readFile(join(directory, `${kind}.json`), "utf8"));
             expect(entries.length).toBeGreaterThan(0);

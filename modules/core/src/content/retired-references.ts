@@ -183,6 +183,10 @@ export function findRetiredReferences(pack: ContentPack): Array<RetiredReference
             reward(`drops.${table.id}.entries.${entry.id}.reward`, entry.reward);
         }
     }
+    for (const { id, synthesize, duplicateItems } of live(pack.commanders)) {
+        amounts(`commanders.${id}.synthesize.itemCost`, "items", synthesize?.itemCost ?? {});
+        amounts(`commanders.${id}.duplicateItems`, "items", duplicateItems ?? {});
+    }
 
     pack.vip?.levels.forEach((level, index) =>
         reward(`vip.levels[${index}].dailyReward`, level.dailyReward)

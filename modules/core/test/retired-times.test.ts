@@ -19,6 +19,10 @@ const files = (extra: object = {}) => ({
         { id: "old", defaultStorage: 100, retired: true },
     ],
     buildings: [],
+    commanders: [
+        { id: "warden", slots: ["leader"], retired: true },
+        { id: "beetle", slots: ["companion"] },
+    ],
     events: [event("rush", { retired: true, ...extra }), event("steady")],
     quests: {
         quests: [
@@ -54,7 +58,12 @@ describe("retirement times", () => {
 
     it("go onto the pack's retired quests and templates", () => {
         const pack = parseContentPack(files());
-        expect(retiredKeys(pack)).toEqual(["resources.old", "quests.daily", "events.rush"]);
+        expect(retiredKeys(pack)).toEqual([
+            "resources.old",
+            "quests.daily",
+            "events.rush",
+            "commanders.warden",
+        ]);
 
         applyRetiredTimes(pack, { "events.rush": t1, "quests.daily": t2 });
         expect(pack.events.map(({ retiredAt }) => retiredAt)).toEqual([t1, undefined]);

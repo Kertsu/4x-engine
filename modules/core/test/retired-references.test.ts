@@ -67,6 +67,14 @@ const everyPath = {
         // No item rolls on it, so it grants nothing.
         { id: "spare", entries: [{ id: "e1", weight: 1, reward: chest }] },
     ],
+    commanders: [
+        {
+            id: "warden",
+            slots: ["leader"],
+            synthesize: { itemCost: chest.items },
+            duplicateItems: chest.items,
+        },
+    ],
     vip: { levels: [{ points: 0 }, { points: 10, dailyReward: chest }] },
     signIn: { days: [{ reward: old }] },
     base: {
@@ -164,6 +172,7 @@ const withRequires = (requires: Array<object>) => ({
     research: [],
     items: [],
     drops: [],
+    commanders: [],
     vip: undefined,
     signIn: undefined,
     base: {},
@@ -210,6 +219,8 @@ describe("live content that depends on retired content", () => {
             "research.study.levels[0].requires[0] → buildings.relic",
             "items.crate.effect.amounts → resources.old",
             "drops.loot.entries.e1.reward.items → items.old-chest",
+            "commanders.warden.synthesize.itemCost → items.old-chest",
+            "commanders.warden.duplicateItems → items.old-chest",
             "vip.levels[1].dailyReward.items → items.old-chest",
             "signIn.days[0].reward.resources → resources.old",
             "base.scoutCost → resources.old",
@@ -296,6 +307,15 @@ describe("live content that depends on retired content", () => {
                 { id: "old-box", effect: { type: "drop", drop: "loot" }, retired: true },
             ],
             drops: [{ id: "loot", entries: [{ id: "e1", weight: 1, reward: chest }] }],
+            commanders: [
+                {
+                    id: "warden",
+                    slots: ["leader"],
+                    synthesize: { itemCost: chest.items },
+                    duplicateItems: chest.items,
+                    retired: true,
+                },
+            ],
             quests: {
                 quests: [
                     {

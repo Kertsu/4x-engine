@@ -29,6 +29,7 @@ import type {
     BuildingDefSchema,
     BaseSettingsSchema,
     CombatModifierSchema,
+    CommanderDefSchema,
     EncounterDefSchema,
     ItemDefSchema,
     MapDefSchema,
@@ -50,6 +51,7 @@ export type UncheckedPack = {
     research: Array<z.infer<typeof ResearchDefSchema>>;
     items: Array<z.infer<typeof ItemDefSchema>>;
     roles: Array<z.infer<typeof RoleDefSchema>>;
+    commanders: Array<z.infer<typeof CommanderDefSchema>>;
     vip?: VipPack;
     signIn?: SignInPack;
     chat?: ChatPack;
@@ -112,6 +114,7 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     known.items = validateItems(pack, known, report);
     validateProfile(pack.profile, known, report);
     validateRoles(pack, known, report);
+    validateCommanders(pack, known, report);
     if (pack.vip) {
         validateVip(pack.vip, known, report);
     }
@@ -917,6 +920,23 @@ function validateRoles(pack: UncheckedPack, known: KnownIds, report: ReportIssue
         trackId(roleIds, role.id, "role", ["roles", roleIndex], report);
         requireKnownClasses(role.modifiers, known, ["roles", roleIndex, "modifiers"], report);
         validateEffects(role.effects, known, ["roles", roleIndex, "effects"], report);
+    });
+}
+
+/** Commander ids are unique, and what one costs and what a second one gives name known items. */
+function validateCommanders(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    const commanderIds = new Set<string>();
+
+    pack.commanders.forEach(({ id, synthesize, duplicateItems }, index) => {
+        const path = ["commanders", index];
+        trackId(commanderIds, id, "commander", path, report);
+        requireKnownItems(
+            synthesize?.itemCost ?? {},
+            known,
+            [...path, "synthesize", "itemCost"],
+            report
+        );
+        requireKnownItems(duplicateItems ?? {}, known, [...path, "duplicateItems"], report);
     });
 }
 

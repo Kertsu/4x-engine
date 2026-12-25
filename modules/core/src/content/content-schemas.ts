@@ -626,6 +626,28 @@ export const DropTableSchema = z.strictObject({
     guarantee: DropGuaranteeSchema.optional(),
 });
 
+/** The places in a march that a commander can take. */
+export const COMMANDER_SLOTS = ["leader", "companion"] as const;
+
+/** `{ itemId: count }` with at least one item. */
+const someItems = z
+    .record(id, z.number().int().positive())
+    .refine((items) => Object.keys(items).length > 0, "at least one item is required");
+
+/** A commander that bases can own, each at most once. */
+export const CommanderDefSchema = z.strictObject({
+    id,
+    slots: z
+        .array(z.enum(COMMANDER_SLOTS))
+        .min(1, "a commander needs at least one slot")
+        .refine((slots) => new Set(slots).size === slots.length, "a slot is named twice"),
+    /** Lets a player unlock it for these items. */
+    synthesize: z.strictObject({ itemCost: someItems }).optional(),
+    /** What a base that owns it already gets when it uses an item that unlocks it. */
+    duplicateItems: someItems.optional(),
+    retired,
+});
+
 const VipLevelSchema = z.strictObject({
     points: z.number().int().nonnegative(),
     grants: GrantsSchema.default({}),
