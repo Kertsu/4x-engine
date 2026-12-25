@@ -24,7 +24,8 @@ type ReferencedKind =
     | "items"
     | "store"
     | "products"
-    | "quests";
+    | "quests"
+    | "commanders";
 
 /**
  * The kinds of the ids a fact attribute holds, for the filters of a quest's count steps. `currency`
@@ -66,6 +67,7 @@ export function findRetiredReferences(pack: ContentPack): Array<RetiredReference
         store: retiredIds(pack.store),
         products: retiredIds(pack.products),
         quests: retiredIds(pack.quests.quests),
+        commanders: retiredIds(pack.commanders),
     };
     const found: Array<RetiredReference> = [];
 
@@ -174,6 +176,8 @@ export function findRetiredReferences(pack: ContentPack): Array<RetiredReference
     for (const { id, effect } of live(pack.items)) {
         if (effect.type === "resources") {
             amounts(`items.${id}.effect.amounts`, "resources", effect.amounts);
+        } else if (effect.type === "unlock" && effect.slot === "commander") {
+            name(`items.${id}.effect.commander`, "commanders", effect.id);
         } else if (effect.type === "drop") {
             rolledTables.add(effect.drop);
         }

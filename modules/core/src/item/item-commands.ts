@@ -2,10 +2,11 @@ import { mapValues } from "es-toolkit";
 
 import type { Base } from "../base/base.js";
 import { creditResources } from "../base/economy.js";
-import { deductItems } from "../base/inventory.js";
+import { addItems, deductItems } from "../base/inventory.js";
 import { speedUpQueuedJob } from "../base/queue-speedup.js";
 import { isValidCount } from "../combat/army.js";
 import { CombatErrors } from "../combat/combat-errors.js";
+import { getCommander, ownsCommander, unlockCommander } from "../commander/commander.js";
 import type { ContentPack, ItemDef, ItemEffect } from "../content/content-pack.js";
 import { openDrop, type DropOpening } from "../drop/drop-commands.js";
 import { getDropTable, MAX_DROP_ROLLS } from "../drop/drop.js";
@@ -32,6 +33,7 @@ export type UseItemOptions = { count?: number; target?: JobTarget; random?: Rand
 /** The base after an item was used, and for a drop item what its rolls gave. */
 export type ItemUse = { base: Base; opened: DropOpening | null };
 
+type UnlockEffect = Extract<ItemEffect, { type: "unlock" }>;
 type SpeedupEffect = Extract<ItemEffect, { type: "speedup" }>;
 
 const QUEUE_FIELDS = {
@@ -49,8 +51,8 @@ const QUEUE_FIELDS = {
  *
  * Throws `UNKNOWN_ITEM`, `INVALID_COUNT` unless count is a positive integer (1 for perks and
  * unlocks, at most `MAX_DROP_ROLLS` for drop items), `INSUFFICIENT_ITEMS`, `ALREADY_UNLOCKED` for
- * a cosmetic already usable, and `INVALID_TARGET` for a speed-up without a running job to target,
- * also when that job has ended.
+ * a cosmetic already usable or a commander already owned that has no `duplicateItems`, and
+ * `INVALID_TARGET` for a speed-up without a running job to target, also when that job has ended.
  */
 export function useItem(
     pack: ContentPack,
@@ -95,8 +97,7 @@ function applyEffect(
     { count, target, random }: { count: number; target?: JobTarget; random?: RandomSource }
 ): ItemUse {
     if (effect.type === "unlock") {
-        const profile = unlockCosmetic(pack, settled.profile, effect.slot, effect.id);
-        return fixed({ ...settled, profile, items: deductItems(settled.items, { [itemId]: 1 }) });
+        return fixed(unlock(pack, settled, itemId, effect, now));
     }
     const spent = { ...settled, items: deductItems(settled.items, { [itemId]: 1 }, count) };
 
@@ -128,6 +129,35 @@ function applyEffect(
 /** The use of an item whose effect is the same every time. */
 function fixed(base: Base): ItemUse {
     return { base, opened: null };
+}
+
+/**
+ * Spends the item and unlocks what it names. A commander the base owns already gives its
+ * `duplicateItems` instead, if it has any. A retired commander works the same: the base has the
+ * item already.
+ */
+function unlock(
+    pack: ContentPack,
+    settled: Base,
+    itemId: string,
+    { slot, id }: UnlockEffect,
+    now: Date
+): Base {
+    const spendItem = (base: Base) => ({
+        ...base,
+        items: deductItems(base.items, { [itemId]: 1 }),
+    });
+
+    if (slot !== "commander") {
+        return spendItem({ ...settled, profile: unlockCosmetic(pack, settled.profile, slot, id) });
+    }
+    const commander = getCommander(pack, id);
+    if (commander.duplicateItems && ownsCommander(settled, id)) {
+        const spent = spendItem(settled);
+        return { ...spent, items: addItems(spent.items, commander.duplicateItems) };
+    }
+
+    return spendItem(unlockCommander(settled, commander, now));
 }
 
 /** Throws `UNKNOWN_ITEM` for an item the pack doesn't have. */

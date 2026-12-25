@@ -19,7 +19,7 @@ A commander is a leader or a companion of a base's troops. The pack lists them, 
 | `synthesize`     | Optional. `itemCost`, `{ itemId: count }`: the items that make it. At least one.     |
 | `duplicateItems` | Optional, `{ itemId: count }`: what a base gets for a second one. At least one item. |
 
-An unknown item, slot or field, or an id that is there twice, stops the boot.
+An unknown item, slot or field, an id that is there twice, or `duplicateItems` with an item that unlocks the same commander, stops the boot.
 
 ## Owning them
 
@@ -27,4 +27,13 @@ A base owns a commander once and for good, with the time it unlocked it. The [ba
 
 They stay when the pack [retires](versioning.md#retiring-an-entry) one, and the pack can't leave out a commander it had. They go when the player's [account is deleted](accounts.md#what-is-deleted-and-what-is-kept).
 
-How a base gets commanders, and what they do, follows.
+## Getting them
+
+An [item](items.md) with the effect `{ "type": "unlock", "commander": "commander-a" }` unlocks one when it is used, one item at a time. The item can come from anywhere items come from, such as a [drop table](drops.md), a quest or the store.
+
+- **A new commander** is the base's from then on.
+- **One it owns already** gives its `duplicateItems` instead, and the item is spent. Without `duplicateItems` the use is refused with `ALREADY_UNLOCKED`, and nothing is spent.
+
+This stays so when the commander is [retired](versioning.md#retiring-an-entry), for the items that bases still have. Live content may not name a retired one, so an item that unlocks it has to be retired with it.
+
+What commanders do follows.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseContentPack } from "../src/index.js";
+import { DomainError, foundBase, parseContentPack, useItem, type Base } from "../src/index.js";
 
 const token = (id: string) => ({
     id,
@@ -13,16 +13,20 @@ const warden = {
     synthesize: { itemCost: { fragment: 3 } },
     duplicateItems: { fragment: 2 },
 };
+const beetle = { id: "beetle", slots: ["companion"] };
+const call = (id: string, commander: string) => ({ id, effect: { type: "unlock", commander } });
 const files = {
     resources: [{ id: "food", defaultStorage: 100 }],
     buildings: [],
-    items: [token("fragment")],
-    commanders: [warden, { id: "beetle", slots: ["companion"] }],
+    items: [token("fragment"), call("warden-call", "warden"), call("beetle-call", "beetle")],
+    commanders: [warden, beetle],
 };
 
 describe("commanders in the pack", () => {
     it("are optional, and keep their order", () => {
-        expect(parseContentPack({ ...files, commanders: undefined }).commanders).toEqual([]);
+        expect(
+            parseContentPack({ ...files, items: undefined, commanders: undefined }).commanders
+        ).toEqual([]);
         expect(parseContentPack(files).commanders).toEqual(files.commanders);
     });
 
@@ -61,5 +65,117 @@ describe("commanders in the pack", () => {
                 message: expect.stringContaining(problem),
             })
         );
+    });
+});
+
+const withItem = (effect: object) => () =>
+    parseContentPack({ ...files, items: [...files.items, { id: "x", effect }] });
+
+const withDuplicates = (duplicateItems: object) => () =>
+    parseContentPack({ ...files, commanders: [{ ...warden, duplicateItems }, beetle] });
+
+describe("an item that unlocks", () => {
+    it("names a commander the pack has", () => {
+        expect(withItem({ type: "unlock", commander: "relic" })).toThrow(
+            /unknown commander "relic"[^]*items\[3\]\.effect\.commander/
+        );
+    });
+
+    it("unlocks exactly one thing", () => {
+        const both = { type: "unlock", commander: "warden", avatar: "default" };
+
+        expect(withItem(both)).toThrow(/exactly one avatar, frame or commander/);
+        expect(withItem({ type: "unlock" })).toThrow(/exactly one avatar, frame or commander/);
+    });
+
+    it("isn't among the duplicate items of its own commander", () => {
+        expect(withDuplicates({ fragment: 1, "warden-call": 2 })).toThrow(
+            /"warden-call" unlocks this commander itself[^]*commanders\[0\]\.duplicateItems\["warden-call"\]/
+        );
+        expect(withDuplicates({ "beetle-call": 1 })).not.toThrow();
+    });
+});
+
+const pack = parseContentPack(files);
+/** Both commanders are retired, and with them the items that unlock them. */
+const retiredPack = parseContentPack({
+    ...files,
+    items: files.items.map((item, index) => (index === 0 ? item : { ...item, retired: true })),
+    commanders: files.commanders.map((commander) => ({ ...commander, retired: true })),
+});
+
+const t0 = new Date("2026-01-01T00:00:00Z");
+const now = new Date("2026-01-01T00:10:00Z");
+
+const baseWith = (items: Record<string, number>, ...commanderIds: Array<string>): Base => ({
+    ...foundBase(pack, { id: "b1", accountId: "a1", homeWorldId: "world" }, t0),
+    items,
+    commanders: commanderIds.map((commanderId) => ({ commanderId, unlockedAt: t0 })),
+});
+
+const code = (fn: () => unknown) => {
+    try {
+        fn();
+    } catch (error) {
+        if (error instanceof DomainError) {
+            return error.code;
+        }
+        throw error;
+    }
+    return undefined;
+};
+
+describe("using an item that unlocks a commander", () => {
+    it("gives a new one, with the time, for one item", () => {
+        const { base } = useItem(
+            pack,
+            baseWith({ "beetle-call": 2 }, "warden"),
+            "beetle-call",
+            now
+        );
+
+        expect(base.commanders).toEqual([
+            { commanderId: "warden", unlockedAt: t0 },
+            { commanderId: "beetle", unlockedAt: now },
+        ]);
+        expect(base.items).toEqual({ "beetle-call": 1 });
+    });
+
+    it("gives the duplicate items of one the base owns, and keeps its time", () => {
+        const owner = baseWith({ "warden-call": 1, fragment: 1 }, "warden");
+        const { base } = useItem(pack, owner, "warden-call", now);
+
+        expect(base.items).toEqual({ "warden-call": 0, fragment: 3 });
+        expect(base.commanders).toEqual(owner.commanders);
+    });
+
+    it("is refused for one the base owns that has no duplicate items", () => {
+        const owner = baseWith({ "beetle-call": 1 }, "beetle");
+
+        expect(code(() => useItem(pack, owner, "beetle-call", now))).toBe("ALREADY_UNLOCKED");
+    });
+
+    it("needs the item, one at a time", () => {
+        for (const owner of [baseWith({}), baseWith({}, "warden")]) {
+            expect(code(() => useItem(pack, owner, "warden-call", now))).toBe("INSUFFICIENT_ITEMS");
+        }
+        const rich = baseWith({ "warden-call": 5 });
+        expect(code(() => useItem(pack, rich, "warden-call", now, { count: 2 }))).toBe(
+            "INVALID_COUNT"
+        );
+    });
+
+    it("works the same once the commander is retired", () => {
+        const items = { "warden-call": 1 };
+
+        expect(useItem(retiredPack, baseWith(items), "warden-call", now).base).toMatchObject({
+            items: { "warden-call": 0 },
+            commanders: [{ commanderId: "warden", unlockedAt: now }],
+        });
+        const owner = baseWith(items, "warden");
+        expect(useItem(retiredPack, owner, "warden-call", now).base).toMatchObject({
+            items: { "warden-call": 0, fragment: 2 },
+            commanders: [{ commanderId: "warden", unlockedAt: t0 }],
+        });
     });
 });

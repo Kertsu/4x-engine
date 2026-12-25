@@ -554,6 +554,26 @@ describe("a table that hides its chances", () => {
         );
     });
 
+    it("refuses a product whose item unlocks a commander that gives it to its owner", () => {
+        const call = { id: "call", effect: { type: "unlock", commander: "warden" } };
+        const products = [{ id: "warden.pack", reward: { items: { call: 1 } } }];
+        const withDuplicates = (duplicateItems?: object) =>
+            packWith({
+                items: [...items, call],
+                commanders: [{ id: "warden", slots: ["leader"], duplicateItems }],
+                products,
+            });
+
+        expect(withDuplicates()).not.toThrow();
+        expect(withDuplicates({ egg: 1 })).toThrow(
+            forSale(
+                'product "warden.pack" gives item "call"',
+                'item "call", used for owned commander "warden", gives item "egg"',
+                'item "egg" rolls on drop table "egg"'
+            )
+        );
+    });
+
     it("refuses an offer priced in a premium resource", () => {
         const store = [offer("egg-deal", "gems", { egg: 2 })];
 

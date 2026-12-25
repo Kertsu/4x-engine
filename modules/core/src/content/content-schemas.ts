@@ -516,18 +516,26 @@ export const UnitDefSchema = z.object({
  */
 export const ItemEffectSchema = z.discriminatedUnion("type", [
     z
-        .strictObject({ type: z.literal("unlock"), avatar: id.optional(), frame: id.optional() })
-        .transform(({ type, avatar, frame }, ctx) => {
-            if (avatar !== undefined && frame === undefined) {
-                return { type, slot: "avatar", id: avatar } as const;
-            }
-            if (frame !== undefined && avatar === undefined) {
-                return { type, slot: "frame", id: frame } as const;
+        .strictObject({
+            type: z.literal("unlock"),
+            avatar: id.optional(),
+            frame: id.optional(),
+            commander: id.optional(),
+        })
+        .transform(({ type, ...unlocks }, ctx) => {
+            const [unlock, ...others] = (["avatar", "frame", "commander"] as const).flatMap(
+                (slot) => {
+                    const unlocked = unlocks[slot];
+                    return unlocked === undefined ? [] : [{ type, slot, id: unlocked }];
+                }
+            );
+            if (unlock && others.length === 0) {
+                return unlock;
             }
             ctx.issues.push({
                 code: "custom",
-                message: "an unlock needs exactly one avatar or frame",
-                input: { avatar, frame },
+                message: "an unlock needs exactly one avatar, frame or commander",
+                input: unlocks,
             });
             return z.NEVER;
         }),
