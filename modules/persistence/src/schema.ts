@@ -1156,7 +1156,9 @@ export const queueJobs = pgTable(
 
 /**
  * The commanders each base owns, a row each; loaded and saved with their base (see
- * `commander-columns.ts`). Nothing takes one away but the deletion of the base's account.
+ * `commander-columns.ts`). Nothing takes one away but the deletion of the base's account. The
+ * defaults are those of a new commander, for a server of the version before, which adds rows
+ * without them.
  */
 export const baseCommanders = pgTable(
     "base_commanders",
@@ -1166,6 +1168,8 @@ export const baseCommanders = pgTable(
             .references(() => bases.id, { onDelete: "cascade" }),
         commanderId: text("commander_id").notNull(),
         unlockedAt: timestamp("unlocked_at", { withTimezone: true, mode: "date" }).notNull(),
+        xp: doublePrecision("xp").notNull().default(0),
+        stars: integer("stars").notNull().default(1),
     },
     (t) => [primaryKey({ columns: [t.baseId, t.commanderId] })]
 );

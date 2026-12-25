@@ -841,6 +841,13 @@
       "when": 1798190930766,
       "tag": "20261225092850_add_base_commanders",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1798196567821,
+      "tag": "20261225110247_add_commander_xp_and_stars",
+      "breakpoints": true
     }
   ]
 }
