@@ -155,37 +155,33 @@ export async function startProxy(databaseUrl: string) {
     };
 }
 
-/** Leaves the first step, for node-1, one row to delete, and the later memberships step too. */
-export async function insertOldRows(
-    database: Pick<Connection["db"], "insert" | "execute">,
-    baseId: string
-) {
-    const [first, second] = [new Date("2020-01-01"), new Date("2020-01-02")];
-    const {
-        rows: [{ worldId }],
-    } = await database.execute<{ worldId: string }>(
-        `select map_world_id as "worldId" from bases where id = '${baseId}'`
-    );
-    await database.insert(schema.nodeArrivals).values(
-        [first, second].map((arrivesAt) => ({
-            // node-1 on the base's map.
-            worldId,
-            nodeId: "node-1",
-            baseId,
-            marchId: crypto.randomUUID(),
-            arrivesAt,
-            // Enough to empty it, so it has refilled before the next one.
-            army: { "unit-a": 3 },
-            modifiers: [],
-            loadPercent: 0,
-            speedPercent: 0,
-        }))
-    );
+/**
+ * Leaves maintenance one row to delete in its first step, a stint in an alliance, one in the step of
+ * the scouts, whose table nothing else in the background touches, and a prize in a later one.
+ */
+export async function insertOldRows(database: Pick<Connection["db"], "insert">, baseId: string) {
     await database.insert(schema.allianceMemberships).values({
         baseId,
         allianceId: crypto.randomUUID(),
-        // Over before the first of those rows, which may ask about it.
         joinedAt: new Date("2019-12-30"),
         leftAt: new Date("2019-12-31"),
+    });
+    await database.insert(schema.scouts).values({
+        id: crypto.randomUUID(),
+        senderBaseId: baseId,
+        targetBaseId: baseId,
+        startedAt: new Date("2019-12-30"),
+        arrivesAt: new Date("2019-12-31"),
+        returnsAt: new Date("2020-01-01"),
+    });
+    await database.insert(schema.prizes).values({
+        id: crypto.randomUUID(),
+        baseId,
+        kind: "event.ranked",
+        sourceId: "old",
+        details: {},
+        reward: {},
+        createdAt: new Date("2019-12-30"),
+        claimedAt: new Date("2019-12-31"),
     });
 }

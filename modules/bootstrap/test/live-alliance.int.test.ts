@@ -1627,7 +1627,7 @@ describe("a socket that connects", () => {
         const waiting = await connectLive(server, joiner);
 
         // A maintenance step waits for the lock, and the read of the join waits for the step.
-        const release = await lockTable("node_arrivals");
+        const release = await lockTable("ended_arrivals");
         await expectLockWaiters(1);
         await admit(other, leader, joiner, allianceId);
         const { hello } = await connectLive(server, joiner);

@@ -235,7 +235,7 @@ it("stops an operator's maintenance pass after the step in progress", async () =
     const founded = await old.inject({ method: "POST", url: "/bases", headers: player.headers });
     // The pass sees these rows only once its step can go on.
     const { pass } = await database.transaction(async (transaction) => {
-        await transaction.execute("lock table node_arrivals in access exclusive mode");
+        await transaction.execute("lock table scouts in access exclusive mode");
         await insertOldRows(transaction, founded.json().id);
         const answer = old.inject({
             method: "POST",
@@ -252,7 +252,7 @@ it("stops an operator's maintenance pass after the step in progress", async () =
     });
 
     expect((await pass).json()).toMatchObject({ error: "PACK_OUTDATED" });
-    expect(await database.select().from(schema.allianceMemberships)).toHaveLength(1);
+    expect(await database.select().from(schema.prizes)).toHaveLength(1);
 });
 
 it("makes its pack active only once it listens, and takes no player before", async () => {
@@ -352,7 +352,7 @@ it("stops its loops after the step in progress, and still shuts down cleanly", a
     const { id } = await (await post("/bases", accessToken)).json();
     // The pass sees these rows only once its step can go on.
     await database.transaction(async (transaction) => {
-        await transaction.execute("lock table node_arrivals in access exclusive mode");
+        await transaction.execute("lock table scouts in access exclusive mode");
         await insertOldRows(transaction, id);
         await expectSessions(database, "wait_event_type = 'Lock'", 1);
 
@@ -363,7 +363,7 @@ it("stops its loops after the step in progress, and still shuts down cleanly", a
     await vi.waitUntil(() => server.output().includes("maintenance stopped (PACK_OUTDATED)"), WAIT);
     expect(server.output()).toContain("another pack is active");
     expect(server.output()).not.toContain("maintenance failed");
-    expect(await database.select().from(schema.allianceMemberships)).toHaveLength(1);
+    expect(await database.select().from(schema.prizes)).toHaveLength(1);
     expect((await fetch(`${url}/health`)).status).toBe(200);
 
     server.child.kill("SIGTERM");
