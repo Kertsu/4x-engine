@@ -69,7 +69,7 @@ async function dueWindow() {
     const opened = await app.inject({
         method: "POST",
         url: "/admin/event-windows",
-        headers: { authorization: "Bearer admin" },
+        headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
         payload: { templateId: "receipt-event", startsAt: now.toISOString() },
     });
     expect(opened.statusCode).toBe(201);

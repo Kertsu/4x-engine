@@ -293,7 +293,7 @@ it("still counts a shipment that an operator cancels", async () => {
     const cancelled = await behind.inject({
         method: "POST",
         url: `/admin/arrivals/${id}/cancel`,
-        headers: { authorization: "Bearer admin" },
+        headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
     });
     expect(cancelled.statusCode, cancelled.body).toBeLessThan(300);
 

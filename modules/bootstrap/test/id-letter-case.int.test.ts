@@ -56,7 +56,7 @@ async function ask(
     return { status: answer.statusCode, body: answer.body && answer.json() };
 }
 
-const operator = { headers: { authorization: "Bearer admin" } };
+const operator = { headers: { authorization: "Bearer admin", "x-admin-actor": "operator" } };
 
 /** The ids of a one-off window of `item-race` and of a schedule's, both open now. */
 async function openWindows(): Promise<[oneOff: string, scheduled: string]> {

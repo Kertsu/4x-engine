@@ -35,7 +35,7 @@ import {
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
-const ADMIN = { authorization: "Bearer admin" };
+const ADMIN = { authorization: "Bearer admin", "x-admin-actor": "operator" };
 const MAINTENANCE = { authorization: "Bearer maintenance" };
 
 /** Longer than any test, so that only the pings a test asks for are sent. */

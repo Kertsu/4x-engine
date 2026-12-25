@@ -351,7 +351,7 @@ describe("a landing that can't be processed", () => {
                 const cancelled = await app.inject({
                     method: "POST",
                     url: `/admin/arrivals/${id}/cancel`,
-                    headers: { authorization: "Bearer admin" },
+                    headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
                 });
                 expect(cancelled.statusCode).toBeLessThan(300);
             } else {

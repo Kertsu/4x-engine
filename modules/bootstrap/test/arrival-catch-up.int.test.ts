@@ -665,7 +665,7 @@ async function windowEndingSoon(app: FastifyInstance) {
     const window = await app.inject({
         method: "POST",
         url: "/admin/event-windows",
-        headers: { authorization: "Bearer admin" },
+        headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
         payload: { templateId: "gather-sprint", startsAt: state.now.toISOString() },
     });
     expect(window.statusCode).toBe(201);
@@ -859,7 +859,7 @@ describe("background work", () => {
         const window = await app.inject({
             method: "POST",
             url: "/admin/event-windows",
-            headers: { authorization: "Bearer admin" },
+            headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
             payload: { templateId: "receipt-event", startsAt: state.now.toISOString() },
         });
         expect(window.statusCode).toBe(201);
@@ -915,7 +915,7 @@ describe("background work", () => {
             app.inject({
                 method: "POST",
                 url,
-                headers: { authorization: "Bearer admin" },
+                headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
                 payload,
             });
         const [{ id: firstWorld }] = (
@@ -1097,7 +1097,7 @@ describe("work outside a player's action", () => {
         const opened = await app.inject({
             method: "POST",
             url: "/admin/worlds",
-            headers: { authorization: "Bearer admin" },
+            headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
         });
         const second = await app.inject({
             method: "POST",

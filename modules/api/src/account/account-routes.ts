@@ -1,7 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { adminActorOf, type RequireAdmin } from "../security/admin-access.js";
+import { adminActorOf } from "../security/admin-access.js";
 import { TimeSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
@@ -103,12 +103,8 @@ const BanAccountRequest = z.object({
  * Bans, deletions and the lookup of accounts, for operators only (see
  * docs/content-pack/accounts.md#bans).
  */
-export function registerAccountAdminRoutes(
-    { app, services }: RouteContext,
-    requireAdmin: RequireAdmin
-) {
+export function registerAccountAdminRoutes({ app, services }: RouteContext) {
     app.post("/admin/accounts/:accountId/ban", async (request, reply) => {
-        requireAdmin(request.headers.authorization);
         const actor = adminActorOf(request);
         const { accountId } = AccountParams.parse(request.params);
         const { until, reasonCode, note } = BanAccountRequest.parse(request.body);
@@ -122,8 +118,6 @@ export function registerAccountAdminRoutes(
     });
 
     app.get("/admin/accounts", async (request) => {
-        requireAdmin(request.headers.authorization);
-        adminActorOf(request);
         const { minRefunds, after } = ListByRefundsRequest.parse(request.query);
 
         const { accounts, next } = await services.accountAdmin.listByRefunds(
@@ -134,15 +128,12 @@ export function registerAccountAdminRoutes(
     });
 
     app.get("/admin/accounts/:accountId", async (request) => {
-        requireAdmin(request.headers.authorization);
-        adminActorOf(request);
         const { accountId } = AccountParams.parse(request.params);
 
         return services.accountAdmin.lookUp(accountId);
     });
 
     app.post("/admin/accounts/:accountId/deletion", async (request, reply) => {
-        requireAdmin(request.headers.authorization);
         const actor = adminActorOf(request);
         const { accountId } = AccountParams.parse(request.params);
 
@@ -156,7 +147,6 @@ export function registerAccountAdminRoutes(
     });
 
     app.delete("/admin/accounts/:accountId/ban", async (request, reply) => {
-        requireAdmin(request.headers.authorization);
         const actor = adminActorOf(request);
         const { accountId } = AccountParams.parse(request.params);
 

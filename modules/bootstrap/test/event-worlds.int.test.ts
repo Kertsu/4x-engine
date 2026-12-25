@@ -36,7 +36,7 @@ const UPGRADE_POINTS = 10;
 const CLAIM_SECONDS = 600;
 /** When an hour-long window from `start` freezes. */
 const FROZEN_AT = 3600 + DEFAULT_FREEZE_DELAY_MS / 1000;
-const ADMIN = { authorization: "Bearer admin" };
+const ADMIN = { authorization: "Bearer admin", "x-admin-actor": "operator" };
 
 const tiers = [{ points: UPGRADE_POINTS, reward: { resources: { alpha: 1 } } }];
 const upgradeHour = {

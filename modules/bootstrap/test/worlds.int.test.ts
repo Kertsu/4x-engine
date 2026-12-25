@@ -16,7 +16,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const migrations = fileURLToPath(new URL("../../persistence/drizzle", import.meta.url));
-const ADMIN = { authorization: "Bearer admin" };
+const ADMIN = { authorization: "Bearer admin", "x-admin-actor": "operator" };
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 

@@ -142,7 +142,7 @@ const openWorld = async () =>
             await app.inject({
                 method: "POST",
                 url: "/admin/worlds",
-                headers: { authorization: "Bearer admin" },
+                headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
             })
         ).statusCode
     ).toBe(201);
@@ -432,7 +432,7 @@ it("resets by service only, reports the reset, and keeps an active rename cooldo
             await app.inject({
                 method: "POST",
                 url: `/admin${owner.url}/profile/reset`,
-                headers: { authorization: "Bearer admin" },
+                headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
             })
         ).statusCode
     ).toBe(404);

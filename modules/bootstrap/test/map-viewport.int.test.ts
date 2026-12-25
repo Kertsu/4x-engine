@@ -12,7 +12,7 @@ import { connectForTest, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 60_000 });
 
-const ADMIN = { authorization: "Bearer admin" };
+const ADMIN = { authorization: "Bearer admin", "x-admin-actor": "operator" };
 const WAIT_SECONDS = 60;
 const start = new Date("2026-01-01T00:00:00Z");
 

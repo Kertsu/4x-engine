@@ -519,7 +519,7 @@ it("freezes no ranking that was due only by the wrong clock, also when a season 
     const opened = await app.inject({
         method: "POST",
         url: "/admin/event-windows",
-        headers: { authorization: "Bearer admin" },
+        headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
         payload: {
             templateId: "gather-sprint",
             startsAt: addSeconds(new Date(), 60).toISOString(),

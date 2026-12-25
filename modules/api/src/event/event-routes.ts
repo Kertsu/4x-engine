@@ -141,13 +141,9 @@ const SlotParams = ScheduleParams.extend({
 
 const ChooseSlotTemplateRequest = z.object({ templateId: z.string().min(1) });
 
-/** The event schedule, for operators only: they check a token of their own, not an account. */
-export function registerEventAdminRoutes(
-    { app, services }: RouteContext,
-    requireAdmin: (authorization: string | undefined) => void
-) {
+/** The event schedule, for operators only: they take the admin token, not an account. */
+export function registerEventAdminRoutes({ app, services }: RouteContext) {
     app.post("/admin/event-windows", async (request, reply) => {
-        requireAdmin(request.headers.authorization);
         const body = CreateWindowRequest.parse(request.body);
 
         const window = await services.events.createWindow(body);
@@ -155,14 +151,11 @@ export function registerEventAdminRoutes(
         return reply.status(StatusCodes.CREATED).send(window);
     });
 
-    app.get("/admin/event-windows", async (request) => {
-        requireAdmin(request.headers.authorization);
-
+    app.get("/admin/event-windows", async () => {
         return { windows: await services.events.listWindows() };
     });
 
     app.delete("/admin/event-windows/:windowId", async (request, reply) => {
-        requireAdmin(request.headers.authorization);
         const { windowId } = WindowParams.parse(request.params);
 
         await services.events.deleteWindow(windowId);
@@ -171,7 +164,6 @@ export function registerEventAdminRoutes(
     });
 
     app.post("/admin/event-schedules", async (request, reply) => {
-        requireAdmin(request.headers.authorization);
         const body = CreateScheduleRequest.parse(request.body);
 
         const schedule = await services.events.createSchedule(body);
@@ -179,21 +171,17 @@ export function registerEventAdminRoutes(
         return reply.status(StatusCodes.CREATED).send(schedule);
     });
 
-    app.get("/admin/event-schedules", async (request) => {
-        requireAdmin(request.headers.authorization);
-
+    app.get("/admin/event-schedules", async () => {
         return { schedules: await services.events.listSchedules() };
     });
 
     app.post("/admin/event-schedules/:scheduleId/stop", async (request) => {
-        requireAdmin(request.headers.authorization);
         const { scheduleId } = ScheduleParams.parse(request.params);
 
         return services.events.stopSchedule(scheduleId);
     });
 
     app.put("/admin/event-schedules/:scheduleId/slots/:offsetSeconds/choice", async (request) => {
-        requireAdmin(request.headers.authorization);
         const { scheduleId, offsetSeconds } = SlotParams.parse(request.params);
         const { templateId } = ChooseSlotTemplateRequest.parse(request.body);
 
@@ -201,7 +189,6 @@ export function registerEventAdminRoutes(
     });
 
     app.delete("/admin/event-schedules/:scheduleId", async (request, reply) => {
-        requireAdmin(request.headers.authorization);
         const { scheduleId } = ScheduleParams.parse(request.params);
 
         await services.events.deleteSchedule(scheduleId);

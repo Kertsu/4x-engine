@@ -525,7 +525,7 @@ it("writes the facts of a base that a background loop settles, once", async () =
     const created = await app.inject({
         method: "POST",
         url: "/admin/event-windows",
-        headers: { authorization: "Bearer admin" },
+        headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
         payload: { templateId: "gather-race", startsAt: addSeconds(now, 1).toISOString() },
     });
     expect(created.statusCode, created.body).toBe(201);
@@ -551,7 +551,7 @@ it("writes every fact that events count, once, over a long random run", async ()
     const random = randomFrom(seed);
     const pick = <Item>(items: ReadonlyArray<Item>): Item =>
         items[Math.floor(random() * items.length)];
-    const admin = { authorization: "Bearer admin" };
+    const admin = { authorization: "Bearer admin", "x-admin-actor": "operator" };
     const second = await server();
     const servers = [app, second];
 

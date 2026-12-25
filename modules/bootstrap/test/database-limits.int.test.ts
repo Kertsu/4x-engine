@@ -261,7 +261,7 @@ describe("long work", () => {
         const window = await app.inject({
             method: "POST",
             url: "/admin/event-windows",
-            headers: { authorization: "Bearer admin" },
+            headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
             payload: { templateId: "gather-sprint", startsAt: new Date(now).toISOString() },
         });
         expect(window.statusCode).toBe(201);

@@ -38,22 +38,17 @@ const ArrivalsQuery = z.object({
 const ArrivalParams = z.object({ arrivalId: UuidSchema });
 
 /**
- * The scheduled arrivals, for operators only: they check a token of their own, not an account.
+ * The scheduled arrivals, for operators only: they take the admin token, not an account.
  * See docs/arrivals.md, "What an operator does".
  */
-export function registerArrivalAdminRoutes(
-    { app, services }: RouteContext,
-    requireAdmin: (authorization: string | undefined) => void
-) {
+export function registerArrivalAdminRoutes({ app, services }: RouteContext) {
     app.get("/admin/arrivals", async (request) => {
-        requireAdmin(request.headers.authorization);
         const { failed, after } = ArrivalsQuery.parse(request.query);
 
         return services.arrivals.list({ failed, after: after ?? null });
     });
 
     app.post("/admin/arrivals/:arrivalId/cancel", async (request, reply) => {
-        requireAdmin(request.headers.authorization);
         const { arrivalId } = ArrivalParams.parse(request.params);
 
         await services.arrivals.cancel(arrivalId);

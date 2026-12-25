@@ -15,7 +15,7 @@ import { connectForTest, expectSessions, startPostgres } from "./test-database.j
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const ADMIN = { authorization: "Bearer admin" };
+const ADMIN = { authorization: "Bearer admin", "x-admin-actor": "operator" };
 const migrations = fileURLToPath(new URL("../../persistence/drizzle", import.meta.url));
 const WAIT_SECONDS = 60;
 const start = new Date("2026-01-01T00:00:00Z");

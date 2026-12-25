@@ -1,29 +1,59 @@
+import { isUtf8 } from "node:buffer";
+
 import { safeEquals } from "@4x-engine/application";
 import { AdminErrors, CommonErrors } from "@4x-engine/core";
-import type { FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 
-/** Throws `UNAUTHORIZED` unless the call's `Authorization` names the admin token. */
-export type RequireAdmin = (authorization: string | undefined) => void;
+const ADMIN_PREFIX = "/admin/";
 
-/** The longest operator name, in characters. */
+/** The longest operator name, in code points. */
 const MAX_ACTOR_LENGTH = 100;
 
-const ActorSchema = z.string().trim().min(1).max(MAX_ACTOR_LENGTH);
+/** An operator's name, trimmed, as `X-Admin-Actor` gives it. */
+export const AdminActorSchema = z
+    .string()
+    .trim()
+    .min(1)
+    .refine((name) => Array.from(name).length <= MAX_ACTOR_LENGTH);
 
-/** The check of `ADMIN_TOKEN` that every admin route makes first, in constant time. */
-export function adminGuard(adminToken: string): RequireAdmin {
-    return (authorization) => {
-        if (!safeEquals(`Bearer ${adminToken}`, authorization ?? "")) {
+/**
+ * Asks every admin route, reads too, for `ADMIN_TOKEN`, compared in constant time, and then for
+ * the operator's name, before it reads the body. This is the only place that does, so it must be
+ * called before any route is registered. A new admin route needs nothing for it but a URL under
+ * `/admin/`.
+ *
+ * A call without the token gets `UNAUTHORIZED`, whatever else it lacks, so it learns nothing more.
+ * One without a name gets `ADMIN_ACTOR_REQUIRED` (see `adminActorOf`).
+ */
+export function guardAdminRoutes(app: FastifyInstance, adminToken: string) {
+    const requireOperator = async (request: FastifyRequest) => {
+        if (!safeEquals(`Bearer ${adminToken}`, request.headers.authorization ?? "")) {
             throw CommonErrors.UNAUTHORIZED();
         }
+        adminActorOf(request);
     };
+
+    app.addHook("onRoute", (route) => {
+        if (route.url.startsWith(ADMIN_PREFIX)) {
+            route.onRequest = [requireOperator, ...[route.onRequest ?? []].flat()];
+        }
+    });
 }
 
 /**
- * The operator who sends an admin call, by its `X-Admin-Actor` header, trimmed: what admin use
- * cases record as their actor. Every admin route that asks for it asks after its token check, so
- * a caller without the token learns nothing more.
+ * The text a header was sent as. Node reads its bytes as Latin-1, but most clients, such as curl,
+ * send UTF-8. Bytes that aren't UTF-8 stay Latin-1, which is what `fetch` sends.
+ */
+function asSent(header: string): string {
+    const bytes = Buffer.from(header, "latin1");
+
+    return isUtf8(bytes) ? bytes.toString("utf8") : header;
+}
+
+/**
+ * The operator who sends an admin call, by its `X-Admin-Actor` header, as it was sent but trimmed:
+ * what admin use cases take first and record as their actor.
  *
  * Throws `ADMIN_ACTOR_REQUIRED` when the header is missing, sent twice, empty, or longer than
  * 100 characters.
@@ -34,7 +64,7 @@ export function adminActorOf(request: FastifyRequest): string {
     const sent =
         request.raw.headersDistinct?.["x-admin-actor"] ??
         [request.headers["x-admin-actor"] ?? []].flat();
-    const parsed = ActorSchema.safeParse(sent.length === 1 ? sent[0] : undefined);
+    const parsed = AdminActorSchema.safeParse(sent.length === 1 ? asSent(sent[0]) : undefined);
     if (!parsed.success) {
         throw AdminErrors.ADMIN_ACTOR_REQUIRED(
             "send the operator's name, 1 to 100 characters, as X-Admin-Actor"

@@ -2219,7 +2219,7 @@ it("runs an arrival held back at a place in the same pass, once what held it bac
     expect(kind.applied).toEqual([first, atNode, holders]);
 });
 
-const ADMIN = { authorization: "Bearer admin" };
+const ADMIN = { authorization: "Bearer admin", "x-admin-actor": "operator" };
 
 /** A server with the admin and maintenance routes, and no arrivals worker. */
 async function server(kind: TestKind) {
