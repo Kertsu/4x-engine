@@ -51,8 +51,9 @@ import { PgSeasonRepository } from "../repository/pg-season-repository.js";
 import { PgSessionRepository } from "../repository/pg-session-repository.js";
 import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
 import { PgWorldRepository } from "../repository/pg-world-repository.js";
+import { NotedTry } from "./noted-try.js";
 import { PendingSnapshots } from "./pending-snapshots.js";
-import { inTransaction, Savepoint, setLockLimit } from "./pg-transaction.js";
+import { inTransaction, setLockLimit } from "./pg-transaction.js";
 
 type WorkOptions = {
     /** How it holds the work lock: "none" doesn't take it. */
@@ -138,30 +139,13 @@ export class PgUnitOfWork implements NotingUnitOfWork {
         };
         for (;;) {
             try {
-                return await inTransaction(this.db.$client, limits, async (executor) => {
-                    const savepoint = new Savepoint(executor);
-                    const runWork = async () => {
-                        try {
-                            return await this.withRepositories(executor, (repositories) =>
-                                work(repositories, () => savepoint.set())
-                            );
-                        } catch (error) {
-                            if (
-                                !note ||
-                                error instanceof RetryWork ||
-                                !(await savepoint.goBack())
-                            ) {
-                                throw error;
-                            }
-
-                            const limit = limitReached(error);
-                            const reason = limit ? new ServerBusy(limit, error) : error;
-                            // With repositories of its own: nothing the work left in them counts.
-                            return this.withRepositories(executor, (repositories) =>
-                                note(reason, repositories)
-                            );
-                        }
-                    };
+                return await inTransaction(this.db.$client, limits, async (executor, open) => {
+                    const runWork = () =>
+                        note
+                            ? this.runNoted(executor, new NotedTry(open, limits), work, note)
+                            : this.withRepositories(executor, (repositories) =>
+                                  work(repositories, async () => {})
+                              );
                     if (lock === "none") {
                         return runWork();
                     }
@@ -185,6 +169,31 @@ export class PgUnitOfWork implements NotingUnitOfWork {
                     throw error;
                 }
             }
+        }
+    }
+
+    /** Runs `work` under the limits of `attempt`, and `note` on `executor` when it fails. */
+    private async runNoted<T>(
+        executor: Executor,
+        attempt: NotedTry,
+        work: NotedWork<T>,
+        note: FailureNote<T>
+    ): Promise<T> {
+        try {
+            return await attempt.run(() =>
+                this.withRepositories(attempt.executor, (repositories) =>
+                    work(repositories, () => attempt.keepLocks())
+                )
+            );
+        } catch (error) {
+            if (error instanceof RetryWork || !(await attempt.goBack())) {
+                throw error;
+            }
+
+            const limit = error instanceof ServerBusy ? null : limitReached(error);
+            const reason = limit ? new ServerBusy(limit, error) : error;
+            // With repositories of its own: nothing the work left in them counts.
+            return this.withRepositories(executor, (repositories) => note(reason, repositories));
         }
     }
 

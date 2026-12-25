@@ -16,6 +16,13 @@ export type TransactionLimits = {
     idleTransactionMs: number;
 };
 
+/** What NotedTry needs to know of the transaction that it runs in. */
+export type OpenTransaction = {
+    client: PoolClient;
+    /** Just before it began, by `performance.now()`. */
+    startedAt: number;
+};
+
 /**
  * Postgres answered the commit with a rollback, without an error: a query of the transaction had
  * failed, and the work went on as if it hadn't. Nothing was saved.
@@ -48,7 +55,7 @@ const SILENCE_MARGIN_MS = 5 * MS_PER_SECOND;
 export async function inTransaction<T>(
     pool: Pool,
     limits: TransactionLimits,
-    work: (executor: Executor) => Promise<T>
+    work: (executor: Executor, transaction: OpenTransaction) => Promise<T>
 ): Promise<T> {
     const client = await acquire(pool);
     // A limit hit between two queries isn't the answer to either, so it only shows up here.
@@ -66,8 +73,9 @@ export async function inTransaction<T>(
     let committing = false;
     let usable = true;
     try {
+        const startedAt = performance.now();
         await executor.execute(beginWith(limits));
-        const result = await work(executor);
+        const result = await work(executor, { client, startedAt });
 
         committing = true;
         const { command } = await executor.execute(sql`commit`);
@@ -89,35 +97,6 @@ export async function inTransaction<T>(
         clearTimeout(silence);
         client.off("error", onDisconnect);
         client.release(!usable);
-    }
-}
-
-/**
- * A point in the running transaction to go back to: what came before it stays, with its locks, and
- * what came after it is undone, also when a failed query stopped the transaction.
- */
-export class Savepoint {
-    private isSet = false;
-
-    constructor(private readonly executor: Executor) {}
-
-    async set(): Promise<void> {
-        await this.executor.execute(sql`savepoint work`);
-        this.isSet = true;
-    }
-
-    /** Returns false when it was never set, or the transaction is gone. */
-    async goBack(): Promise<boolean> {
-        if (!this.isSet) {
-            return false;
-        }
-        try {
-            await this.executor.execute(sql`rollback to savepoint work`);
-
-            return true;
-        } catch {
-            return false;
-        }
     }
 }
 

@@ -81,12 +81,14 @@ export function startWorker(
         passMs?: number;
         clock?: Clock;
         limits?: Partial<DatabaseLimits>;
+        poolSize?: number;
         pack?: ContentPack;
         /** Whose listeners get the events of its arrivals; without it, one with none. */
         domainEvents?: DomainEventBus;
     } = {}
 ): ArrivalService {
-    const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl, { poolSize: 2 }), {
+    const { poolSize = 2 } = options;
+    const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl, { poolSize }), {
         ...PATIENT,
         ...options.limits,
     });

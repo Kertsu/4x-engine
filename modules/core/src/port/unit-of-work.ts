@@ -132,8 +132,12 @@ export type NotingUnitOfWork = UnitOfWork & {
      * gets the error as run would throw it, so a time limit as `SERVER_BUSY`. When it throws,
      * nothing is saved, and that is thrown.
      *
-     * Work that fails before `keepLocks`, or whose transaction is gone (its connection was lost, or
-     * a limit on the transaction itself ended it), throws as in run, without a note.
+     * So that the note comes before the limits on the whole transaction and on an idle one, the
+     * work after `keepLocks` is over a little before them. It can't be stopped, but nothing it
+     * still asks of the database is done.
+     *
+     * Work that fails before `keepLocks`, or whose transaction is gone all the same (its connection
+     * was lost, or this process stood still past a limit), throws as in run, without a note.
      */
     runNoting<T>(work: NotedWork<T>, note: FailureNote<T>): Promise<T>;
 };
