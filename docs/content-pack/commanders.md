@@ -7,19 +7,37 @@
     "slots": ["leader", "companion"],
     "synthesize": { "itemCost": { "fragment-a": 10 } },
     "duplicateItems": { "fragment-a": 5 },
+    "levels": [{ "xp": 0 }, { "xp": 100 }, { "xp": 250 }],
+    "stars": [
+        { "maxLevel": 2 },
+        { "itemCost": { "fragment-a": 5 }, "cost": { "food": 500 }, "maxLevel": 3 },
+    ],
 }
 ```
 
 A commander is a leader or a companion of a base's troops. The pack lists them, in one file or [a folder](versioning.md#a-folder-instead-of-one-file), and the client gives them their names and art. A pack without the file has none.
 
-| Field            | Meaning                                                                              |
-| ---------------- | ------------------------------------------------------------------------------------ |
-| `id`             | Unique among the commanders, and [there for good](versioning.md#ids-are-forever).    |
-| `slots`          | Where it can serve: `leader`, `companion` or both. At least one.                     |
-| `synthesize`     | Optional. `itemCost`, `{ itemId: count }`: the items that make it. At least one.     |
-| `duplicateItems` | Optional, `{ itemId: count }`: what a base gets for a second one. At least one item. |
+| Field            | Meaning                                                                                                                                  |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | Unique among the commanders, and [there for good](versioning.md#ids-are-forever).                                                        |
+| `slots`          | Where it can serve: `leader`, `companion` or both. At least one.                                                                         |
+| `synthesize`     | Optional. `itemCost`, `{ itemId: count }`: the items that make it. At least one.                                                         |
+| `duplicateItems` | Optional, `{ itemId: count }`: what a base gets for a second one. At least one item.                                                     |
+| `levels`         | Optional. The [experience](#levels-and-stars) each level takes. Without them it has one level.                                           |
+| `stars`          | Optional. What each [star](#levels-and-stars) costs and how far it lets the level rise. Without them its level can rise to the last one. |
 
 An unknown item, slot or field, an id that is there twice, or `duplicateItems` with an item that unlocks the same commander, stops the boot.
+
+## Levels and stars
+
+Both lists start with what every commander has for free: level 1 with 0 experience, and one star.
+
+- **`levels`:** the first entry is level 1 and has `"xp": 0`. Each `xp` is the experience in all that a commander needs for the level, not what it needs after the level before, as with the `points` of [VIP](vip.md) levels. In the example level 3 takes 250 experience in all.
+- **`stars`:** the first entry is the star every commander has. It has only a `maxLevel`. Every later one is paid for, with an `itemCost`, `{ itemId: count }`, and optionally a `cost`, `{ resourceId: amount }`. `maxLevel` is the highest level the commander reaches with that star. In the example a commander stops at level 2 until it has its second star.
+
+The boot stops when the `xp` of the levels or the `maxLevel` of the stars don't rise from each entry to the next, a `maxLevel` is over the last level, the first level needs experience, the first star costs something, a later one has no `itemCost`, or a cost names an unknown item or resource. A live commander's star may not cost anything [retired](versioning.md#retiring-an-entry).
+
+A patch can [only add entries at the end](versioning.md#lists-only-grow) of either list. It may change the `xp`, the costs and the `maxLevel` of the entries that are there.
 
 ## Owning them
 

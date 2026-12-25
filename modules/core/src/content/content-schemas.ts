@@ -642,6 +642,18 @@ const someItems = z
     .record(id, z.number().int().positive())
     .refine((items) => Object.keys(items).length > 0, "at least one item is required");
 
+/** levels[i] describes level i + 1 of a commander, and the experience in all that it takes. */
+const CommanderLevelSchema = z.strictObject({ xp: z.number().int().nonnegative() });
+
+/** stars[i] describes star i + 1 of a commander. Each has the first; the others are paid for. */
+const CommanderStarSchema = z.strictObject({
+    itemCost: someItems.optional(),
+    /** Resources spent with itemCost. */
+    cost: amounts.default({}),
+    /** The highest level a commander reaches with this star. */
+    maxLevel: z.number().int().positive(),
+});
+
 /** A commander that bases can own, each at most once. */
 export const CommanderDefSchema = z.strictObject({
     id,
@@ -653,6 +665,13 @@ export const CommanderDefSchema = z.strictObject({
     synthesize: z.strictObject({ itemCost: someItems }).optional(),
     /** What a base that owns it already gets when it uses an item that unlocks it. */
     duplicateItems: someItems.optional(),
+    /** Without them it has one level. */
+    levels: z
+        .array(CommanderLevelSchema)
+        .min(1)
+        .default([{ xp: 0 }]),
+    /** Without them it has one star, and reaches every level with it. */
+    stars: z.array(CommanderStarSchema).min(1).optional(),
     retired,
 });
 

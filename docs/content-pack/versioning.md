@@ -91,6 +91,7 @@ Bases store their place in some lists as a number: a level, a slot, a step, a da
 
 - `levels` and [`slots`](building-slots.md) of a building. One without `slots` has one, so dropping the field counts as shrinking to one.
 - `levels` of a research, and `steps` of a quest.
+- `levels` and `stars` of a [commander](commanders.md#levels-and-stars). One without them has one of each, so dropping either field counts as shrinking to one.
 - `levels` in `vip.json` and `days` in `signIn.json`. Without the file the list has no entries, so dropping the file is refused as well.
 
 The server only compares lengths. Removing an entry from the middle and adding another at the end passes, but moves every entry after it. To restructure a list, give the entry a new id with the new list and [retire](#retiring-an-entry) the old one. No variable turns this rule off: while you work on a pack, start with an empty database instead.
@@ -197,7 +198,7 @@ Ids are forever, so an entry the game no longer wants is retired, not deleted: g
 Live content may not depend on retired content. The boot stops with `PACK_RETIRED_REFERENCE` when an entry that isn't retired names a retired one in any of these places, and the message lists each as `<from> → <retired id>`, such as `units.archer.trainedIn → buildings.range`:
 
 - **Grants:** the rewards of store offers, products, quest steps, event tiers and rank rewards, sign-in days, VIP daily rewards, alliance ranks and titles, encounters, and the entries of a drop table that a live item rolls on; the resources an item gives; the commander an item unlocks, and the `duplicateItems` of a commander; the resource of a map node.
-- **Costs:** building, research and unit costs and item costs, the items a commander is [synthesized](commanders.md) from, the currency of a store offer, scouting, renaming a base and changing an alliance's tag.
+- **Costs:** building, research and unit costs and item costs, the items a commander is [synthesized](commanders.md) from, what its [stars](commanders.md#levels-and-stars) cost, the currency of a store offer, scouting, renaming a base and changing an alliance's tag.
 - **Production:** what a building level produces or uses up.
 - **Training:** the building a unit trains in.
 - **`requires`:** of building levels and slots, units, research, events, quests and their `reach` steps, store offers, products and chat, and a quest's `after`. An `anyOf` counts only when every option is retired.

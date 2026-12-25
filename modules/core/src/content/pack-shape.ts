@@ -12,8 +12,9 @@ export type PackShape = {
 };
 
 /**
- * The shape of `pack`. A building without `slots` has one, and a pack without `vip.json` or
- * `signIn.json` has empty lists, so dropping any of them counts as making a list shorter.
+ * The shape of `pack`. A building without `slots` has one, as has a commander without `levels` or
+ * `stars`, and a pack without `vip.json` or `signIn.json` has empty lists, so dropping any of them
+ * counts as making a list shorter.
  */
 export function packShape(pack: ContentPack): PackShape {
     return {
@@ -23,6 +24,10 @@ export function packShape(pack: ContentPack): PackShape {
                 [`buildings.${id}.slots`, slots?.length ?? 1],
             ]),
             ...pack.research.map(({ id, levels }) => [`research.${id}.levels`, levels.length]),
+            ...pack.commanders.flatMap(({ id, levels, stars }) => [
+                [`commanders.${id}.levels`, levels.length],
+                [`commanders.${id}.stars`, stars?.length ?? 1],
+            ]),
             ...pack.quests.quests.map(({ id, steps }) => [`quests.${id}.steps`, steps.length]),
             ["signIn.days", pack.signIn?.days.length ?? 0],
             ["vip.levels", pack.vip?.levels.length ?? 0],
