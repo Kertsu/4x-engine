@@ -163,7 +163,9 @@ describe("a kind as a folder", () => {
         ];
         await writeFile(join(directory, "commanders.json"), JSON.stringify(commanders));
         const asFiles = loadContentPack(directory);
-        expect(asFiles.commanders).toEqual(commanders);
+        expect(asFiles.commanders).toEqual(
+            commanders.map((commander) => ({ ...commander, levels: [{ xp: 0 }] }))
+        );
         expect(asFiles.drops.map(({ id }) => id)).toEqual(["egg", "crate"]);
 
         const kinds =

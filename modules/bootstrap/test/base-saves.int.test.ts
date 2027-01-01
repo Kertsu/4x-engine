@@ -184,7 +184,7 @@ it("writes no march, job, commander, report or analytics row when a save changes
         ...loaded,
         marches: [{ ...march(0), rally: undefined }],
         trainingQueue: [job("unit-a", 600)],
-        commanders: [{ commanderId: "warden", unlockedAt: start }],
+        commanders: [{ commanderId: "warden", unlockedAt: start, xp: 5, stars: 2 }],
     }));
     now = addSeconds(start, 10);
 
@@ -568,6 +568,8 @@ it("writes only the commanders that are new, with no query to read them, and nev
     const [warden, beetle, moth] = ["warden", "beetle", "moth"].map((commanderId, index) => ({
         commanderId,
         unlockedAt: addSeconds(start, index),
+        xp: index * 10,
+        stars: index + 1,
     }));
     expect((await load(id)).commanders).toEqual([]);
 
@@ -606,9 +608,57 @@ it("writes only the commanders that are new, with no query to read them, and nev
     expect((await load(id)).commanders).toEqual([warden, beetle, moth]);
 });
 
+it("writes only the commanders whose experience or stars changed, in one query", async () => {
+    const { id } = await player();
+    const [warden, beetle, moth] = ["warden", "beetle", "moth"].map((commanderId, index) => ({
+        commanderId,
+        unlockedAt: addSeconds(start, index),
+        xp: 0,
+        stars: 1,
+    }));
+    await change(id, own([warden, beetle]));
+
+    const trained = { ...warden, xp: Number.MAX_SAFE_INTEGER };
+    expect(await writesOf(() => change(id, own([trained, beetle])))).toEqual([
+        "base_commanders update",
+        "bases update",
+    ]);
+    expect((await load(id)).commanders).toEqual([trained, beetle]);
+
+    const raised = { ...beetle, stars: 2 };
+    expect(await writesOf(() => change(id, own([trained, raised, moth])))).toEqual([
+        "base_commanders insert",
+        "base_commanders update",
+        "bases update",
+    ]);
+    expect((await load(id)).commanders).toEqual([trained, raised, moth]);
+
+    const client = await database.$client.connect();
+    const queries = vi.spyOn(client, "query");
+    client.release();
+    await change(id, own([warden, beetle, moth]));
+    const writes = queries.mock.calls
+        .map(([query]: Array<unknown>) => JSON.stringify(query))
+        .filter((query) => query.includes('insert into \\"base_commanders'));
+    expect(writes).toHaveLength(1);
+    expect((await load(id)).commanders).toEqual([warden, beetle, moth]);
+});
+
+it("starts a commander that a server of the version before adds without experience", async () => {
+    const { id } = await player();
+    await database.execute(`
+        insert into base_commanders (base_id, commander_id, unlocked_at)
+        values ('${id}', 'warden', '${start.toISOString()}')
+    `);
+
+    expect((await load(id)).commanders).toEqual([
+        { commanderId: "warden", unlockedAt: start, xp: 0, stars: 1 },
+    ]);
+});
+
 it("saves a commander once when the base that got it is saved twice", async () => {
     const { id } = await player();
-    const warden = { commanderId: "warden", unlockedAt: start };
+    const warden = { commanderId: "warden", unlockedAt: start, xp: 0, stars: 1 };
 
     await unitOfWork.run(async ({ bases }) => {
         const base = { ...(await bases.findByIdForUpdate(id))!, commanders: [warden] };
