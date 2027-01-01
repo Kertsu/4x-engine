@@ -251,7 +251,7 @@ it("stops a maintenance pass after the step in progress", async () => {
     const { id } = JSON.parse((await send(agent, url, "/bases", accessToken)).body);
     // The pass sees these rows only once its step can go on.
     await database.transaction(async (transaction) => {
-        await transaction.execute("lock table node_arrivals in access exclusive mode");
+        await transaction.execute("lock table scouts in access exclusive mode");
         await insertOldRows(transaction, id);
         await expectSessions(database, "wait_event_type = 'Lock'", 1);
 
@@ -263,7 +263,7 @@ it("stops a maintenance pass after the step in progress", async () => {
     expect(await server.exited).toBe(0);
     expect(server.output()).toContain("maintenance stopped for shutdown");
     expect(server.output()).not.toContain("maintenance failed");
-    expect(await database.select().from(schema.allianceMemberships)).toHaveLength(1);
+    expect(await database.select().from(schema.prizes)).toHaveLength(1);
 }, 120_000);
 
 /** An open live socket of a new account, once it has its hello. */
@@ -504,7 +504,7 @@ it("doesn't start a check of the live sessions that waited behind a maintenance 
     const server = spawnServer(databaseUrl, { ...PATIENT, PRUNE_INTERVAL_MINUTES: "0.02" });
     const url = await server.listening();
     const live = await connectLive(url);
-    const unlockStep = await lockTable("node_arrivals");
+    const unlockStep = await lockTable("ended_arrivals");
     await expectSessions(database, "wait_event_type = 'Lock'", 1);
     // Held until the server has ended: the check would wait for it past the shutdown's limit.
     const unlockSessions = await lockTable("sessions");
@@ -546,7 +546,7 @@ it("doesn't start a read of the live alliances that waited behind a maintenance 
     const server = spawnServer(databaseUrl, { ...PATIENT, PRUNE_INTERVAL_MINUTES: "0.02" });
     const url = await server.listening();
     const live = await connectLive(url);
-    const unlockStep = await lockTable("node_arrivals");
+    const unlockStep = await lockTable("ended_arrivals");
     await expectSessions(database, "wait_event_type = 'Lock'", 1);
     // Held until the server has ended: the read would wait for it past the shutdown's limit.
     const unlockAlliances = await lockTable("alliance_memberships");

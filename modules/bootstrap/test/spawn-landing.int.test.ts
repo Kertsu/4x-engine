@@ -623,17 +623,25 @@ describe("beside a server from before hunts were on the list", () => {
     });
 });
 
-/** Goes back to the version before, with the statements that the docs give operators. */
+/**
+ * Goes back to the version before, with the statements that the docs give operators: first to the
+ * one before nodes kept their state, whose migration came later.
+ */
 const undo = async () => {
-    const docs = new URL("../../../docs/content-pack/map-encounters-marches.md", import.meta.url);
-    const [, statements] = /```sql\n([^`]+)```/.exec(await readFile(docs, "utf8"))!;
-    await state.database.transaction((undoing) => undoing.execute(statements));
+    for (const page of ["gathering", "map-encounters-marches"]) {
+        const docs = new URL(`../../../docs/content-pack/${page}.md`, import.meta.url);
+        const [, statements] = /```sql\n([^`]+)```/.exec(await readFile(docs, "utf8"))!;
+        await state.database.transaction((undoing) => undoing.execute(statements));
+    }
 };
 const migrate = async () => {
     const drizzle = fileURLToPath(new URL("../../persistence/drizzle", import.meta.url));
-    const file = (await readdir(drizzle)).find((name) => name.endsWith("_hunts_on_time.sql"))!;
-    const migration = await readFile(join(drizzle, file), "utf8");
-    await state.database.transaction((migrating) => migrating.execute(migration));
+    const files = await readdir(drizzle);
+    for (const ending of ["_hunts_on_time.sql", "_nodes_on_time.sql"]) {
+        const file = files.find((name) => name.endsWith(ending))!;
+        const migration = await readFile(join(drizzle, file), "utf8");
+        await state.database.transaction((migrating) => migrating.execute(migration));
+    }
 };
 
 describe("the migration", () => {

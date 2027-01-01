@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
 
 import {
-    alliesAt,
     attackArrival,
     attackOf,
-    marchPhase,
-    nodeArrivalOf,
-    nodeArrivalsFor,
+    isGathering,
+    nodeMapPoint,
+    nodeMarchArrival,
     recallMarch,
     spawnMapPoint,
     spawnMarchArrival,
@@ -22,18 +21,18 @@ import {
 
 import type { ActionRepositories } from "../action/player-actions.js";
 import type { BaseCommandRunner } from "../base/base-commands.js";
-import { settleSourcesOf } from "../base/base-settlement.js";
 import type { BaseView } from "../base/base-view.js";
 import { getBaseAttackTarget } from "./base-attack-target.js";
 import { publishMarchDispatched } from "./march-dispatched.js";
 import { publishMarchRecalled } from "./march-recalled.js";
+import { recallFromNode } from "./node-arrivals.js";
 
 /** A march goes to a spawn, gathers at a node or attacks another base. */
 export type MarchTarget = { spawnId: string } | { nodeId: string } | { baseId: string };
 
 /**
  * Responsible for sending marches out and calling them back. Every march's arrival is put on the
- * scheduled list, or for a node recorded for its replays, in the same unit of work that sends it.
+ * scheduled list in the same unit of work that sends it.
  * Each march sent publishes `march.dispatched`, and each one called back `march.recalled`.
  *
  * Every operation throws `NOT_FOUND` for a base the account doesn't own, and what its core rule
@@ -79,8 +78,12 @@ export class MarchService {
             );
         }
 
-        return this.commands.run(accountId, baseId, (base, now, repositories) =>
-            this.marchToNode(repositories, base, { id, ...target }, army, now)
+        return this.commands.run(
+            accountId,
+            baseId,
+            (base, now, repositories) =>
+                this.marchToNode(repositories, base, { id, ...target }, army, now),
+            { sendsTo: (worldId) => nodeMapPoint({ worldId, nodeId: target.nodeId }) }
         );
     }
 
@@ -94,22 +97,17 @@ export class MarchService {
             accountId,
             baseId,
             async (base, now, repositories) => {
-                const sources = settleSourcesOf(repositories);
                 const march = base.marches.find((candidate) => candidate.id === marchId);
-                const nodeArrivals = await nodeArrivalsFor(sources, base, now);
-                const allied = await alliesAt(sources, nodeArrivals);
+                const gathered =
+                    march && isGathering(march, now)
+                        ? await recallFromNode(repositories, base.id, marchId, now)
+                        : null;
 
-                const recalled = recallMarch(
-                    this.pack,
-                    base,
-                    marchId,
-                    now,
-                    "walk",
-                    nodeArrivals,
-                    allied
-                );
+                const recalled = recallMarch(this.pack, base, marchId, now, "walk", gathered);
 
-                await this.forgetArrival(repositories, march, now);
+                if (!gathered) {
+                    await this.forgetArrival(repositories, march!);
+                }
                 publishMarchRecalled(repositories.domainEvents, base.id, march!);
 
                 return recalled;
@@ -144,8 +142,7 @@ export class MarchService {
     ): Promise<Base> {
         const sent = startGather(this.pack, base, march, army, now);
 
-        // Recorded before it can arrive, so every later replay of the node sees it.
-        await repositories.nodes.addArrival(nodeArrivalOf(sent.id, latestMarch(sent)));
+        await repositories.arrivals.add(nodeMarchArrival(sent.id, latestMarch(sent)));
         publishMarchDispatched(repositories.domainEvents, sent.id, latestMarch(sent));
 
         return sent;
@@ -176,28 +173,11 @@ export class MarchService {
         return sent;
     }
 
-    /**
-     * Takes the recalled march's arrival off the scheduled list, or updates its row at a node. A
-     * march gathering at its node leaves it now, so only replays from now on see the change. One
-     * that turned around before reaching its node has its arrival still in the future, and no
-     * reader can have seen its outcome yet: deleting the row changes no observed result, and later
-     * replays act as if it was never sent. Same unit of work, so a recall either fully happens or
-     * not at all.
-     */
-    private async forgetArrival(repositories: Repositories, march: March | undefined, now: Date) {
-        if (!march) {
-            return;
-        }
-
-        if (march.nodeId && marchPhase(march, now) === "gathering") {
-            await repositories.nodes.recall(march.id, now);
-        } else if (march.targetBaseId) {
-            await repositories.arrivals.remove(march.id);
-            await repositories.attacks.take(march.id);
-        } else if (march.nodeId) {
-            await repositories.nodes.removeArrival(march.id);
-        } else {
-            await repositories.arrivals.remove(march.id);
+    /** Takes a march that turned around on its way off the scheduled list: it never arrives. */
+    private async forgetArrival({ arrivals, attacks }: Repositories, march: March): Promise<void> {
+        await arrivals.remove(march.id);
+        if (march.targetBaseId) {
+            await attacks.take(march.id);
         }
     }
 }
